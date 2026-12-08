@@ -1,0 +1,41 @@
+flowchart LR
+    classDef stable fill:#ECFDF5,stroke:#10B981,stroke-width:2px,color:#065F46
+    classDef current fill:#EFF6FF,stroke:#2563EB,stroke-width:2px,color:#1E3A8A
+    classDef proposed fill:#F8FAFC,stroke:#64748B,stroke-dasharray:5 5,color:#334155
+    classDef gate fill:#FFF7ED,stroke:#EA580C,stroke-width:1.5px,color:#9A3412
+    classDef qa fill:#F5F3FF,stroke:#7C3AED,stroke-width:1.5px,color:#4C1D95
+
+    subgraph Existing["Verified Existing Git Topology"]
+        Master["master / origin/master (Stable Trunk @ c1fa16a)"]:::stable
+        TagV1["Tag: v1.0.0 (@ 9740019)"]:::gate
+        Trupti["trupti (Current Active Branch @ 18dd7fc - 1 commit ahead)"]:::current
+        Master -.->|"tagged"| TagV1
+        Master -->|"branched / ahead"| Trupti
+    end
+
+    subgraph Recommended["Proposed Team Branching & PR Workflow"]
+        Dev["develop [PROPOSED] (Integration Branch)"]:::proposed
+        Feat1["feature/trupti-docs [PROPOSED]"]:::proposed
+        Feat2["feature/security-hardening [PROPOSED]"]:::proposed
+        Bugfix["fix/backup-restore-schema [PROPOSED]"]:::proposed
+        Rel["release/v1.1.0 [PROPOSED]"]:::proposed
+        Hotfix["hotfix/critical-patch [PROPOSED]"]:::proposed
+
+        PR1["Pull Request + Code Review + CI (dart analyze & flutter test)"]:::qa
+        PR2["Release PR + QA Sign-off"]:::qa
+
+        Trupti -.->|"PR Merge into integration"| Dev
+        Dev --> Feat1
+        Dev --> Feat2
+        Dev --> Bugfix
+        Feat1 --> PR1
+        Feat2 --> PR1
+        Bugfix --> PR1
+        PR1 -->|"Squash / Merge"| Dev
+        Dev --> Rel
+        Rel --> PR2
+        PR2 -->|"Merge + Tag v1.1.0 -> release.yml"| Master
+        Master --> Hotfix
+        Hotfix -->|"PR + Tag v1.0.x"| Master
+        Hotfix -.->|"Back-merge"| Dev
+    end

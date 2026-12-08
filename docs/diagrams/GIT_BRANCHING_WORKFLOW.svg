@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="760" viewBox="0 0 1320 760">
+  <defs>
+    <style>
+      .title { font-family: "Segoe UI", Arial, sans-serif; font-size: 22px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-family: "Segoe UI", Arial, sans-serif; font-size: 13px; fill: #475569; }
+      .box-title { font-family: "Segoe UI", Arial, sans-serif; font-size: 13px; font-weight: 700; }
+      .box-sub { font-family: "Segoe UI", Arial, sans-serif; font-size: 11px; fill: #475569; }
+      .mono { font-family: Consolas, "Courier New", monospace; font-size: 11px; fill: #334155; }
+      .badge { font-family: "Segoe UI", Arial, sans-serif; font-size: 10px; font-weight: 700; }
+      .group-lbl { font-family: "Segoe UI", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #1E293B; letter-spacing: 0.4px; }
+      .legend-txt { font-family: "Segoe UI", Arial, sans-serif; font-size: 11px; fill: #334155; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-dashed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/>
+    </marker>
+    <filter id="shadow" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+  <rect width="1320" height="760" fill="#FFFFFF"/>
+  <rect x="0" y="0" width="1320" height="74" fill="#F8FAFC"/>
+  <line x1="0" y1="74" x2="1320" y2="74" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="32" y="34" class="title">Git Branching Topology &amp; Recommended Team PR Workflow</text>
+  <text x="32" y="56" class="subtitle">Repository: 26_3_PersonalFinance | Active Branch: trupti (18dd7fc) | Trunk: master (c1fa16a) | Tag: v1.0.0</text>
+
+  <rect x="32" y="86" width="14" height="14" rx="3" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5"/>
+  <text x="52" y="97" class="legend-txt">master (Verified Stable Trunk)</text>
+  <rect x="269.0" y="86" width="14" height="14" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="289.0" y="97" class="legend-txt">trupti (Verified Current Branch)</text>
+  <rect x="519.0" y="86" width="14" height="14" rx="3" fill="#F8FAFC" stroke="#64748B" stroke-width="1.5"/>
+  <text x="539.0" y="97" class="legend-txt">Proposed Team Branches</text>
+  <rect x="704.0" y="86" width="14" height="14" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
+  <text x="724.0" y="97" class="legend-txt">PR, Code Review &amp; CI Gates</text>
+  <rect x="915.0" y="86" width="14" height="14" rx="3" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.5"/>
+  <text x="935.0" y="97" class="legend-txt">Release Tags &amp; CI Automation</text>
+  <rect x="32" y="118" width="1256" height="178" rx="12" fill="#F8FAFC" stroke="#10B981" stroke-width="1.4"/>
+  <text x="46" y="140" class="group-lbl">VERIFIED EXISTING REPOSITORY STATE (Inspected via git branch -a / git log)</text>
+  <g filter="url(#shadow)">
+    <rect x="52" y="152" width="280" height="116" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6"/>
+    <path d="M 62 152 H 322 Q 332 152 332 162 V 180 H 52 V 162 Q 52 152 62 152 Z" fill="#FFEDD5"/>
+    <text x="64" y="171" class="box-title" fill="#9A3412">Tag: v1.0.0 (@ 9740019)</text>
+    <rect x="292.5" y="157" width="31.5" height="17" rx="8" fill="#EA580C"/>
+    <text x="308.25" y="169" text-anchor="middle" class="badge" fill="#FFFFFF">TAG</text>
+    <text x="64" y="198" class="box-sub">Initial release tag in repository</text>
+    <text x="64" y="214" class="box-sub">release.yml builds Win/Linux/macOS/</text>
+    <text x="64" y="230" class="box-sub">Android (.apk) / iOS (unsigned .ipa)</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="392" y="152" width="380" height="116" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.6"/>
+    <path d="M 402 152 H 762 Q 772 152 772 162 V 180 H 392 V 162 Q 392 152 402 152 Z" fill="#D1FAE5"/>
+    <text x="404" y="171" class="box-title" fill="#065F46">master / origin/master (@ c1fa16a)</text>
+    <rect x="700.0" y="157" width="64.0" height="17" rx="8" fill="#10B981"/>
+    <text x="732.0" y="169" text-anchor="middle" class="badge" fill="#FFFFFF">EXISTING</text>
+    <text x="404" y="198" class="box-sub">Primary stable branch on origin</text>
+    <text x="404" y="214" class="box-sub">Note: 'main' branch does not exist</text>
+    <text x="404" y="230" class="box-sub">Last commit: SettingsRepository backup</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="832" y="152" width="434" height="116" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+    <path d="M 842 152 H 1256 Q 1266 152 1266 162 V 180 H 832 V 162 Q 832 152 842 152 Z" fill="#DBEAFE"/>
+    <text x="844" y="171" class="box-title" fill="#1E3A8A">trupti (HEAD -&gt; trupti @ 18dd7fc)</text>
+    <rect x="1200.5" y="157" width="57.5" height="17" rx="8" fill="#2563EB"/>
+    <text x="1229.25" y="169" text-anchor="middle" class="badge" fill="#FFFFFF">CURRENT</text>
+    <text x="844" y="198" class="box-sub">Current checked-out branch (1 commit ahead)</text>
+    <text x="844" y="214" class="box-sub">Includes run.md, docs/01..16, features.md</text>
+    <text x="844" y="230" class="box-sub">Working tree has uncommitted doc updates</text>
+  </g>
+  <line x1="332" y1="210" x2="392" y2="210" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
+  <rect x="333.0" y="195.0" width="58" height="14" rx="4" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.8"/>
+  <text x="362.0" y="205.0" text-anchor="middle" class="badge" fill="#334155">ancestor</text>
+  <line x1="772" y1="210" x2="832" y2="210" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
+  <rect x="755.0" y="195.0" width="94" height="14" rx="4" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.8"/>
+  <text x="802.0" y="205.0" text-anchor="middle" class="badge" fill="#334155">1 commit ahead</text>
+  <rect x="32" y="318" width="1256" height="412" rx="12" fill="#FFFFFF" stroke="#64748B" stroke-width="1.4" stroke-dasharray="6,4"/>
+  <text x="46" y="340" class="group-lbl">RECOMMENDED TEAM GIT WORKFLOW (Proposed Branches &amp; PR Gates)</text>
+  <g filter="url(#shadow)">
+    <rect x="52" y="360" width="250" height="96" rx="10" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6" stroke-dasharray="6,4"/>
+    <path d="M 62 360 H 292 Q 302 360 302 370 V 388 H 52 V 370 Q 52 360 62 360 Z" fill="#E2E8F0"/>
+    <text x="64" y="379" class="box-title" fill="#334155">develop [PROPOSED]</text>
+    <rect x="230.0" y="365" width="64.0" height="17" rx="8" fill="#64748B"/>
+    <text x="262.0" y="377" text-anchor="middle" class="badge" fill="#FFFFFF">PROPOSED</text>
+    <text x="64" y="406" class="box-sub">Shared integration branch</text>
+    <text x="64" y="422" class="box-sub">Branched from master</text>
+    <text x="64" y="438" class="box-sub">Protected: PR + CI required</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="362" y="352" width="270" height="82" rx="10" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6" stroke-dasharray="6,4"/>
+    <path d="M 372 352 H 622 Q 632 352 632 362 V 380 H 362 V 362 Q 362 352 372 352 Z" fill="#E2E8F0"/>
+    <text x="374" y="371" class="box-title" fill="#334155">feature/&lt;scope&gt; [PROPOSED]</text>
+    <rect x="566.5" y="357" width="57.5" height="17" rx="8" fill="#64748B"/>
+    <text x="595.25" y="369" text-anchor="middle" class="badge" fill="#FFFFFF">FEATURE</text>
+    <text x="374" y="398" class="box-sub">e.g. feature/auth-argon2id</text>
+    <text x="374" y="414" class="box-sub">e.g. feature/sync-outbox</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="362" y="448" width="270" height="82" rx="10" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6" stroke-dasharray="6,4"/>
+    <path d="M 372 448 H 622 Q 632 448 632 458 V 476 H 362 V 458 Q 362 448 372 448 Z" fill="#E2E8F0"/>
+    <text x="374" y="467" class="box-title" fill="#334155">fix/&lt;issue&gt; [PROPOSED]</text>
+    <rect x="573.0" y="453" width="51.0" height="17" rx="8" fill="#64748B"/>
+    <text x="598.5" y="465" text-anchor="middle" class="badge" fill="#FFFFFF">BUGFIX</text>
+    <text x="374" y="494" class="box-sub">e.g. fix/loan-repayment-atomic</text>
+    <text x="374" y="510" class="box-sub">e.g. fix/backup-restore-cols</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="362" y="544" width="270" height="82" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+    <path d="M 372 544 H 622 Q 632 544 632 554 V 572 H 362 V 554 Q 362 544 372 544 Z" fill="#DBEAFE"/>
+    <text x="374" y="563" class="box-title" fill="#1E3A8A">docs/&lt;topic&gt; [PROPOSED]</text>
+    <rect x="553.5" y="549" width="70.5" height="17" rx="8" fill="#2563EB"/>
+    <text x="588.75" y="561" text-anchor="middle" class="badge" fill="#FFFFFF">DOCS / PR</text>
+    <text x="374" y="590" class="box-sub">e.g. docs/architecture-suite</text>
+    <text x="374" y="606" class="box-sub">Merge trupti -&gt; develop via PR</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="696" y="396" width="260" height="140" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.6"/>
+    <path d="M 706 396 H 946 Q 956 396 956 406 V 424 H 696 V 406 Q 696 396 706 396 Z" fill="#EDE9FE"/>
+    <text x="708" y="415" class="box-title" fill="#4C1D95">Pull Request &amp; CI Gate</text>
+    <rect x="890.5" y="401" width="57.5" height="17" rx="8" fill="#7C3AED"/>
+    <text x="919.25" y="413" text-anchor="middle" class="badge" fill="#FFFFFF">PR GATE</text>
+    <text x="708" y="442" class="box-sub">1. Conventional Commit check</text>
+    <text x="708" y="458" class="box-sub">2. dart analyze --fatal-warnings</text>
+    <text x="708" y="474" class="box-sub">3. flutter test (add to validate.yml)</text>
+    <text x="708" y="490" class="box-sub">4. Peer Code Review (1-2 approvals)</text>
+    <text x="708" y="506" class="box-sub">5. Rebase/conflict resolution</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="1018" y="356" width="248" height="102" rx="10" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6" stroke-dasharray="6,4"/>
+    <path d="M 1028 356 H 1256 Q 1266 356 1266 366 V 384 H 1018 V 366 Q 1018 356 1028 356 Z" fill="#E2E8F0"/>
+    <text x="1030" y="375" class="box-title" fill="#334155">release/vX.Y.Z [PROPOSED]</text>
+    <rect x="1200.5" y="361" width="57.5" height="17" rx="8" fill="#64748B"/>
+    <text x="1229.25" y="373" text-anchor="middle" class="badge" fill="#FFFFFF">RELEASE</text>
+    <text x="1030" y="402" class="box-sub">Stabilize &amp; bump pubspec.yaml</text>
+    <text x="1030" y="418" class="box-sub">Update 12_Release_Notes.md</text>
+    <text x="1030" y="434" class="box-sub">Complete 15_Project_Signoff</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="1018" y="482" width="248" height="102" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.6"/>
+    <path d="M 1028 482 H 1256 Q 1266 482 1266 492 V 510 H 1018 V 492 Q 1018 482 1028 482 Z" fill="#D1FAE5"/>
+    <text x="1030" y="501" class="box-title" fill="#065F46">master + Tag vX.Y.Z</text>
+    <rect x="1181.0" y="487" width="77.0" height="17" rx="8" fill="#10B981"/>
+    <text x="1219.5" y="499" text-anchor="middle" class="badge" fill="#FFFFFF">PROD TRUNK</text>
+    <text x="1030" y="528" class="box-sub">Merge Release PR (--no-ff)</text>
+    <text x="1030" y="544" class="box-sub">Push v* tag -&gt; release.yml</text>
+    <text x="1030" y="560" class="box-sub">Back-merge into develop</text>
+  </g>
+  <g filter="url(#shadow)">
+    <rect x="1018" y="608" width="248" height="98" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6" stroke-dasharray="6,4"/>
+    <path d="M 1028 608 H 1256 Q 1266 608 1266 618 V 636 H 1018 V 618 Q 1018 608 1028 608 Z" fill="#FFEDD5"/>
+    <text x="1030" y="627" class="box-title" fill="#9A3412">hotfix/vX.Y.Z [PROPOSED]</text>
+    <rect x="1207.0" y="613" width="51.0" height="17" rx="8" fill="#EA580C"/>
+    <text x="1232.5" y="625" text-anchor="middle" class="badge" fill="#FFFFFF">HOTFIX</text>
+    <text x="1030" y="654" class="box-sub">Urgent patch from master</text>
+    <text x="1030" y="670" class="box-sub">PR -&gt; master + tag vX.Y.Z</text>
+    <text x="1030" y="686" class="box-sub">Back-merge -&gt; develop</text>
+  </g>
+  <line x1="302" y1="392" x2="362" y2="392" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
+  <line x1="302" y1="415" x2="362" y2="488" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
+  <line x1="302" y1="435" x2="362" y2="584" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
+  <line x1="632" y1="392" x2="696" y2="440" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
+  <line x1="632" y1="488" x2="696" y2="466" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
+  <line x1="632" y1="584" x2="696" y2="495" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
+  <line x1="956" y1="446" x2="1018" y2="408" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
+  <rect x="976.0" y="412.0" width="22" height="14" rx="4" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.8"/>
+  <text x="987.0" y="422.0" text-anchor="middle" class="badge" fill="#334155">QA</text>
+  <line x1="1142" y1="458" x2="1142" y2="482" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
+  <rect x="1122.0" y="455.0" width="40" height="14" rx="4" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.8"/>
+  <text x="1142.0" y="465.0" text-anchor="middle" class="badge" fill="#334155">Merge</text>
+  <line x1="1018" y1="533" x2="302" y2="445" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
+  <rect x="625.0" y="474.0" width="70" height="14" rx="4" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.8"/>
+  <text x="660.0" y="484.0" text-anchor="middle" class="badge" fill="#334155">Back-merge</text>
+  <line x1="1142" y1="584" x2="1142" y2="608" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
+</svg>

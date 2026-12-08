@@ -1,0 +1,28 @@
+flowchart LR
+    classDef app fill:#EFF6FF,stroke:#2563EB,stroke-width:1.5px,color:#1E3A8A
+    classDef db fill:#ECFDF5,stroke:#10B981,stroke-width:1.5px,color:#065F46
+    classDef test fill:#F5F3FF,stroke:#7C3AED,stroke-width:1.5px,color:#4C1D95
+    classDef cfg fill:#FFF7ED,stroke:#EA580C,stroke-width:1.5px,color:#9A3412
+    classDef planned fill:#F8FAFC,stroke:#64748B,stroke-dasharray:5 5,color:#334155
+
+    Root["📁 26_3_PersonalFinance (Root)"]:::cfg
+
+    Root --> Config["📁 Config & CI (.github/, pubspec.yaml, analysis_options.yaml)"]:::cfg
+    Root --> Assets["📁 assets/images/ (4 Brand Logos)"]:::cfg
+    Root --> Docs["📁 docs/ & Root Markdown (prd, features, run)"]:::cfg
+    Root --> Platforms["📁 Platforms (android, ios, linux, macos, windows, web)"]:::cfg
+    Root --> Lib["📁 lib/ (109 Dart Files)"]:::app
+    Root --> Tests["📁 test/ (20 Test Files, 124 Tests)"]:::test
+    Root -.-> FutureBE["📁 backend/ (NOT PRESENT - Planned Sync Only)"]:::planned
+
+    Lib --> Main["📄 main.dart (Entry & AppEntryGate)"]:::app
+    Lib --> UI["📁 ui/ (52 Screens & Widgets)"]:::app
+    Lib --> Prov["📁 providers/ (15 Riverpod Notifiers)"]:::app
+    Lib --> Core["📁 core/ (Theme, Security, Utils, Widgets)"]:::app
+    Lib --> Data["📁 data/"]:::app
+
+    Data --> Models["📁 data/models/ (17 Data Models)"]:::app
+    Data --> Repos["📁 data/repositories/ (11 Repositories)"]:::db
+    Core --> CoreDB["📁 core/database/ (AppDatabase, Tables, Seed)"]:::db
+    CoreDB --> SQLite[("🗄️ personal_finance_app.db (SQLite v9, 17 Tables)")]:::db
+    Repos --> CoreDB

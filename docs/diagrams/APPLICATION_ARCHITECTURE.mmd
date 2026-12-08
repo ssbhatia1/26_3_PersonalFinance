@@ -1,0 +1,57 @@
+flowchart TD
+    classDef app fill:#EFF6FF,stroke:#2563EB,stroke-width:1.5px,color:#1E3A8A
+    classDef db fill:#ECFDF5,stroke:#10B981,stroke-width:1.5px,color:#065F46
+    classDef test fill:#F5F3FF,stroke:#7C3AED,stroke-width:1.5px,color:#4C1D95
+    classDef cfg fill:#FFF7ED,stroke:#EA580C,stroke-width:1.5px,color:#9A3412
+    classDef planned fill:#F8FAFC,stroke:#64748B,stroke-dasharray:5 5,color:#334155
+
+    subgraph Entry["Application Bootstrap & Entry"]
+        Main["main.dart -> AppDatabase init + ProviderScope"]:::cfg
+        Gate["AppEntryGate: Splash -> Tutorial -> Auth -> Home"]:::app
+        Main --> Gate
+    end
+
+    subgraph Presentation["Presentation Layer (lib/ui/ & lib/core/widgets/)"]
+        Shell["ResponsiveScaffold (NavigationRail >=900px / NavigationBar)"]:::app
+        Screens["13 Feature UI Modules (52 Files) + fl_chart Widgets"]:::app
+        Gate --> Shell
+        Shell --> Screens
+    end
+
+    subgraph State["State Management Layer (lib/providers/ - Riverpod v3)"]
+        DI["database_provider.dart (DI Registry)"]:::app
+        Notifiers["14 Notifier & FutureProvider Modules (Auth, Account, Tx, Budget, Loan, Goal, Investment, Recurring, Settings)"]:::app
+        Screens <-->|"ref.watch / ref.read"| Notifiers
+        DI --> Notifiers
+    end
+
+    subgraph DomainData["Data & Repository Layer (lib/data/)"]
+        Repos["11 Repositories (Account, Transaction, Auth, Budget, Loan, Investment, Goal, Recurring, Category, Attachment, Settings)"]:::db
+        Models["17 Immutable Models (toMap / fromMap)"]:::app
+        Crypto["CryptoUtils (SHA-256, Salts, Surrogate Tokens)"]:::cfg
+        Utils["PdfExporter, CsvCodec, FileLauncher, Formatters"]:::cfg
+        Notifiers --> Repos
+        Repos <--> Models
+        Repos --> Crypto
+        Screens --> Utils
+        Repos --> Utils
+    end
+
+    subgraph Persistence["Local Persistence & Device Storage"]
+        AppDB["AppDatabase (v9, FFI on Desktop, Portable Pathing)"]:::db
+        SQLite[("personal_finance_app.db (17 Tables, 20 Indexes)")]:::db
+        Prefs[("SharedPreferences (app_session_token)")]:::db
+        LocalFS[("Local File System (attachments/, .json, .csv, .pdf)")]:::db
+        Repos --> AppDB
+        AppDB --> SQLite
+        Repos --> Prefs
+        Repos --> LocalFS
+    end
+
+    subgraph FutureSync["Optional Future Sync (NOT IMPLEMENTED - PLANNED)"]
+        SyncMod["Sync Coordinator + sync_outbox (PLANNED)"]:::planned
+        CloudAPI["Backend REST API + PostgreSQL + Object Storage (PLANNED)"]:::planned
+        SyncMod -.->|"HTTPS + JWT"| CloudAPI
+    end
+
+    Repos -.->|"Future Opt-In"| SyncMod
