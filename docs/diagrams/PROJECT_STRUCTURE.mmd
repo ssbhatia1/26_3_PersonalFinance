@@ -3,26 +3,26 @@ flowchart LR
     classDef db fill:#ECFDF5,stroke:#10B981,stroke-width:1.5px,color:#065F46
     classDef test fill:#F5F3FF,stroke:#7C3AED,stroke-width:1.5px,color:#4C1D95
     classDef cfg fill:#FFF7ED,stroke:#EA580C,stroke-width:1.5px,color:#9A3412
+    classDef be fill:#F0FDF4,stroke:#059669,stroke-width:1.5px,color:#064E3B
     classDef planned fill:#F8FAFC,stroke:#64748B,stroke-dasharray:5 5,color:#334155
 
-    Root["📁 26_3_PersonalFinance (Root)"]:::cfg
+    Root["📁 26_3_PersonalFinance (Full-Stack Root)"]:::cfg
 
-    Root --> Config["📁 Config & CI (.github/, pubspec.yaml, analysis_options.yaml)"]:::cfg
-    Root --> Assets["📁 assets/images/ (4 Brand Logos)"]:::cfg
-    Root --> Docs["📁 docs/ & Root Markdown (prd, features, run)"]:::cfg
-    Root --> Platforms["📁 Platforms (android, ios, linux, macos, windows, web)"]:::cfg
-    Root --> Lib["📁 lib/ (109 Dart Files)"]:::app
-    Root --> Tests["📁 test/ (20 Test Files, 124 Tests)"]:::test
-    Root -.-> FutureBE["📁 backend/ (NOT PRESENT - Planned Sync Only)"]:::planned
+    Root --> RootCfg["📁 .github/workflows/, scripts/, docs/, README.md, .gitignore"]:::cfg
+    Root --> Frontend["📁 frontend/ (Flutter Client - Local-First)"]:::app
+    Root --> Backend["📁 backend/ (Spring Boot 3.3.4 / Java 21 Scaffold)"]:::be
 
-    Lib --> Main["📄 main.dart (Entry & AppEntryGate)"]:::app
-    Lib --> UI["📁 ui/ (52 Screens & Widgets)"]:::app
-    Lib --> Prov["📁 providers/ (15 Riverpod Notifiers)"]:::app
-    Lib --> Core["📁 core/ (Theme, Security, Utils, Widgets)"]:::app
-    Lib --> Data["📁 data/"]:::app
+    Frontend --> FMain["📄 main.dart"]:::app
+    Frontend --> FApp["📁 app/ (app.dart, theme/)"]:::app
+    Frontend --> FCore["📁 core/ (database/, security/, utils/, constants/, widgets/)"]:::app
+    Frontend --> FShared["📁 shared/ (providers/, models/)"]:::app
+    Frontend --> FFeatures["📁 features/ (15 Feature Modules: data / domain / presentation)"]:::app
+    Frontend --> FAssets["📁 assets/images/ & 6 Platforms (android, ios, web, win, mac, linux)"]:::cfg
+    Frontend --> FTests["📁 test/ (20 Test Files)"]:::test
+    FCore --> SQLite[("🗄️ personal_finance_app.db (SQLite v9, 17 Tables)")]:::db
 
-    Data --> Models["📁 data/models/ (17 Data Models)"]:::app
-    Data --> Repos["📁 data/repositories/ (11 Repositories)"]:::db
-    Core --> CoreDB["📁 core/database/ (AppDatabase, Tables, Seed)"]:::db
-    CoreDB --> SQLite[("🗄️ personal_finance_app.db (SQLite v9, 17 Tables)")]:::db
-    Repos --> CoreDB
+    Backend --> BApp["📄 PersonalFinanceApplication.java & pom.xml"]:::be
+    Backend --> BCommon["📁 common/ (config, response, exception, security, audit, util)"]:::be
+    Backend --> BFeatures["📁 features/ (15 Feature Packages - Sync Placeholders)"]:::planned
+    Backend --> BRes["📁 resources/ (application.yml, dev/prod profiles, db/migration/)"]:::cfg
+    Backend --> BTest["📁 src/test/java/ (ApiResponseTest)"]:::test

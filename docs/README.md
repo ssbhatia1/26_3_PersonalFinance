@@ -34,7 +34,10 @@ This directory contains the complete technical, architectural, database, securit
 | [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | `STR-001` | Complete verified directory tree, logical group breakdown, and folder responsibilities | Complete |
 | [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md) | `ARC-002` | Layered architecture, database architecture, Riverpod/repository data flow, and platform support visuals | Complete |
 | [GIT_BRANCHING_STRATEGY.md](GIT_BRANCHING_STRATEGY.md) | `GIT-003` | Verified Git branches/tags, recommended team branching model, PR/review flow, and conflict guidelines | Complete |
-| [diagrams/PROJECT_STRUCTURE.mmd](diagrams/PROJECT_STRUCTURE.mmd) · [SVG](diagrams/PROJECT_STRUCTURE.svg) | — | Mermaid source and vector export for Flutter project structure | Complete |
+| [FRONTEND_ARCHITECTURE.md](FRONTEND_ARCHITECTURE.md) | `FARC-004` | Flutter feature-based architecture (`app/`, `core/`, `shared/`, `features/`), Riverpod providers, SQLite/local-first storage | Complete |
+| [BACKEND_ARCHITECTURE.md](BACKEND_ARCHITECTURE.md) | `BARC-005` | Spring Boot 3.3.4 / Java 21 modular scaffold (`common/`, `features/`), security, validation, PostgreSQL/Flyway placeholders | Complete |
+| [MIGRATION_REPORT.md](MIGRATION_REPORT.md) | `MIG-006` | Full-stack reorganization summary, file mapping from flat `lib/` to `frontend/lib/`, import verification, and tool constraints | Complete |
+| [diagrams/PROJECT_STRUCTURE.mmd](diagrams/PROJECT_STRUCTURE.mmd) · [SVG](diagrams/PROJECT_STRUCTURE.svg) | — | Mermaid source and vector export for full-stack repository structure | Complete |
 | [diagrams/APPLICATION_ARCHITECTURE.mmd](diagrams/APPLICATION_ARCHITECTURE.mmd) · [SVG](diagrams/APPLICATION_ARCHITECTURE.svg) | — | Mermaid source and vector export for layered application architecture | Complete |
 | [diagrams/GIT_BRANCHING_WORKFLOW.mmd](diagrams/GIT_BRANCHING_WORKFLOW.mmd) · [SVG](diagrams/GIT_BRANCHING_WORKFLOW.svg) | — | Mermaid source and vector export for Git branching and PR release workflow | Complete |
 

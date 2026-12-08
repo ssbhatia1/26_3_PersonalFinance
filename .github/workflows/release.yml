@@ -48,7 +48,7 @@ jobs:
           elif [[ "$REF_NAME" == v* ]]; then
             RAW="$REF_NAME"
           else
-            PUB_VER=$(grep '^version:' pubspec.yaml | sed 's/version:[[:space:]]*//; s/+.*//; s/[[:space:]]//g')
+            PUB_VER=$(grep '^version:' frontend/pubspec.yaml | sed 's/version:[[:space:]]*//; s/+.*//; s/[[:space:]]//g')
             RAW="${PUB_VER:-1.0.0}"
           fi
           CLEAN_VER="${RAW#v}"
@@ -64,6 +64,9 @@ jobs:
     name: Build Windows (x64)
     needs: versions
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -86,7 +89,8 @@ jobs:
       - name: Package Windows Installer & Portable Archive
         shell: pwsh
         run: |
-          $distDir = Join-Path $env:GITHUB_WORKSPACE "build\dist"
+          $frontendDir = Join-Path $env:GITHUB_WORKSPACE "frontend"
+          $distDir = Join-Path $frontendDir "build\dist"
           if (-not (Test-Path $distDir)) {
             New-Item -ItemType Directory -Path $distDir -Force | Out-Null
           }
@@ -101,10 +105,10 @@ jobs:
           Write-Host "Compiling Windows Setup Wizard (.exe) with Next-Next-Install flow..."
           & $isccPath `
             "/DMyAppVersion=${{ needs.versions.outputs.version-name }}" `
-            "/DMyAppSourceDir=$env:GITHUB_WORKSPACE\build\windows\x64\runner\Release" `
+            "/DMyAppSourceDir=$frontendDir\build\windows\x64\runner\Release" `
             "/O$distDir" `
             "/F${{ env.PROJECT_NAME }}-Windows-x64" `
-            "$env:GITHUB_WORKSPACE\windows\installer\setup.iss"
+            "$frontendDir\windows\installer\setup.iss"
 
           # Inno Setup generates OutputBaseFilename.exe (or setup.exe)
           $installerPath = Join-Path $distDir "${{ env.PROJECT_NAME }}-Windows-x64.exe"
@@ -117,13 +121,13 @@ jobs:
 
           Write-Host "Creating Windows portable ZIP archive..."
           # Add .portable marker file so the extracted zip build uses folder-based data
-          New-Item -ItemType File -Path "$env:GITHUB_WORKSPACE\build\windows\x64\runner\Release\.portable" -Force | Out-Null
-          if (-not (Test-Path "$env:GITHUB_WORKSPACE\build\windows\x64\runner\Release\data")) {
-            New-Item -ItemType Directory -Path "$env:GITHUB_WORKSPACE\build\windows\x64\runner\Release\data" -Force | Out-Null
+          New-Item -ItemType File -Path "$frontendDir\build\windows\x64\runner\Release\.portable" -Force | Out-Null
+          if (-not (Test-Path "$frontendDir\build\windows\x64\runner\Release\data")) {
+            New-Item -ItemType Directory -Path "$frontendDir\build\windows\x64\runner\Release\data" -Force | Out-Null
           }
 
           Compress-Archive `
-            -Path "$env:GITHUB_WORKSPACE\build\windows\x64\runner\Release\*" `
+            -Path "$frontendDir\build\windows\x64\runner\Release\*" `
             -DestinationPath "$distDir\${{ env.PROJECT_NAME }}-Windows-x64.zip" `
             -Force
 
@@ -134,7 +138,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PROJECT_NAME }}-windows
-          path: build/dist/*
+          path: frontend/build/dist/*
           retention-days: 14
 
   # =========================================================================
@@ -144,6 +148,9 @@ jobs:
     name: Build Linux (.deb & .zip)
     needs: versions
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -173,20 +180,20 @@ jobs:
         run: |
           mkdir -p build/dist
           chmod +x linux/packaging/build_deb.sh
-          ./linux/packaging/build_deb.sh "${{ needs.versions.outputs.version-name }}" "$GITHUB_WORKSPACE/build/dist" "${{ env.PROJECT_NAME }}"
+          ./linux/packaging/build_deb.sh "${{ needs.versions.outputs.version-name }}" "$GITHUB_WORKSPACE/frontend/build/dist" "${{ env.PROJECT_NAME }}"
 
           cd build/linux/x64/release/bundle
-          zip -r "$GITHUB_WORKSPACE/build/dist/${{ env.PROJECT_NAME }}-Linux-x64.zip" .
-          tar -czf "$GITHUB_WORKSPACE/build/dist/${{ env.PROJECT_NAME }}-Linux-x64.tar.gz" .
+          zip -r "$GITHUB_WORKSPACE/frontend/build/dist/${{ env.PROJECT_NAME }}-Linux-x64.zip" .
+          tar -czf "$GITHUB_WORKSPACE/frontend/build/dist/${{ env.PROJECT_NAME }}-Linux-x64.tar.gz" .
 
           echo "Generated Linux distribution files:"
-          ls -lh "$GITHUB_WORKSPACE/build/dist"
+          ls -lh "$GITHUB_WORKSPACE/frontend/build/dist"
 
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PROJECT_NAME }}-linux
-          path: build/dist/*
+          path: frontend/build/dist/*
           retention-days: 14
 
   # =========================================================================
@@ -196,6 +203,9 @@ jobs:
     name: Build macOS (.dmg & .zip)
     needs: versions
     runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -219,16 +229,16 @@ jobs:
         shell: bash
         run: |
           chmod +x macos/packaging/build_dmg.sh
-          ./macos/packaging/build_dmg.sh "${{ needs.versions.outputs.version-name }}" "$GITHUB_WORKSPACE/build/dist" "${{ env.PROJECT_NAME }}"
+          ./macos/packaging/build_dmg.sh "${{ needs.versions.outputs.version-name }}" "$GITHUB_WORKSPACE/frontend/build/dist" "${{ env.PROJECT_NAME }}"
 
           echo "Generated macOS distribution files:"
-          ls -lh "$GITHUB_WORKSPACE/build/dist"
+          ls -lh "$GITHUB_WORKSPACE/frontend/build/dist"
 
       - name: Upload macOS Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PROJECT_NAME }}-macos
-          path: build/dist/*
+          path: frontend/build/dist/*
           retention-days: 14
 
   # =========================================================================
@@ -238,6 +248,9 @@ jobs:
     name: Build Android (.apk)
     needs: versions
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -272,7 +285,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PROJECT_NAME }}-android
-          path: build/dist/*
+          path: frontend/build/dist/*
           retention-days: 14
 
   # =========================================================================
@@ -282,6 +295,9 @@ jobs:
     name: Build iOS (.ipa)
     needs: versions
     runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -305,15 +321,15 @@ jobs:
           cd build/ios/iphoneos
           mkdir -p Payload
           cp -R Runner.app Payload/Runner.app
-          zip -r "$GITHUB_WORKSPACE/build/dist/${{ env.PROJECT_NAME }}-iOS.ipa" Payload
+          zip -r "$GITHUB_WORKSPACE/frontend/build/dist/${{ env.PROJECT_NAME }}-iOS.ipa" Payload
           echo "Generated iOS IPA package:"
-          ls -lh "$GITHUB_WORKSPACE/build/dist"
+          ls -lh "$GITHUB_WORKSPACE/frontend/build/dist"
 
       - name: Upload iOS Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.PROJECT_NAME }}-ios
-          path: build/dist/*
+          path: frontend/build/dist/*
           retention-days: 14
 
   # =========================================================================

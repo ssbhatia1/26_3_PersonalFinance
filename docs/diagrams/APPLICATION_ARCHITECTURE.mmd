@@ -5,31 +5,31 @@ flowchart TD
     classDef cfg fill:#FFF7ED,stroke:#EA580C,stroke-width:1.5px,color:#9A3412
     classDef planned fill:#F8FAFC,stroke:#64748B,stroke-dasharray:5 5,color:#334155
 
-    subgraph Entry["Application Bootstrap & Entry"]
-        Main["main.dart -> AppDatabase init + ProviderScope"]:::cfg
-        Gate["AppEntryGate: Splash -> Tutorial -> Auth -> Home"]:::app
+    subgraph Entry["1. Bootstrap & Entry Gate (frontend/lib/)"]
+        Main["main.dart -> AppDatabase init + cleanUntokenizedData() -> ProviderScope"]:::cfg
+        Gate["app/app.dart (AppEntryGate: Splash -> Tutorial -> Auth -> Home)"]:::app
         Main --> Gate
     end
 
-    subgraph Presentation["Presentation Layer (lib/ui/ & lib/core/widgets/)"]
+    subgraph Presentation["2. Presentation Layer (features/*/presentation/ & core/widgets/)"]
         Shell["ResponsiveScaffold (NavigationRail >=900px / NavigationBar)"]:::app
-        Screens["13 Feature UI Modules (52 Files) + fl_chart Widgets"]:::app
+        Screens["15 Feature Modules (Presentation Screens, Widgets & Notifiers)"]:::app
         Gate --> Shell
         Shell --> Screens
     end
 
-    subgraph State["State Management Layer (lib/providers/ - Riverpod v3)"]
-        DI["database_provider.dart (DI Registry)"]:::app
-        Notifiers["14 Notifier & FutureProvider Modules (Auth, Account, Tx, Budget, Loan, Goal, Investment, Recurring, Settings)"]:::app
+    subgraph State["3. Riverpod State & Shared DI (shared/providers/ & features/*/presentation/providers/)"]
+        DI["shared/providers/database_provider.dart (DI Registry)"]:::app
+        Notifiers["Feature Providers & Notifiers (Auth, Account, Tx, Budget, Loan, Goal, Investment, Recurring, Settings)"]:::app
         Screens <-->|"ref.watch / ref.read"| Notifiers
         DI --> Notifiers
     end
 
-    subgraph DomainData["Data & Repository Layer (lib/data/)"]
-        Repos["11 Repositories (Account, Transaction, Auth, Budget, Loan, Investment, Goal, Recurring, Category, Attachment, Settings)"]:::db
-        Models["17 Immutable Models (toMap / fromMap)"]:::app
-        Crypto["CryptoUtils (SHA-256, Salts, Surrogate Tokens)"]:::cfg
-        Utils["PdfExporter, CsvCodec, FileLauncher, Formatters"]:::cfg
+    subgraph DomainData["4. Data, Domain & Security Layer (features/*/data/, core/, shared/)"]
+        Repos["Feature Repositories (Auth, Account, Transaction, Category, Budget, Goal, Loan, Investment, Recurring, Attachment, Settings)"]:::db
+        Models["Feature & Shared Models (toMap / fromMap)"]:::app
+        Crypto["core/security/CryptoUtils (SHA-256, Salts, Surrogate Tokens)"]:::cfg
+        Utils["core/utils/ (PdfExporter, CsvCodec, FileLauncher, Formatters)"]:::cfg
         Notifiers --> Repos
         Repos <--> Models
         Repos --> Crypto
@@ -37,8 +37,8 @@ flowchart TD
         Repos --> Utils
     end
 
-    subgraph Persistence["Local Persistence & Device Storage"]
-        AppDB["AppDatabase (v9, FFI on Desktop, Portable Pathing)"]:::db
+    subgraph Persistence["5. Local Persistence & Device Storage"]
+        AppDB["core/database/AppDatabase (v9, FFI on Desktop, Portable Pathing)"]:::db
         SQLite[("personal_finance_app.db (17 Tables, 20 Indexes)")]:::db
         Prefs[("SharedPreferences (app_session_token)")]:::db
         LocalFS[("Local File System (attachments/, .json, .csv, .pdf)")]:::db
@@ -48,10 +48,10 @@ flowchart TD
         Repos --> LocalFS
     end
 
-    subgraph FutureSync["Optional Future Sync (NOT IMPLEMENTED - PLANNED)"]
-        SyncMod["Sync Coordinator + sync_outbox (PLANNED)"]:::planned
-        CloudAPI["Backend REST API + PostgreSQL + Object Storage (PLANNED)"]:::planned
-        SyncMod -.->|"HTTPS + JWT"| CloudAPI
+    subgraph FutureBackend["6. Optional Backend Scaffold (backend/ - Spring Boot 3.3.4 / Java 21)"]
+        Scaffold["PersonalFinanceApplication + common/ (Security, Exceptions, Audit) + 15 Feature Placeholders"]:::planned
+        FutureDB["PostgreSQL + Flyway (PLANNED - No Live Connections or Financial APIs Yet)"]:::planned
+        Scaffold -.-> FutureDB
     end
 
-    Repos -.->|"Future Opt-In"| SyncMod
+    Repos -.->|"Optional Future Sync"| Scaffold

@@ -1,0 +1,10 @@
+# Production profile — all datasource and security secrets must be injected via environment/secret manager.
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    show-sql: false
+    hibernate:
+      ddl-auto: validate

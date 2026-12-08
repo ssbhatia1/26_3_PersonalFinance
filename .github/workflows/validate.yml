@@ -7,9 +7,12 @@ permissions:
   contents: read
 
 jobs:
-  validate:
-    name: Code Analysis & Static Checks
+  validate-frontend:
+    name: Frontend Analysis & Static Checks
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -28,3 +31,23 @@ jobs:
 
       - name: Static code analysis
         run: dart analyze --fatal-warnings
+
+  validate-backend:
+    name: Backend Compile & Unit Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'maven'
+
+      - name: Maven compile and test
+        run: mvn -B test

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="820" viewBox="0 0 1320 820">
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="860" viewBox="0 0 1320 860">
   <defs>
     <style>
       .title { font-family: "Segoe UI", Arial, sans-serif; font-size: 22px; font-weight: 700; fill: #0F172A; }
@@ -20,181 +20,160 @@
       <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.06"/>
     </filter>
   </defs>
-  <rect width="1320" height="820" fill="#FFFFFF"/>
+  <rect width="1320" height="860" fill="#FFFFFF"/>
   <rect x="0" y="0" width="1320" height="74" fill="#F8FAFC"/>
   <line x1="0" y1="74" x2="1320" y2="74" stroke="#E2E8F0" stroke-width="1.5"/>
-  <text x="32" y="34" class="title">26_3_PersonalFinance — Repository &amp; Flutter Project Structure</text>
-  <text x="32" y="56" class="subtitle">Local-First Flutter Client (Riverpod + SQLite v9) | Branch: trupti | Version: 1.0.0+1</text>
+  <text x="32" y="34" class="title">26_3_PersonalFinance — Modular Full-Stack Repository Structure</text>
+  <text x="32" y="56" class="subtitle">Local-First Flutter Client (frontend/) + Spring Boot 3.3.4 Scaffold (backend/) | Branch: trupti</text>
 
   <rect x="32" y="86" width="14" height="14" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
-  <text x="52" y="97" class="legend-txt">Flutter App &amp; Models</text>
-  <rect x="204.0" y="86" width="14" height="14" rx="3" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5"/>
-  <text x="224.0" y="97" class="legend-txt">Database &amp; Repositories</text>
-  <rect x="395.5" y="86" width="14" height="14" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
-  <text x="415.5" y="97" class="legend-txt">Automated Tests</text>
-  <rect x="535.0" y="86" width="14" height="14" rx="3" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.5"/>
-  <text x="555.0" y="97" class="legend-txt">Config, CI/CD &amp; Platforms</text>
-  <rect x="739.5" y="86" width="14" height="14" rx="3" fill="#F8FAFC" stroke="#64748B" stroke-width="1.5"/>
-  <text x="759.5" y="97" class="legend-txt">Planned / Absent Backend</text>
+  <text x="52" y="97" class="legend-txt">Flutter Frontend (Feature-Based)</text>
+  <rect x="282.0" y="86" width="14" height="14" rx="3" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5"/>
+  <text x="302.0" y="97" class="legend-txt">SQLite Persistence &amp; Maven Backend</text>
+  <rect x="545.0" y="86" width="14" height="14" rx="3" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
+  <text x="565.0" y="97" class="legend-txt">Automated Tests (Flutter &amp; JUnit)</text>
+  <rect x="801.5" y="86" width="14" height="14" rx="3" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.5"/>
+  <text x="821.5" y="97" class="legend-txt">Root Config, CI/CD &amp; Platforms</text>
+  <rect x="1038.5" y="86" width="14" height="14" rx="3" fill="#F8FAFC" stroke="#64748B" stroke-width="1.5"/>
+  <text x="1058.5" y="97" class="legend-txt">Future Sync Placeholders (Scaffold Only)</text>
   <g filter="url(#shadow)">
-    <rect x="32" y="118" width="250" height="108" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6"/>
-    <path d="M 42 118 H 272 Q 282 118 282 128 V 146 H 32 V 128 Q 32 118 42 118 Z" fill="#FFEDD5"/>
+    <rect x="32" y="118" width="260" height="126" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6"/>
+    <path d="M 42 118 H 282 Q 292 118 292 128 V 146 H 32 V 128 Q 32 118 42 118 Z" fill="#FFEDD5"/>
     <text x="44" y="137" class="box-title" fill="#9A3412">Root: 26_3_PersonalFinance/</text>
-    <text x="44" y="164" class="box-sub">pubspec.yaml / pubspec.lock</text>
-    <text x="44" y="180" class="box-sub">analysis_options.yaml</text>
-    <text x="44" y="196" class="box-sub">.github/workflows/ (2 files)</text>
-    <text x="44" y="212" class="box-sub">prd.md, features.md, run.md</text>
+    <text x="44" y="164" class="box-sub">README.md, .gitignore</text>
+    <text x="44" y="180" class="box-sub">.github/workflows/ (validate, release)</text>
+    <text x="44" y="196" class="box-sub">scripts/validate_all.ps1 &amp; README.md</text>
+    <text x="44" y="212" class="box-sub">docs/ (01-16, ARCHITECTURE, MIGRATION)</text>
+    <text x="44" y="228" class="box-sub">prd.md, features.md, run.md</text>
   </g>
   <g filter="url(#shadow)">
-    <rect x="32" y="255" width="250" height="96" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6"/>
-    <path d="M 42 255 H 272 Q 282 255 282 265 V 283 H 32 V 265 Q 32 255 42 255 Z" fill="#FFEDD5"/>
-    <text x="44" y="274" class="box-title" fill="#9A3412">assets/images/</text>
-    <text x="44" y="301" class="box-sub">app_logo.jpg, app_logo.png</text>
-    <text x="44" y="317" class="box-sub">app_logo_clean.png</text>
-    <text x="44" y="333" class="box-sub">app_logo_emblem.png</text>
+    <rect x="32" y="264" width="260" height="102" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6"/>
+    <path d="M 42 264 H 282 Q 292 264 292 274 V 292 H 32 V 274 Q 32 264 42 264 Z" fill="#FFEDD5"/>
+    <text x="44" y="283" class="box-title" fill="#9A3412">frontend/assets/ &amp; Config</text>
+    <text x="44" y="310" class="box-sub">pubspec.yaml, pubspec.lock</text>
+    <text x="44" y="326" class="box-sub">analysis_options.yaml, .metadata</text>
+    <text x="44" y="342" class="box-sub">assets/images/ (Brand Logos)</text>
+    <text x="44" y="358" class="box-sub">frontend/README.md</text>
   </g>
   <g filter="url(#shadow)">
-    <rect x="32" y="372" width="250" height="114" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6"/>
-    <path d="M 42 372 H 272 Q 282 372 282 382 V 400 H 32 V 382 Q 32 372 42 372 Z" fill="#FFEDD5"/>
-    <text x="44" y="391" class="box-title" fill="#9A3412">Platform Runners (6)</text>
-    <text x="44" y="418" class="box-sub">windows/ (setup.iss + C++ runner)</text>
-    <text x="44" y="434" class="box-sub">linux/ (build_deb.sh + GTK)</text>
-    <text x="44" y="450" class="box-sub">macos/ (build_dmg.sh + Xcode)</text>
-    <text x="44" y="466" class="box-sub">android/ &amp; ios/ | web/ (no DB)</text>
+    <rect x="32" y="386" width="260" height="108" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6"/>
+    <path d="M 42 386 H 282 Q 292 386 292 396 V 414 H 32 V 396 Q 32 386 42 386 Z" fill="#FFEDD5"/>
+    <text x="44" y="405" class="box-title" fill="#9A3412">frontend/ Platform Runners (6)</text>
+    <text x="44" y="432" class="box-sub">windows/ (setup.iss + C++ runner)</text>
+    <text x="44" y="448" class="box-sub">linux/ (build_deb.sh + GTK)</text>
+    <text x="44" y="464" class="box-sub">macos/ (build_dmg.sh + Xcode)</text>
+    <text x="44" y="480" class="box-sub">android/, ios/, web/</text>
   </g>
   <g filter="url(#shadow)">
-    <rect x="32" y="508" width="250" height="114" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.6"/>
-    <path d="M 42 508 H 272 Q 282 508 282 518 V 536 H 32 V 518 Q 32 508 42 508 Z" fill="#EDE9FE"/>
-    <text x="44" y="527" class="box-title" fill="#4C1D95">test/ (20 Test Files)</text>
-    <rect x="203.5" y="513" width="70.5" height="17" rx="8" fill="#7C3AED"/>
-    <text x="238.75" y="525" text-anchor="middle" class="badge" fill="#FFFFFF">124 TESTS</text>
-    <text x="44" y="554" class="box-sub">124 static test declarations</text>
-    <text x="44" y="570" class="box-sub">Accounting, Auth/Crypto, Budgets</text>
-    <text x="44" y="586" class="box-sub">Backup/Export, Reports, Goals</text>
-    <text x="44" y="602" class="box-sub">Loans, Investments, Widgets</text>
+    <rect x="32" y="514" width="260" height="104" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.6"/>
+    <path d="M 42 514 H 282 Q 292 514 292 524 V 542 H 32 V 524 Q 32 514 42 514 Z" fill="#EDE9FE"/>
+    <text x="44" y="533" class="box-title" fill="#4C1D95">frontend/test/ (20 Test Files)</text>
+    <rect x="194.0" y="519" width="90.0" height="17" rx="8" fill="#7C3AED"/>
+    <text x="239.0" y="531" text-anchor="middle" class="badge" fill="#FFFFFF">FLUTTER TEST</text>
+    <text x="44" y="560" class="box-sub">Accounting, Auth/Crypto, Budgets</text>
+    <text x="44" y="576" class="box-sub">Backup/Export, Reports, Goals</text>
+    <text x="44" y="592" class="box-sub">Loans, Investments, Widgets</text>
+    <text x="44" y="608" class="box-sub">Imports via package:personal_finance</text>
   </g>
   <g filter="url(#shadow)">
-    <rect x="32" y="646" width="250" height="96" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6"/>
-    <path d="M 42 646 H 272 Q 282 646 282 656 V 674 H 32 V 656 Q 32 646 42 646 Z" fill="#FFEDD5"/>
-    <text x="44" y="665" class="box-title" fill="#9A3412">docs/ (Canonical + Ref)</text>
-    <text x="44" y="692" class="box-sub">01-16 Canonical Deliverables</text>
-    <text x="44" y="708" class="box-sub">PROJECT_STRUCTURE / ARCHITECTURE</text>
-    <text x="44" y="724" class="box-sub">GIT_BRANCHING_STRATEGY + diagrams/</text>
+    <rect x="32" y="638" width="260" height="166" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.6"/>
+    <path d="M 42 638 H 282 Q 292 638 292 648 V 666 H 32 V 648 Q 32 638 42 638 Z" fill="#D1FAE5"/>
+    <text x="44" y="657" class="box-title" fill="#065F46">backend/ (Spring Boot 3.3.4)</text>
+    <rect x="200.5" y="643" width="83.5" height="17" rx="8" fill="#10B981"/>
+    <text x="242.25" y="655" text-anchor="middle" class="badge" fill="#FFFFFF">MAVEN BUILD</text>
+    <text x="44" y="684" class="box-sub">pom.xml (Java 21, Spring Web/Security/JPA)</text>
+    <text x="44" y="700" class="box-sub">common/ (Config, Response, Security, Audit)</text>
+    <text x="44" y="716" class="box-sub">features/ (15 Placeholder Packages)</text>
+    <text x="44" y="732" class="box-sub">resources/ (application*.yml, db/migration/)</text>
+    <text x="44" y="748" class="box-sub">src/test/java/ (ApiResponseTest - 3 tests)</text>
   </g>
   <rect x="336" y="118" width="952" height="540" rx="12" fill="#F8FAFC" stroke="#2563EB" stroke-width="1.4"/>
-  <text x="350" y="140" class="group-lbl">lib/ — Flutter Application Source (109 Dart Files)</text>
+  <text x="350" y="140" class="group-lbl">frontend/lib/ — Feature-Based Flutter Source (110 Dart Files)</text>
   <g filter="url(#shadow)">
-    <rect x="356" y="152" width="270" height="92" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
-    <path d="M 366 152 H 616 Q 626 152 626 162 V 180 H 356 V 162 Q 356 152 366 152 Z" fill="#DBEAFE"/>
-    <text x="368" y="171" class="box-title" fill="#1E3A8A">lib/main.dart</text>
-    <rect x="573.5" y="157" width="44.5" height="17" rx="8" fill="#2563EB"/>
-    <text x="595.75" y="169" text-anchor="middle" class="badge" fill="#FFFFFF">ENTRY</text>
-    <text x="368" y="198" class="box-sub">WidgetsFlutterBinding.ensureInitialized()</text>
-    <text x="368" y="214" class="box-sub">AppDatabase.instance + cleanUntokenizedData</text>
-    <text x="368" y="230" class="box-sub">ProviderScope -&gt; AppEntryGate</text>
+    <rect x="356" y="152" width="275" height="114" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+    <path d="M 366 152 H 621 Q 631 152 631 162 V 180 H 356 V 162 Q 356 152 366 152 Z" fill="#DBEAFE"/>
+    <text x="368" y="171" class="box-title" fill="#1E3A8A">main.dart &amp; app/</text>
+    <rect x="552.5" y="157" width="70.5" height="17" rx="8" fill="#2563EB"/>
+    <text x="587.75" y="169" text-anchor="middle" class="badge" fill="#FFFFFF">BOOTSTRAP</text>
+    <text x="368" y="198" class="box-sub">main.dart -&gt; AppDatabase init + ProviderScope</text>
+    <text x="368" y="214" class="box-sub">app/app.dart (AppEntryGate + navigation shell)</text>
+    <text x="368" y="230" class="box-sub">app/theme/ (app_colors.dart, app_theme.dart)</text>
   </g>
   <g filter="url(#shadow)">
-    <rect x="356" y="266" width="270" height="166" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
-    <path d="M 366 266 H 616 Q 626 266 626 276 V 294 H 356 V 276 Q 356 266 366 266 Z" fill="#DBEAFE"/>
-    <text x="368" y="285" class="box-title" fill="#1E3A8A">lib/core/ (13 Files)</text>
-    <text x="368" y="312" class="box-sub">constants/: app_colors, app_theme</text>
-    <text x="368" y="328" class="box-sub">security/: crypto_utils (SHA-256, tokens)</text>
-    <text x="368" y="344" class="box-sub">utils/: currency, date, file_launcher,</text>
-    <text x="368" y="360" class="box-sub">  pdf_exporter (A4 multi-page PDF)</text>
-    <text x="368" y="376" class="box-sub">widgets/: app_logo, tracer_chart,</text>
-    <text x="368" y="392" class="box-sub">  responsive_scaffold (10 tabs)</text>
+    <rect x="356" y="284" width="275" height="174" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+    <path d="M 366 284 H 621 Q 631 284 631 294 V 312 H 356 V 294 Q 356 284 366 284 Z" fill="#DBEAFE"/>
+    <text x="368" y="303" class="box-title" fill="#1E3A8A">core/ (Infrastructure)</text>
+    <text x="368" y="330" class="box-sub">constants/: app_constants</text>
+    <text x="368" y="346" class="box-sub">database/: AppDatabase (v9), tables, seed_data</text>
+    <text x="368" y="362" class="box-sub">security/: CryptoUtils (SHA-256, tokens)</text>
+    <text x="368" y="378" class="box-sub">utils/: PdfExporter, CsvCodec, FileLauncher,</text>
+    <text x="368" y="394" class="box-sub">  currency_formatter, date_formatter</text>
+    <text x="368" y="410" class="box-sub">widgets/: AppLogo, TracerChart, ResponsiveScaffold</text>
   </g>
   <g filter="url(#shadow)">
-    <rect x="356" y="454" width="270" height="178" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
-    <path d="M 366 454 H 616 Q 626 454 626 464 V 482 H 356 V 464 Q 356 454 366 454 Z" fill="#DBEAFE"/>
-    <text x="368" y="473" class="box-title" fill="#1E3A8A">lib/ui/ (52 Files, 13 Modules)</text>
-    <rect x="554.0" y="459" width="64.0" height="17" rx="8" fill="#2563EB"/>
-    <text x="586.0" y="471" text-anchor="middle" class="badge" fill="#FFFFFF">52 FILES</text>
-    <text x="368" y="500" class="box-sub">splash/, onboarding/, auth/</text>
-    <text x="368" y="516" class="box-sub">dashboard/ (16 files, fl_chart cards)</text>
-    <text x="368" y="532" class="box-sub">accounts/ (5), transactions/ (3)</text>
-    <text x="368" y="548" class="box-sub">budgets/ (6), loans/ (4), goals/ (2)</text>
-    <text x="368" y="564" class="box-sub">investments/ (2), recurring/ (4)</text>
-    <text x="368" y="580" class="box-sub">reports/ (2), settings/ (5)</text>
+    <rect x="356" y="476" width="275" height="156" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.6"/>
+    <path d="M 366 476 H 621 Q 631 476 631 486 V 504 H 356 V 486 Q 356 476 366 476 Z" fill="#D1FAE5"/>
+    <text x="368" y="495" class="box-title" fill="#065F46">shared/ (Cross-Feature DI &amp; Models)</text>
+    <rect x="552.5" y="481" width="70.5" height="17" rx="8" fill="#10B981"/>
+    <text x="587.75" y="493" text-anchor="middle" class="badge" fill="#FFFFFF">SHARED DI</text>
+    <text x="368" y="522" class="box-sub">shared/providers/database_provider.dart</text>
+    <text x="368" y="538" class="box-sub">shared/providers/ (shared UI &amp; theme state)</text>
+    <text x="368" y="554" class="box-sub">shared/models/report.dart</text>
+    <text x="368" y="570" class="box-sub">SQLite store: personal_finance_app.db (v9)</text>
+    <text x="368" y="586" class="box-sub">SharedPreferences: app_session_token</text>
   </g>
   <g filter="url(#shadow)">
-    <rect x="672" y="152" width="285" height="224" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
-    <path d="M 682 152 H 947 Q 957 152 957 162 V 180 H 672 V 162 Q 672 152 682 152 Z" fill="#DBEAFE"/>
-    <text x="684" y="171" class="box-title" fill="#1E3A8A">lib/providers/ (15 Files - Riverpod)</text>
-    <rect x="885.0" y="157" width="64.0" height="17" rx="8" fill="#2563EB"/>
-    <text x="917.0" y="169" text-anchor="middle" class="badge" fill="#FFFFFF">RIVERPOD</text>
-    <text x="684" y="198" class="box-sub">database_provider.dart (DI Registry)</text>
-    <text x="684" y="214" class="box-sub">auth_provider, account_provider</text>
-    <text x="684" y="230" class="box-sub">account_detail_provider, goal_provider</text>
-    <text x="684" y="246" class="box-sub">transaction_provider, allTransactions</text>
-    <text x="684" y="262" class="box-sub">budget_provider, loan_provider</text>
-    <text x="684" y="278" class="box-sub">investment_provider, recurring_provider</text>
-    <text x="684" y="294" class="box-sub">category_provider, attachment_provider</text>
-    <text x="684" y="310" class="box-sub">settings_provider, onboarding, reminder</text>
+    <rect x="662" y="152" width="606" height="250" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+    <path d="M 672 152 H 1258 Q 1268 152 1268 162 V 180 H 662 V 162 Q 662 152 672 152 Z" fill="#DBEAFE"/>
+    <text x="674" y="171" class="box-title" fill="#1E3A8A">frontend/lib/features/ (15 Modular Feature Packages)</text>
+    <rect x="1176.5" y="157" width="83.5" height="17" rx="8" fill="#2563EB"/>
+    <text x="1218.25" y="169" text-anchor="middle" class="badge" fill="#FFFFFF">15 FEATURES</text>
+    <text x="674" y="198" class="box-sub">Each module organizes active layers cleanly under data/, domain/, presentation/:</text>
+    <text x="674" y="214" class="box-sub">  authentication/ | dashboard/ | accounts/ | transactions/ | categories/</text>
+    <text x="674" y="230" class="box-sub">  budgets/ | recurring_transactions/ | loans/ | financial_goals/ | investments/</text>
+    <text x="674" y="246" class="box-sub">  reports/ | attachments/ | backup_restore/ | settings/ | profile/</text>
+    <text x="674" y="262" class="box-sub">Core Repositories (SQLite DAO), Models (toMap/fromMap), Providers (Riverpod),</text>
+    <text x="674" y="278" class="box-sub">and Presentation Screens/Widgets co-located by domain feature.</text>
   </g>
   <g filter="url(#shadow)">
-    <rect x="672" y="398" width="285" height="234" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
-    <path d="M 682 398 H 947 Q 957 398 957 408 V 426 H 672 V 408 Q 672 398 682 398 Z" fill="#DBEAFE"/>
-    <text x="684" y="417" class="box-title" fill="#1E3A8A">lib/data/models/ (17 Models)</text>
-    <rect x="878.5" y="403" width="70.5" height="17" rx="8" fill="#2563EB"/>
-    <text x="913.75" y="415" text-anchor="middle" class="badge" fill="#FFFFFF">17 MODELS</text>
-    <text x="684" y="444" class="box-sub">user, user_session, audit_log</text>
-    <text x="684" y="460" class="box-sub">account, account_adjustment</text>
-    <text x="684" y="476" class="box-sub">transaction, category, attachment</text>
-    <text x="684" y="492" class="box-sub">budget, budget_strategy</text>
-    <text x="684" y="508" class="box-sub">recurring_transaction, payment_record</text>
-    <text x="684" y="524" class="box-sub">loan, loan_repayment</text>
-    <text x="684" y="540" class="box-sub">investment, financial_goal, report</text>
+    <rect x="662" y="422" width="295" height="210" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.6"/>
+    <path d="M 672 422 H 947 Q 957 422 957 432 V 450 H 662 V 432 Q 662 422 672 422 Z" fill="#D1FAE5"/>
+    <text x="674" y="441" class="box-title" fill="#065F46">Local Persistence Engine</text>
+    <rect x="878.5" y="427" width="70.5" height="17" rx="8" fill="#10B981"/>
+    <text x="913.75" y="439" text-anchor="middle" class="badge" fill="#FFFFFF">ON-DEVICE</text>
+    <text x="674" y="468" class="box-sub">AppDatabase v9 (17 Tables, 20 Indexes)</text>
+    <text x="674" y="484" class="box-sub">sqflite (Mobile) | sqflite_common_ffi (Desktop)</text>
+    <text x="674" y="500" class="box-sub">attachments/ local file store</text>
+    <text x="674" y="516" class="box-sub">User JSON/CSV/PDF local exports</text>
+    <text x="674" y="532" class="box-sub">Works 100% offline without backend</text>
   </g>
   <g filter="url(#shadow)">
-    <rect x="1002" y="152" width="265" height="238" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.6"/>
-    <path d="M 1012 152 H 1257 Q 1267 152 1267 162 V 180 H 1002 V 162 Q 1002 152 1012 152 Z" fill="#D1FAE5"/>
-    <text x="1014" y="171" class="box-title" fill="#065F46">lib/data/repositories/ (11)</text>
-    <rect x="1195.0" y="157" width="64.0" height="17" rx="8" fill="#10B981"/>
-    <text x="1227.0" y="169" text-anchor="middle" class="badge" fill="#FFFFFF">11 REPOS</text>
-    <text x="1014" y="198" class="box-sub">auth_repository, account_repository</text>
-    <text x="1014" y="214" class="box-sub">transaction_repository, category_repo</text>
-    <text x="1014" y="230" class="box-sub">budget_repository, goal_repository</text>
-    <text x="1014" y="246" class="box-sub">loan_repository, investment_repository</text>
-    <text x="1014" y="262" class="box-sub">recurring_repository, attachment_repo</text>
-    <text x="1014" y="278" class="box-sub">settings_repository (JSON/CSV backup)</text>
-    <text x="1014" y="294" class="box-sub">(No separate lib/services/ dir)</text>
+    <rect x="977" y="422" width="291" height="210" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+    <path d="M 987 422 H 1258 Q 1268 422 1268 432 V 450 H 977 V 432 Q 977 422 987 422 Z" fill="#DBEAFE"/>
+    <text x="989" y="441" class="box-title" fill="#1E3A8A">15 Feature Names (Aligned Front/Back)</text>
+    <text x="989" y="468" class="box-sub">1-5: auth, users/profile, dashboard, accounts, tx</text>
+    <text x="989" y="484" class="box-sub">6-10: categories, budgets, recurring, loans, goals</text>
+    <text x="989" y="500" class="box-sub">11-15: investments, reports, attachments,</text>
+    <text x="989" y="516" class="box-sub">  backup_restore, settings / synchronization</text>
   </g>
   <g filter="url(#shadow)">
-    <rect x="1002" y="412" width="265" height="118" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.6"/>
-    <path d="M 1012 412 H 1257 Q 1267 412 1267 422 V 440 H 1002 V 422 Q 1002 412 1012 412 Z" fill="#D1FAE5"/>
-    <text x="1014" y="431" class="box-title" fill="#065F46">lib/core/database/ (3 Files)</text>
-    <text x="1014" y="458" class="box-sub">app_database.dart (v9, FFI, portable)</text>
-    <text x="1014" y="474" class="box-sub">database_tables.dart (17 DDL, 20 idx)</text>
-    <text x="1014" y="490" class="box-sub">seed_data.dart (19 cats + demo user)</text>
-  </g>
-  <g filter="url(#shadow)">
-    <rect x="1002" y="548" width="265" height="86" rx="10" fill="#ECFDF5" stroke="#10B981" stroke-width="1.6"/>
-    <path d="M 1012 548 H 1257 Q 1267 548 1267 558 V 576 H 1002 V 558 Q 1002 548 1012 548 Z" fill="#D1FAE5"/>
-    <text x="1014" y="567" class="box-title" fill="#065F46">SQLite Local Store</text>
-    <rect x="1188.5" y="553" width="70.5" height="17" rx="8" fill="#10B981"/>
-    <text x="1223.75" y="565" text-anchor="middle" class="badge" fill="#FFFFFF">ON-DEVICE</text>
-    <text x="1014" y="594" class="box-sub">personal_finance_app.db (Plaintext)</text>
-    <text x="1014" y="610" class="box-sub">SharedPreferences (app_session_token)</text>
-  </g>
-  <g filter="url(#shadow)">
-    <rect x="336" y="678" width="952" height="68" rx="10" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6" stroke-dasharray="6,4"/>
+    <rect x="336" y="678" width="952" height="126" rx="10" fill="#F8FAFC" stroke="#64748B" stroke-width="1.6" stroke-dasharray="6,4"/>
     <path d="M 346 678 H 1278 Q 1288 678 1288 688 V 706 H 336 V 688 Q 336 678 346 678 Z" fill="#E2E8F0"/>
-    <text x="348" y="697" class="box-title" fill="#334155">Backend / Cloud Sync Layer (NOT PRESENT IN REPOSITORY)</text>
-    <rect x="1222.5" y="683" width="57.5" height="17" rx="8" fill="#64748B"/>
-    <text x="1251.25" y="695" text-anchor="middle" class="badge" fill="#FFFFFF">PLANNED</text>
-    <text x="348" y="724" class="box-sub">No Spring Boot / REST API / PostgreSQL / HTTP Client exists today. Optional multi-device sync is PLANNED.</text>
+    <text x="348" y="697" class="box-title" fill="#334155">backend/ Architecture Detail — Optional Future Multi-Device Sync (Scaffold Only)</text>
+    <rect x="1183.5" y="683" width="96.5" height="17" rx="8" fill="#64748B"/>
+    <text x="1231.75" y="695" text-anchor="middle" class="badge" fill="#FFFFFF">SCAFFOLD ONLY</text>
+    <text x="348" y="724" class="box-sub">Built with Spring Boot 3.3.4, Java 21, Spring Security, JPA validation, and PostgreSQL driver.</text>
+    <text x="348" y="740" class="box-sub">Contains common/ infrastructure (SecurityConfig, ApiResponse, GlobalExceptionHandler, AuditableEntity, SyncConstants)</text>
+    <text x="348" y="756" class="box-sub">and 15 feature package placeholders under com.personalfinance.features.*. Zero live DB or financial endpoints implemented yet.</text>
   </g>
-  <line x1="282" y1="170" x2="336" y2="170" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
-  <line x1="157" y1="226" x2="157" y2="255" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
-  <line x1="282" y1="550" x2="336" y2="550" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
-  <line x1="626" y1="200" x2="672" y2="200" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
-  <line x1="626" y1="510" x2="672" y2="280" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
-  <line x1="957" y1="250" x2="1002" y2="250" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
-  <line x1="957" y1="460" x2="1002" y2="330" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
-  <line x1="1134" y1="390" x2="1134" y2="412" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
-  <line x1="1134" y1="530" x2="1134" y2="548" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
-  <line x1="1134" y1="634" x2="1134" y2="678" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
-  <rect x="1096.0" y="641.0" width="76" height="14" rx="4" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.8"/>
-  <text x="1134.0" y="651.0" text-anchor="middle" class="badge" fill="#334155">Future Sync</text>
+  <line x1="292" y1="175" x2="336" y2="175" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
+  <line x1="162" y1="244" x2="162" y2="264" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
+  <line x1="292" y1="560" x2="356" y2="560" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
+  <line x1="631" y1="208" x2="662" y2="208" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
+  <line x1="631" y1="370" x2="662" y2="370" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
+  <line x1="631" y1="540" x2="662" y2="540" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
+  <line x1="292" y1="720" x2="336" y2="720" stroke="#475569" stroke-width="1.7" marker-end="url(#arrow)"/>
+  <line x1="810" y1="632" x2="810" y2="678" stroke="#64748B" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-dashed)"/>
+  <rect x="745.0" y="640.0" width="130" height="14" rx="4" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.8"/>
+  <text x="810.0" y="650.0" text-anchor="middle" class="badge" fill="#334155">Optional Future Sync</text>
 </svg>
