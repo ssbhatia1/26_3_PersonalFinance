@@ -35,7 +35,7 @@ class InvestmentNotifier extends Notifier<InvestmentState> {
   @override
   InvestmentState build() {
     Future.microtask(loadInvestments);
-    return const InvestmentState();
+    return const InvestmentState(isLoading: true);
   }
 
   void reset() {
@@ -47,8 +47,10 @@ class InvestmentNotifier extends Notifier<InvestmentState> {
     try {
       final activeUserId = userId ?? ref.read(authProvider).user?.id;
       final list = await _repo.getAllInvestments(userId: activeUserId);
+      if (!ref.mounted) return;
       state = state.copyWith(investments: list, isLoading: false);
     } catch (e) {
+      if (!ref.mounted) return;
       state = state.copyWith(isLoading: false, error: e.toString());
     }
   }

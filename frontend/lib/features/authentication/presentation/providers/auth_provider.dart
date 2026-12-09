@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/foundation.dart';
 import '../../data/models/user.dart';
 import '../../data/repositories/auth_repository.dart';
 import '../../../accounts/presentation/providers/account_provider.dart';
@@ -47,7 +48,9 @@ class AuthState {
       isInitializing: isInitializing ?? this.isInitializing,
       error: clearError ? null : (error ?? this.error),
       infoMessage: clearInfo ? null : (infoMessage ?? this.infoMessage),
-      lastResetCode: clearResetCode ? null : (lastResetCode ?? this.lastResetCode),
+      lastResetCode: clearResetCode
+          ? null
+          : (lastResetCode ?? this.lastResetCode),
     );
   }
 }
@@ -73,11 +76,13 @@ class AuthNotifier extends Notifier<AuthState> {
       if (user != null) {
         _syncUserFinancialData(user);
       }
-    } catch (_) {
+    } catch (error, stackTrace) {
       if (!ref.mounted) return;
+      debugPrint('Failed to restore local session: $error\n$stackTrace');
       state = state.copyWith(
         clearUser: true,
         isInitializing: false,
+        error: 'Unable to restore the saved session. Please sign in again.',
       );
       _resetFinancialData();
     }
@@ -93,18 +98,12 @@ class AuthNotifier extends Notifier<AuthState> {
         usernameOrEmail: usernameOrEmail,
         password: password,
       );
-      state = state.copyWith(
-        user: user,
-        isLoading: false,
-      );
+      state = state.copyWith(user: user, isLoading: false);
       _syncUserFinancialData(user);
       return true;
     } catch (e) {
       final msg = e.toString().replaceAll('Exception: ', '');
-      state = state.copyWith(
-        isLoading: false,
-        error: msg,
-      );
+      state = state.copyWith(isLoading: false, error: msg);
       return false;
     }
   }
@@ -132,10 +131,7 @@ class AuthNotifier extends Notifier<AuthState> {
       return true;
     } catch (e) {
       final msg = e.toString().replaceAll('Exception: ', '');
-      state = state.copyWith(
-        isLoading: false,
-        error: msg,
-      );
+      state = state.copyWith(isLoading: false, error: msg);
       return false;
     }
   }
@@ -152,10 +148,7 @@ class AuthNotifier extends Notifier<AuthState> {
       return true;
     } catch (e) {
       final msg = e.toString().replaceAll('Exception: ', '');
-      state = state.copyWith(
-        isLoading: false,
-        error: msg,
-      );
+      state = state.copyWith(isLoading: false, error: msg);
       return false;
     }
   }
@@ -175,15 +168,13 @@ class AuthNotifier extends Notifier<AuthState> {
       state = state.copyWith(
         isLoading: false,
         clearResetCode: true,
-        infoMessage: 'Password reset successfully! You can now sign in with your new password.',
+        infoMessage:
+            'Password reset successfully! You can now sign in with your new password.',
       );
       return true;
     } catch (e) {
       final msg = e.toString().replaceAll('Exception: ', '');
-      state = state.copyWith(
-        isLoading: false,
-        error: msg,
-      );
+      state = state.copyWith(isLoading: false, error: msg);
       return false;
     }
   }
@@ -212,10 +203,7 @@ class AuthNotifier extends Notifier<AuthState> {
       return true;
     } catch (e) {
       final msg = e.toString().replaceAll('Exception: ', '');
-      state = state.copyWith(
-        isLoading: false,
-        error: msg,
-      );
+      state = state.copyWith(isLoading: false, error: msg);
       return false;
     }
   }
@@ -242,20 +230,22 @@ class AuthNotifier extends Notifier<AuthState> {
       return true;
     } catch (e) {
       final msg = e.toString().replaceAll('Exception: ', '');
-      state = state.copyWith(
-        isLoading: false,
-        error: msg,
-      );
+      state = state.copyWith(isLoading: false, error: msg);
       return false;
     }
   }
 
   Future<void> logout() async {
     state = state.copyWith(isLoading: true);
+    String? logoutError;
     try {
       await _repository.logout();
+    } catch (error, stackTrace) {
+      debugPrint('Failed to clear local session storage: $error\n$stackTrace');
+      logoutError =
+          'You have been signed out, but secure session cleanup failed.';
     } finally {
-      state = const AuthState(isInitializing: false);
+      state = AuthState(isInitializing: false, error: logoutError);
       _resetFinancialData();
     }
   }
@@ -321,4 +311,6 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 }
 
-final authProvider = NotifierProvider<AuthNotifier, AuthState>(AuthNotifier.new);
+final authProvider = NotifierProvider<AuthNotifier, AuthState>(
+  AuthNotifier.new,
+);

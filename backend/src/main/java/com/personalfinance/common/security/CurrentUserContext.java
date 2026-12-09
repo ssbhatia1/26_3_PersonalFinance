@@ -3,6 +3,7 @@ package com.personalfinance.common.security;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import com.personalfinance.common.exception.AuthenticationFailureException;
 
 import java.util.Optional;
 
@@ -18,5 +19,10 @@ public class CurrentUserContext {
             return Optional.empty();
         }
         return Optional.ofNullable(authentication.getName());
+    }
+
+    public String requireCurrentPrincipalName() {
+        return getCurrentPrincipalName().filter(name -> !name.isBlank())
+                .orElseThrow(AuthenticationFailureException::new);
     }
 }

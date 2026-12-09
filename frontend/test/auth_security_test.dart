@@ -1,20 +1,27 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_finance/core/database/app_database.dart';
+import 'package:personal_finance/core/database/database_tables.dart';
 import 'package:personal_finance/core/services/crypto_utils.dart';
 import 'package:personal_finance/features/accounts/data/models/account.dart';
 import 'package:personal_finance/features/accounts/data/repositories/account_repository.dart';
 import 'package:personal_finance/features/authentication/data/repositories/auth_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'support/memory_session_token_storage.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late AppDatabase testDbManager;
   late AuthRepository authRepo;
+  late MemorySessionTokenStorage sessionTokenStorage;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     testDbManager = AppDatabase.inMemory();
-    authRepo = AuthRepository(testDbManager);
+    sessionTokenStorage = MemorySessionTokenStorage();
+    authRepo = AuthRepository(
+      testDbManager,
+      sessionTokenStorage: sessionTokenStorage,
+    );
   });
 
   tearDown(() async {
@@ -42,14 +49,20 @@ void main() {
       expect(hash1.length, equals(64)); // SHA-256 hex length
     });
 
-    test('verifyPassword confirms valid credentials and rejects incorrect ones', () {
-      const password = 'MySuperSecretPassword';
-      final salt = CryptoUtils.generateSalt();
-      final hash = CryptoUtils.hashPassword(password, salt);
+    test(
+      'verifyPassword confirms valid credentials and rejects incorrect ones',
+      () {
+        const password = 'MySuperSecretPassword';
+        final salt = CryptoUtils.generateSalt();
+        final hash = CryptoUtils.hashPassword(password, salt);
 
-      expect(CryptoUtils.verifyPassword(password, salt, hash), isTrue);
-      expect(CryptoUtils.verifyPassword('WrongPassword', salt, hash), isFalse);
-    });
+        expect(CryptoUtils.verifyPassword(password, salt, hash), isTrue);
+        expect(
+          CryptoUtils.verifyPassword('WrongPassword', salt, hash),
+          isFalse,
+        );
+      },
+    );
 
     test('generateSessionToken produces 256-bit hexadecimal string', () {
       final token = CryptoUtils.generateSessionToken();
@@ -89,7 +102,14 @@ void main() {
 
       // Verify password stored is hashed, not plain text
       expect(user.passwordHash, isNot(contains('Password123!')));
-      expect(CryptoUtils.verifyPassword('Password123!', user.salt, user.passwordHash), isTrue);
+      expect(
+        CryptoUtils.verifyPassword(
+          'Password123!',
+          user.salt,
+          user.passwordHash,
+        ),
+        isTrue,
+      );
     });
 
     test('register rejects duplicate email address', () async {
@@ -178,58 +198,64 @@ void main() {
       );
     });
 
-    test('password reset request generates verification code and updates password', () async {
-      await authRepo.register(
-        email: 'frank@example.com',
-        username: 'frank_h',
-        password: 'OldPassword123',
-        fullName: 'Frank Herbert',
-      );
-
-      // Request reset
-      final code = await authRepo.requestPasswordReset('frank@example.com');
-      expect(code.length, equals(6));
-
-      // Reset with valid code
-      await authRepo.resetPassword(
-        email: 'frank@example.com',
-        token: code,
-        newPassword: 'BrandNewPassword456!',
-      );
-
-      // Verify login with new password succeeds
-      final user = await authRepo.login(
-        usernameOrEmail: 'frank@example.com',
-        password: 'BrandNewPassword456!',
-      );
-      expect(user.id.isNotEmpty, isTrue);
-
-      // Verify login with old password fails
-      expect(
-        () => authRepo.login(
-          usernameOrEmail: 'frank@example.com',
+    test(
+      'password reset request generates verification code and updates password',
+      () async {
+        await authRepo.register(
+          email: 'frank@example.com',
+          username: 'frank_h',
           password: 'OldPassword123',
-        ),
-        throwsA(isA<Exception>()),
-      );
-    });
+          fullName: 'Frank Herbert',
+        );
 
-    test('tokenizeSensitiveData securely stores surrogate and masked representation', () async {
-      final user = await authRepo.register(
-        email: 'grace@example.com',
-        username: 'grace_hopper',
-        password: 'GracePassword123!',
-        fullName: 'Grace Hopper',
-      );
+        // Request reset
+        final code = await authRepo.requestPasswordReset('frank@example.com');
+        expect(code.length, equals(6));
 
-      final tokenResult = await authRepo.tokenizeSensitiveData(
-        userId: user.id,
-        sensitiveRawString: '9876 5432 1098 7654',
-      );
+        // Reset with valid code
+        await authRepo.resetPassword(
+          email: 'frank@example.com',
+          token: code,
+          newPassword: 'BrandNewPassword456!',
+        );
 
-      expect(tokenResult['maskedDisplay'], equals('•••• 7654'));
-      expect(tokenResult['surrogateToken']!.startsWith('tok_'), isTrue);
-    });
+        // Verify login with new password succeeds
+        final user = await authRepo.login(
+          usernameOrEmail: 'frank@example.com',
+          password: 'BrandNewPassword456!',
+        );
+        expect(user.id.isNotEmpty, isTrue);
+
+        // Verify login with old password fails
+        expect(
+          () => authRepo.login(
+            usernameOrEmail: 'frank@example.com',
+            password: 'OldPassword123',
+          ),
+          throwsA(isA<Exception>()),
+        );
+      },
+    );
+
+    test(
+      'tokenizeSensitiveData securely stores surrogate and masked representation',
+      () async {
+        final user = await authRepo.register(
+          email: 'grace@example.com',
+          username: 'grace_hopper',
+          password: 'GracePassword123!',
+          fullName: 'Grace Hopper',
+        );
+
+        final tokenResult = await authRepo.tokenizeSensitiveData(
+          userId: user.id,
+          sensitiveRawString: '9876 5432 1098 7654',
+        );
+
+        expect(tokenResult['maskedDisplay'], equals('•••• 7654'));
+        expect(tokenResult['surrogateToken']!.startsWith('tok_'), isTrue);
+      },
+    );
 
     test('logout clears session from database and preferences', () async {
       final user = await authRepo.register(
@@ -248,14 +274,81 @@ void main() {
       expect(restoredAfter, isNull);
     });
 
-    test('login succeeds with seeded default demo credentials (demouser / demo123)', () async {
-      final demoUser = await authRepo.login(
-        usernameOrEmail: 'demouser',
-        password: 'demo123',
-      );
-      expect(demoUser.username, equals('demouser'));
-      expect(demoUser.email, equals('demo@personalfinance.local'));
-    });
+    test(
+      'session token is stored securely and only its hash is persisted in SQLite',
+      () async {
+        await authRepo.register(
+          email: 'secure-session@example.com',
+          username: 'secure_session',
+          password: 'SecurePassword123!',
+          fullName: 'Secure Session',
+        );
+
+        final token = await sessionTokenStorage.read();
+        expect(token, isNotNull);
+        final db = await testDbManager.database;
+        final rows = await db.query(DatabaseTables.userSessions);
+        expect(rows, hasLength(1));
+        expect(rows.single['token'], CryptoUtils.hashSessionToken(token!));
+        expect(rows.single['token'], isNot(token));
+      },
+    );
+
+    test(
+      'legacy SharedPreferences session is migrated to secure storage and hashed in SQLite',
+      () async {
+        final user = await authRepo.register(
+          email: 'legacy-session@example.com',
+          username: 'legacy_session',
+          password: 'SecurePassword123!',
+          fullName: 'Legacy Session',
+        );
+        final token = (await sessionTokenStorage.read())!;
+        final db = await testDbManager.database;
+        await db.update(
+          DatabaseTables.userSessions,
+          {'token': token},
+          where: 'user_id = ?',
+          whereArgs: [user.id],
+        );
+        await db.delete(
+          DatabaseTables.settings,
+          where: 'key = ?',
+          whereArgs: ['session_tokens_hashed_v1'],
+        );
+        await sessionTokenStorage.delete();
+        SharedPreferences.setMockInitialValues({'app_session_token': token});
+
+        final restored = await authRepo.restoreSession();
+
+        expect(restored?.id, user.id);
+        expect(await sessionTokenStorage.read(), token);
+        final rows = await db.query(
+          DatabaseTables.userSessions,
+          where: 'user_id = ?',
+          whereArgs: [user.id],
+        );
+        expect(rows.single['token'], CryptoUtils.hashSessionToken(token));
+        expect(
+          SharedPreferences.getInstance().then(
+            (prefs) => prefs.getString('app_session_token'),
+          ),
+          completion(isNull),
+        );
+      },
+    );
+
+    test(
+      'login succeeds with seeded default demo credentials (demouser / demo123)',
+      () async {
+        final demoUser = await authRepo.login(
+          usernameOrEmail: 'demouser',
+          password: 'demo123',
+        );
+        expect(demoUser.username, equals('demouser'));
+        expect(demoUser.email, equals('demo@personalfinance.local'));
+      },
+    );
   });
 
   group('Account Tokenization & Security', () {
@@ -265,62 +358,75 @@ void main() {
       accountRepo = AccountRepository(testDbManager);
     });
 
-    test('generateAccountToken creates valid cryptographic surrogate token', () {
-      final token = CryptoUtils.generateAccountToken();
-      expect(token.startsWith('tok_acc_'), isTrue);
-      expect(CryptoUtils.isAccountTokenValid(token), isTrue);
-    });
+    test(
+      'generateAccountToken creates valid cryptographic surrogate token',
+      () {
+        final token = CryptoUtils.generateAccountToken();
+        expect(token.startsWith('tok_acc_'), isTrue);
+        expect(CryptoUtils.isAccountTokenValid(token), isTrue);
+      },
+    );
 
-    test('Account model provides valid fallback token when accountToken is null', () {
-      const account = Account(
-        id: 'acc-test-12345678',
-        name: 'Test Checking',
-        type: 'Bank Account',
-        openingBalance: 1000.0,
-        currentBalance: 1000.0,
-      );
-      expect(account.token.startsWith('tok_acc_'), isTrue);
-    });
+    test(
+      'Account model provides valid fallback token when accountToken is null',
+      () {
+        const account = Account(
+          id: 'acc-test-12345678',
+          name: 'Test Checking',
+          type: 'Bank Account',
+          openingBalance: 1000.0,
+          currentBalance: 1000.0,
+        );
+        expect(account.token.startsWith('tok_acc_'), isTrue);
+      },
+    );
 
-    test('createAccount automatically generates surrogate token if none provided', () async {
-      const newAcc = Account(
-        id: 'acc_auto_token_test',
-        name: 'Auto Token Bank',
-        type: 'Savings',
-        openingBalance: 25000.0,
-        currentBalance: 25000.0,
-        maskedReference: '1234 5678 9012 3456',
-      );
+    test(
+      'createAccount automatically generates surrogate token if none provided',
+      () async {
+        const newAcc = Account(
+          id: 'acc_auto_token_test',
+          name: 'Auto Token Bank',
+          type: 'Savings',
+          openingBalance: 25000.0,
+          currentBalance: 25000.0,
+          maskedReference: '1234 5678 9012 3456',
+        );
 
-      await accountRepo.createAccount(newAcc);
-      final retrieved = await accountRepo.getAccountById('acc_auto_token_test');
-      expect(retrieved, isNotNull);
-      expect(retrieved!.accountToken, isNotNull);
-      expect(retrieved.token.startsWith('tok_'), isTrue);
+        await accountRepo.createAccount(newAcc);
+        final retrieved = await accountRepo.getAccountById(
+          'acc_auto_token_test',
+        );
+        expect(retrieved, isNotNull);
+        expect(retrieved!.accountToken, isNotNull);
+        expect(retrieved.token.startsWith('tok_'), isTrue);
 
-      // Verify getAccountByToken retrieves the account
-      final byToken = await accountRepo.getAccountByToken(retrieved.token);
-      expect(byToken, isNotNull);
-      expect(byToken!.id, equals('acc_auto_token_test'));
-    });
+        // Verify getAccountByToken retrieves the account
+        final byToken = await accountRepo.getAccountByToken(retrieved.token);
+        expect(byToken, isNotNull);
+        expect(byToken!.id, equals('acc_auto_token_test'));
+      },
+    );
 
-    test('rotateAccountToken updates account token with a new surrogate token', () async {
-      const testAcc = Account(
-        id: 'acc_rotate_test',
-        name: 'Rotation Bank',
-        type: 'Checking',
-        openingBalance: 5000.0,
-        currentBalance: 5000.0,
-      );
+    test(
+      'rotateAccountToken updates account token with a new surrogate token',
+      () async {
+        const testAcc = Account(
+          id: 'acc_rotate_test',
+          name: 'Rotation Bank',
+          type: 'Checking',
+          openingBalance: 5000.0,
+          currentBalance: 5000.0,
+        );
 
-      await accountRepo.createAccount(testAcc);
-      final original = await accountRepo.getAccountById('acc_rotate_test');
-      final originalToken = original!.token;
+        await accountRepo.createAccount(testAcc);
+        final original = await accountRepo.getAccountById('acc_rotate_test');
+        final originalToken = original!.token;
 
-      final rotated = await accountRepo.rotateAccountToken('acc_rotate_test');
-      expect(rotated.token, isNot(equals(originalToken)));
-      expect(rotated.token.startsWith('tok_acc_'), isTrue);
-    });
+        final rotated = await accountRepo.rotateAccountToken('acc_rotate_test');
+        expect(rotated.token, isNot(equals(originalToken)));
+        expect(rotated.token.startsWith('tok_acc_'), isTrue);
+      },
+    );
   });
 }
-

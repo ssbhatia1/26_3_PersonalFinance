@@ -47,7 +47,7 @@ class AccountNotifier extends Notifier<AccountState> {
   @override
   AccountState build() {
     Future.microtask(loadAccounts);
-    return const AccountState();
+    return const AccountState(isLoading: true);
   }
 
   void reset() {

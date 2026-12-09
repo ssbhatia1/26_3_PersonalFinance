@@ -1,5 +1,5 @@
 # Database Migrations (`db/migration`)
 
-Reserved for future versioned PostgreSQL migration scripts (e.g., `V1__init_schema.sql`) when the optional cloud synchronization database is finalized.
+Flyway migrations are applied in ascending version order. `V1__initial_financial_sync_schema.sql` establishes the additive central schema; `V2__authentication_and_idempotency.sql` adds password credential storage, refresh-token rotation state, write-idempotency receipts, and per-owner sync cursors.
 
-No live PostgreSQL schema or production connection is configured in this scaffold.
+Never edit a migration after it has been applied to a shared database. Add a new migration for changes, test from an empty database and representative prior schema, and do not point Flyway at an existing populated database without a separately reviewed baseline.

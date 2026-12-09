@@ -13,6 +13,7 @@ import '../../features/loans/presentation/screens/loans_screen.dart';
 import '../../features/recurring_transactions/presentation/screens/recurring_screen.dart';
 import '../../features/reports/presentation/screens/reports_screen.dart';
 import '../../features/settings/presentation/screens/settings_screen.dart';
+import '../../features/categories/presentation/screens/categories_screen.dart';
 import '../../features/authentication/presentation/providers/auth_provider.dart';
 
 class ResponsiveScaffold extends ConsumerStatefulWidget {
@@ -36,6 +37,7 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
     GoalsScreen(),
     ReportsScreen(),
     SettingsScreen(),
+    CategoriesManagementScreen(),
   ];
 
   final List<NavigationDestination> _navDestinations = const [
@@ -108,6 +110,7 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
       NavigationRailDestination(icon: Icon(Icons.flag_outlined), selectedIcon: Icon(Icons.flag), label: Text('Goals')),
       NavigationRailDestination(icon: Icon(Icons.insights_outlined), selectedIcon: Icon(Icons.insights), label: Text('Reports')),
       NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Settings')),
+      NavigationRailDestination(icon: Icon(Icons.category_outlined), selectedIcon: Icon(Icons.category), label: Text('Categories')),
     ];
 
     final authState = ref.watch(authProvider);
@@ -306,6 +309,14 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
                 onTap: () {
                   Navigator.pop(ctx);
                   setState(() => _selectedIndex = 9);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.category_outlined),
+                title: const Text('Categories'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 10);
                 },
               ),
               const Divider(),

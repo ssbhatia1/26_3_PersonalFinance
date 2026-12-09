@@ -36,7 +36,8 @@ class ReportsScreen extends ConsumerStatefulWidget {
   ConsumerState<ReportsScreen> createState() => _ReportsScreenState();
 }
 
-class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTickerProviderStateMixin {
+class _ReportsScreenState extends ConsumerState<ReportsScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
 
   String _selectedPeriod = 'this_month';
@@ -44,12 +45,20 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
   DateTime? _customEndDate;
   String? _selectedAccountId;
   String? _selectedCategoryId;
-  String _selectedType = 'all'; // 'all', 'expense', 'income', 'transfer', 'adjustment'
+  String _selectedType =
+      'all'; // 'all', 'expense', 'income', 'transfer', 'adjustment'
 
   bool _isLoading = false;
+  bool _hasLoaded = false;
+  String? _loadError;
 
-  String _breakdownView = 'expenses'; // 'expenses', 'income', 'compare', 'accounts'
-  Map<String, double> _cashFlow = {'income': 0.0, 'expense': 0.0, 'savings': 0.0};
+  String _breakdownView =
+      'expenses'; // 'expenses', 'income', 'compare', 'accounts'
+  Map<String, double> _cashFlow = {
+    'income': 0.0,
+    'expense': 0.0,
+    'savings': 0.0,
+  };
   List<Map<String, dynamic>> _categoryExpenses = [];
   List<Map<String, dynamic>> _categoryIncome = [];
   List<Map<String, dynamic>> _accountFlows = [];
@@ -93,12 +102,18 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
         break;
       case 'all_time':
         start = _firstTransactionDate != null
-            ? DateTime(_firstTransactionDate!.year, _firstTransactionDate!.month, 1)
+            ? DateTime(
+                _firstTransactionDate!.year,
+                _firstTransactionDate!.month,
+                1,
+              )
             : DateTime(now.year - 1, 1, 1);
         break;
       case 'custom':
         start = _customStartDate ?? DateTime(now.year, now.month, 1);
-        end = _customEndDate ?? DateTime(now.year, now.month, now.day, 23, 59, 59);
+        end =
+            _customEndDate ??
+            DateTime(now.year, now.month, now.day, 23, 59, 59);
         break;
       case 'this_month':
       default:
@@ -109,11 +124,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
   }
 
   Future<void> _loadReportData() async {
-    setState(() => _isLoading = true);
-    final txRepo = ref.read(transactionRepositoryProvider);
-    final (start, end) = _resolveDateRange();
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+    });
 
     try {
+      final txRepo = ref.read(transactionRepositoryProvider);
+      final (start, end) = _resolveDateRange();
       final cashFlow = await txRepo.getCashFlowSummary(
         start,
         end,
@@ -134,7 +152,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
         end,
         accountId: _selectedAccountId,
       );
-      final monthsInPeriod = max(1, ((end.year - start.year) * 12 + end.month - start.month + 1));
+      final monthsInPeriod = max(
+        1,
+        ((end.year - start.year) * 12 + end.month - start.month + 1),
+      );
       final monthlyTrends = await txRepo.getMonthlyTrends(
         monthsCount: monthsInPeriod,
         accountId: _selectedAccountId,
@@ -160,7 +181,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
 
       DateTime? earliest;
       if (allTxs.isNotEmpty) {
-        earliest = allTxs.map((t) => t.date).reduce((a, b) => a.isBefore(b) ? a : b);
+        earliest = allTxs
+            .map((t) => t.date)
+            .reduce((a, b) => a.isBefore(b) ? a : b);
       }
 
       if (!mounted) return;
@@ -175,9 +198,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
         _allTransactions = allTxs;
         _filteredTransactions = txs;
         _firstTransactionDate = earliest;
+        _hasLoaded = true;
+        _loadError = null;
       });
-    } catch (e) {
-      debugPrint('Error loading report data: $e');
+    } catch (e, stackTrace) {
+      debugPrint('Error loading report data: $e\n$stackTrace');
+      if (mounted) {
+        setState(() => _loadError = e.toString());
+      }
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -202,7 +230,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       setState(() {
         _selectedPeriod = 'custom';
         _customStartDate = range.start;
-        _customEndDate = DateTime(range.end.year, range.end.month, range.end.day, 23, 59, 59);
+        _customEndDate = DateTime(
+          range.end.year,
+          range.end.month,
+          range.end.day,
+          23,
+          59,
+          59,
+        );
       });
       _loadReportData();
     }
@@ -220,6 +255,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     final investmentState = ref.watch(investmentProvider);
     final curr = settings.currency;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final sourceLoading =
+        accountState.isLoading ||
+        categoryState.isLoading ||
+        budgetState.isLoading ||
+        investmentState.isLoading;
+    final sourceError =
+        accountState.error ??
+        categoryState.error ??
+        budgetState.error ??
+        investmentState.error;
 
     final income = _cashFlow['income'] ?? 0.0;
     final expense = _cashFlow['expense'] ?? 0.0;
@@ -227,13 +272,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     final transfersIn = _cashFlow['transfersIn'] ?? 0.0;
     final transfersOut = _cashFlow['transfersOut'] ?? 0.0;
     final savings = income - expense;
-    final savingsRate = income > 0 ? (savings / income * 100).clamp(-100.0, 100.0) : 0.0;
+    final savingsRate = income > 0
+        ? (savings / income * 100).clamp(-100.0, 100.0)
+        : 0.0;
     final budgetLimit = budgetState.totalBudgeted;
 
     final netWorth = accountState.netWorthSummary['netWorth'] ?? 0.0;
     final totalBank = accountState.netWorthSummary['totalBank'] ?? 0.0;
     final totalCash = accountState.netWorthSummary['totalCash'] ?? 0.0;
-    final totalInvestments = accountState.netWorthSummary['totalInvestments'] ?? 0.0;
+    final totalInvestments =
+        accountState.netWorthSummary['totalInvestments'] ?? 0.0;
     final liquidAssets = totalBank + totalCash;
 
     // Financial Runway Math via RunwayMetrics model
@@ -270,89 +318,165 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
           controller: _tabController,
           isScrollable: true,
           tabs: const [
-            Tab(icon: Icon(Icons.grid_view_rounded), text: 'Visual Graphs (Grid)'),
+            Tab(
+              icon: Icon(Icons.grid_view_rounded),
+              text: 'Visual Graphs (Grid)',
+            ),
             Tab(icon: Icon(Icons.speed_rounded), text: 'Runway & Cash Flow'),
-            Tab(icon: Icon(Icons.pie_chart_rounded), text: 'Category Breakdowns'),
-            Tab(icon: Icon(Icons.trending_up_rounded), text: 'Historical Trends'),
-            Tab(icon: Icon(Icons.receipt_long_rounded), text: 'Filtered Records'),
+            Tab(
+              icon: Icon(Icons.pie_chart_rounded),
+              text: 'Category Breakdowns',
+            ),
+            Tab(
+              icon: Icon(Icons.trending_up_rounded),
+              text: 'Historical Trends',
+            ),
+            Tab(
+              icon: Icon(Icons.receipt_long_rounded),
+              text: 'Filtered Records',
+            ),
           ],
         ),
       ),
-      body: Column(
-        children: [
-          if (_isLoading) const LinearProgressIndicator(minHeight: 2),
-
-          // Multi-dimensional Filters Section
-          _buildFilterControls(accountState.accounts, categoryState.allCategories, isDark, start, end),
-
-          // Tab Content
-          Expanded(
-            child: TabBarView(
-              controller: _tabController,
+      body: sourceError != null
+          ? _buildDataStatus(
+              title: 'Unable to load report data',
+              message: sourceError,
+              onRetry: _reloadReportSources,
+            )
+          : _loadError != null
+          ? _buildDataStatus(
+              title: 'Unable to load report data',
+              message: _loadError!,
+              onRetry: _loadReportData,
+            )
+          : sourceLoading || (_isLoading && !_hasLoaded)
+          ? _buildDataStatus(
+              title: 'Loading reports',
+              message:
+                  'Your report will appear when local financial records finish loading.',
+              onRetry: null,
+            )
+          : Column(
               children: [
-                // 0. Visual Graphs Overview Cockpit (Grid Format)
-                _buildVisualGraphsGridTab(
-                  netWorth: netWorth,
-                  totalInvestments: totalInvestments,
-                  investments: investmentState.investments,
-                  income: income,
-                  expense: expense,
-                  savings: savings,
-                  savingsRate: savingsRate,
-                  budgetLimit: budgetLimit,
-                  runwayDays: runway.runwayDays,
-                  isInfiniteRunway: runway.isInfiniteRunway,
-                  liquidAssets: runway.liquidAssets,
-                  avgDailyOutflow: runway.avgDailyOutflow,
-                  avgMonthlyOutflow: runway.avgMonthlyOutflow,
-                  curr: curr,
-                  isDark: isDark,
+                if (_isLoading) const LinearProgressIndicator(minHeight: 2),
+
+                // Multi-dimensional Filters Section
+                _buildFilterControls(
+                  accountState.accounts,
+                  categoryState.allCategories,
+                  isDark,
+                  start,
+                  end,
                 ),
 
-                // 1. Runway & Cash Flow Analysis
-                _buildRunwayAndCashFlowTab(
-                  runwayDays: runway.runwayDays,
-                  isInfiniteRunway: runway.isInfiniteRunway,
-                  liquidAssets: runway.liquidAssets,
-                  avgDailyOutflow: runway.avgDailyOutflow,
-                  avgWeeklyOutflow: runway.avgWeeklyOutflow,
-                  avgMonthlyOutflow: runway.avgMonthlyOutflow,
-                  avgDailyInflow: runway.avgDailyInflow,
-                  avgWeeklyInflow: runway.avgWeeklyInflow,
-                  avgMonthlyInflow: runway.avgMonthlyInflow,
-                  income: income,
-                  expense: expense,
-                  savings: savings,
-                  savingsRate: savingsRate,
-                  transfers: transfers,
-                  transfersIn: transfersIn,
-                  transfersOut: transfersOut,
-                  isAccountFiltered: _selectedAccountId != null,
-                  budgetLimit: budgetLimit,
-                  curr: curr,
-                  isDark: isDark,
+                // Tab Content
+                Expanded(
+                  child: TabBarView(
+                    controller: _tabController,
+                    children: [
+                      // 0. Visual Graphs Overview Cockpit (Grid Format)
+                      _buildVisualGraphsGridTab(
+                        netWorth: netWorth,
+                        totalInvestments: totalInvestments,
+                        investments: investmentState.investments,
+                        income: income,
+                        expense: expense,
+                        savings: savings,
+                        savingsRate: savingsRate,
+                        budgetLimit: budgetLimit,
+                        runwayDays: runway.runwayDays,
+                        isInfiniteRunway: runway.isInfiniteRunway,
+                        liquidAssets: runway.liquidAssets,
+                        avgDailyOutflow: runway.avgDailyOutflow,
+                        avgMonthlyOutflow: runway.avgMonthlyOutflow,
+                        curr: curr,
+                        isDark: isDark,
+                      ),
+
+                      // 1. Runway & Cash Flow Analysis
+                      _buildRunwayAndCashFlowTab(
+                        runwayDays: runway.runwayDays,
+                        isInfiniteRunway: runway.isInfiniteRunway,
+                        liquidAssets: runway.liquidAssets,
+                        avgDailyOutflow: runway.avgDailyOutflow,
+                        avgWeeklyOutflow: runway.avgWeeklyOutflow,
+                        avgMonthlyOutflow: runway.avgMonthlyOutflow,
+                        avgDailyInflow: runway.avgDailyInflow,
+                        avgWeeklyInflow: runway.avgWeeklyInflow,
+                        avgMonthlyInflow: runway.avgMonthlyInflow,
+                        income: income,
+                        expense: expense,
+                        savings: savings,
+                        savingsRate: savingsRate,
+                        transfers: transfers,
+                        transfersIn: transfersIn,
+                        transfersOut: transfersOut,
+                        isAccountFiltered: _selectedAccountId != null,
+                        budgetLimit: budgetLimit,
+                        curr: curr,
+                        isDark: isDark,
+                      ),
+
+                      // 2. Breakdown & Account Flows
+                      _buildBreakdownsTab(curr, isDark, income, expense),
+
+                      // 3. Historical Trends & Net Worth
+                      _buildTrendsTab(
+                        netWorth: netWorth,
+                        totalInvestments: totalInvestments,
+                        investments: investmentState.investments,
+                        curr: curr,
+                        isDark: isDark,
+                      ),
+
+                      // 4. Filtered Records
+                      _buildFilteredRecordsTab(curr, isDark),
+                    ],
+                  ),
                 ),
-
-                // 2. Breakdown & Account Flows
-                _buildBreakdownsTab(curr, isDark, income, expense),
-
-                // 3. Historical Trends & Net Worth
-                _buildTrendsTab(
-                  netWorth: netWorth,
-                  totalInvestments: totalInvestments,
-                  investments: investmentState.investments,
-                  curr: curr,
-                  isDark: isDark,
-                ),
-
-                // 4. Filtered Records
-                _buildFilteredRecordsTab(curr, isDark),
               ],
             ),
-          ),
-        ],
+    );
+  }
+
+  Widget _buildDataStatus({
+    required String title,
+    required String message,
+    required Future<void> Function()? onRetry,
+  }) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(title, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 20),
+            if (onRetry == null)
+              const CircularProgressIndicator()
+            else
+              FilledButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Try again'),
+              ),
+          ],
+        ),
       ),
     );
+  }
+
+  Future<void> _reloadReportSources() async {
+    await Future.wait([
+      ref.read(accountProvider.notifier).loadAccounts(),
+      ref.read(categoryManagementProvider.notifier).loadCategories(),
+      ref.read(budgetProvider.notifier).loadBudgets(),
+      ref.read(investmentProvider.notifier).loadInvestments(),
+    ]);
+    await _loadReportData();
   }
 
   // =========================================================================
@@ -369,7 +493,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCard : Colors.white,
         border: Border(
-          bottom: BorderSide(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+          bottom: BorderSide(
+            color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+          ),
         ),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -401,11 +527,15 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 ActionChip(
                   avatar: const Icon(Icons.date_range_rounded, size: 14),
                   label: Text(
-                    _selectedPeriod == 'custom' && _customStartDate != null && _customEndDate != null
+                    _selectedPeriod == 'custom' &&
+                            _customStartDate != null &&
+                            _customEndDate != null
                         ? '${DateFormat('dd MMM').format(_customStartDate!)} - ${DateFormat('dd MMM').format(_customEndDate!)}'
                         : 'Custom Range',
                     style: TextStyle(
-                      fontWeight: _selectedPeriod == 'custom' ? FontWeight.bold : FontWeight.normal,
+                      fontWeight: _selectedPeriod == 'custom'
+                          ? FontWeight.bold
+                          : FontWeight.normal,
                       fontSize: 12,
                     ),
                   ),
@@ -427,7 +557,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.history_rounded, size: 14, color: AppColors.primary),
+                  const Icon(
+                    Icons.history_rounded,
+                    size: 14,
+                    color: AppColors.primary,
+                  ),
                   const SizedBox(width: 6),
                   Text(
                     'First Transaction: ${DateFormat('MMMM yyyy').format(_firstTransactionDate!)}',
@@ -443,7 +577,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w500,
-                      color: isDark ? Colors.grey[300] : const Color(0xFF475569),
+                      color: isDark
+                          ? Colors.grey[300]
+                          : const Color(0xFF475569),
                     ),
                   ),
                 ],
@@ -460,18 +596,29 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 // Account Filter
                 DropdownButton<String?>(
                   value: _selectedAccountId,
-                  hint: const Text('All Accounts', style: TextStyle(fontSize: 12)),
+                  hint: const Text(
+                    'All Accounts',
+                    style: TextStyle(fontSize: 12),
+                  ),
                   isDense: true,
                   underline: const SizedBox.shrink(),
                   items: [
                     const DropdownMenuItem<String?>(
                       value: null,
-                      child: Text('All Accounts', style: TextStyle(fontSize: 12)),
+                      child: Text(
+                        'All Accounts',
+                        style: TextStyle(fontSize: 12),
+                      ),
                     ),
-                    ...accounts.map((a) => DropdownMenuItem<String?>(
-                          value: a.id,
-                          child: Text('${a.name} (${a.type})', style: const TextStyle(fontSize: 12)),
-                        )),
+                    ...accounts.map(
+                      (a) => DropdownMenuItem<String?>(
+                        value: a.id,
+                        child: Text(
+                          '${a.name} (${a.type})',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
                   ],
                   onChanged: (val) {
                     setState(() => _selectedAccountId = val);
@@ -483,18 +630,29 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 // Category Filter
                 DropdownButton<String?>(
                   value: _selectedCategoryId,
-                  hint: const Text('All Categories', style: TextStyle(fontSize: 12)),
+                  hint: const Text(
+                    'All Categories',
+                    style: TextStyle(fontSize: 12),
+                  ),
                   isDense: true,
                   underline: const SizedBox.shrink(),
                   items: [
                     const DropdownMenuItem<String?>(
                       value: null,
-                      child: Text('All Categories', style: TextStyle(fontSize: 12)),
+                      child: Text(
+                        'All Categories',
+                        style: TextStyle(fontSize: 12),
+                      ),
                     ),
-                    ...categories.map((c) => DropdownMenuItem<String?>(
-                          value: c.id,
-                          child: Text(c.name, style: const TextStyle(fontSize: 12)),
-                        )),
+                    ...categories.map(
+                      (c) => DropdownMenuItem<String?>(
+                        value: c.id,
+                        child: Text(
+                          c.name,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
                   ],
                   onChanged: (val) {
                     setState(() => _selectedCategoryId = val);
@@ -509,11 +667,29 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                   isDense: true,
                   underline: const SizedBox.shrink(),
                   items: const [
-                    DropdownMenuItem(value: 'all', child: Text('All Types', style: TextStyle(fontSize: 12))),
-                    DropdownMenuItem(value: 'expense', child: Text('Expenses', style: TextStyle(fontSize: 12))),
-                    DropdownMenuItem(value: 'income', child: Text('Income', style: TextStyle(fontSize: 12))),
-                    DropdownMenuItem(value: 'transfer', child: Text('Transfers', style: TextStyle(fontSize: 12))),
-                    DropdownMenuItem(value: 'adjustment', child: Text('Adjustments', style: TextStyle(fontSize: 12))),
+                    DropdownMenuItem(
+                      value: 'all',
+                      child: Text('All Types', style: TextStyle(fontSize: 12)),
+                    ),
+                    DropdownMenuItem(
+                      value: 'expense',
+                      child: Text('Expenses', style: TextStyle(fontSize: 12)),
+                    ),
+                    DropdownMenuItem(
+                      value: 'income',
+                      child: Text('Income', style: TextStyle(fontSize: 12)),
+                    ),
+                    DropdownMenuItem(
+                      value: 'transfer',
+                      child: Text('Transfers', style: TextStyle(fontSize: 12)),
+                    ),
+                    DropdownMenuItem(
+                      value: 'adjustment',
+                      child: Text(
+                        'Adjustments',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
                   ],
                   onChanged: (val) {
                     if (val != null) {
@@ -533,7 +709,13 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
   Widget _periodChip(String key, String label) {
     final isSelected = _selectedPeriod == key;
     return ChoiceChip(
-      label: Text(label, style: TextStyle(fontWeight: isSelected ? FontWeight.bold : FontWeight.normal, fontSize: 12)),
+      label: Text(
+        label,
+        style: TextStyle(
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+          fontSize: 12,
+        ),
+      ),
       selected: isSelected,
       onSelected: (val) {
         if (val) {
@@ -560,13 +742,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             ],
           );
         } else {
-          return Column(
-            children: [
-              card1,
-              const SizedBox(height: 16),
-              card2,
-            ],
-          );
+          return Column(children: [card1, const SizedBox(height: 16), card2]);
         }
       },
     );
@@ -575,20 +751,27 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
   Widget _buildResponsiveGraphGrid(List<Widget> cards) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final crossAxisCount = constraints.maxWidth > 1100 ? 3 : (constraints.maxWidth > 650 ? 2 : 1);
+        final crossAxisCount = constraints.maxWidth > 1300
+            ? 3
+            : (constraints.maxWidth > 650 ? 2 : 1);
         if (crossAxisCount == 1) {
           return Column(
             children: cards
-                .map((c) => Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: c,
-                    ))
+                .map(
+                  (c) => Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: c,
+                  ),
+                )
                 .toList(),
           );
         }
         final rows = <Widget>[];
         for (int i = 0; i < cards.length; i += crossAxisCount) {
-          final rowCards = cards.sublist(i, min(i + crossAxisCount, cards.length));
+          final rowCards = cards.sublist(
+            i,
+            min(i + crossAxisCount, cards.length),
+          );
           rows.add(
             Padding(
               padding: const EdgeInsets.only(bottom: 16),
@@ -689,13 +872,21 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     );
   }
 
-  Widget _buildQuickKpiItem(String title, String value, Color color, IconData icon, bool isDark) {
+  Widget _buildQuickKpiItem(
+    String title,
+    String value,
+    Color color,
+    IconData icon,
+    bool isDark,
+  ) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCard : Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+        ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(isDark ? 0.2 : 0.03),
@@ -775,7 +966,14 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       padding: const EdgeInsets.all(16),
       children: [
         // Quick KPI Header Bar
-        _buildQuickAnalyticsKpis(income, expense, savings, netWorth, curr, isDark),
+        _buildQuickAnalyticsKpis(
+          income,
+          expense,
+          savings,
+          netWorth,
+          curr,
+          isDark,
+        ),
         const SizedBox(height: 16),
 
         // Responsive Multi-Device Graph Grid (Matching Tablet & Laptop Ecosystem Mockup)
@@ -936,12 +1134,18 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             decoration: BoxDecoration(
               color: isDark ? AppColors.darkCard : Colors.white,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+              border: Border.all(
+                color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+              ),
             ),
             child: Center(
               child: Column(
                 children: [
-                  const Icon(Icons.receipt_long_outlined, size: 48, color: Colors.grey),
+                  const Icon(
+                    Icons.receipt_long_outlined,
+                    size: 48,
+                    color: Colors.grey,
+                  ),
                   const SizedBox(height: 12),
                   const Text(
                     'No transactions in this period',
@@ -950,7 +1154,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                   const SizedBox(height: 6),
                   Text(
                     'Try changing the period or add a new transaction.',
-                    style: TextStyle(fontSize: 12, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? Colors.grey[400] : Colors.grey[600],
+                    ),
                   ),
                   const SizedBox(height: 16),
                   ElevatedButton.icon(
@@ -1042,7 +1249,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCard : Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+        ),
       ),
       padding: const EdgeInsets.all(18),
       child: Column(
@@ -1050,12 +1259,19 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
         children: [
           Row(
             children: [
-              const Icon(Icons.compare_arrows_rounded, size: 18, color: AppColors.primary),
+              const Icon(
+                Icons.compare_arrows_rounded,
+                size: 18,
+                color: AppColors.primary,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Inflow vs. Outflow Averages',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -1072,18 +1288,74 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             children: [
               TableRow(
                 decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: isDark ? AppColors.darkBorder : AppColors.lightBorder)),
+                  border: Border(
+                    bottom: BorderSide(
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
+                    ),
+                  ),
                 ),
                 children: const [
-                  Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Period', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold))),
-                  Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Avg Inflow', style: TextStyle(fontSize: 11, color: AppColors.income, fontWeight: FontWeight.bold))),
-                  Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Avg Outflow', style: TextStyle(fontSize: 11, color: AppColors.expense, fontWeight: FontWeight.bold))),
-                  Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Net / Period', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold))),
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Period',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Avg Inflow',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.income,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Avg Outflow',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.expense,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Net / Period',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
                 ],
               ),
               _buildAverageRow('Daily', avgDailyInflow, avgDailyOutflow, curr),
-              _buildAverageRow('Weekly', avgWeeklyInflow, avgWeeklyOutflow, curr),
-              _buildAverageRow('Monthly', avgMonthlyInflow, avgMonthlyOutflow, curr),
+              _buildAverageRow(
+                'Weekly',
+                avgWeeklyInflow,
+                avgWeeklyOutflow,
+                curr,
+              ),
+              _buildAverageRow(
+                'Monthly',
+                avgMonthlyInflow,
+                avgMonthlyOutflow,
+                curr,
+              ),
             ],
           ),
         ],
@@ -1091,10 +1363,17 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     );
   }
 
-  TableRow _buildAverageRow(String label, double inflow, double outflow, String curr) {
+  TableRow _buildAverageRow(
+    String label,
+    double inflow,
+    double outflow,
+    String curr,
+  ) {
     final net = inflow - outflow;
     final totalFlow = inflow + outflow;
-    final inflowRatio = totalFlow > 0 ? (inflow / totalFlow).clamp(0.05, 0.95) : 0.5;
+    final inflowRatio = totalFlow > 0
+        ? (inflow / totalFlow).clamp(0.05, 0.95)
+        : 0.5;
 
     return TableRow(
       children: [
@@ -1103,7 +1382,13 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               const SizedBox(height: 3),
               ClipRRect(
                 borderRadius: BorderRadius.circular(2),
@@ -1132,7 +1417,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
           child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text('+${CurrencyFormatter.format(inflow, symbol: curr)}', style: const TextStyle(fontSize: 12, color: AppColors.income)),
+            child: Text(
+              '+${CurrencyFormatter.format(inflow, symbol: curr)}',
+              style: const TextStyle(fontSize: 12, color: AppColors.income),
+            ),
           ),
         ),
         Padding(
@@ -1140,7 +1428,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
           child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text('-${CurrencyFormatter.format(outflow, symbol: curr)}', style: const TextStyle(fontSize: 12, color: AppColors.expense)),
+            child: Text(
+              '-${CurrencyFormatter.format(outflow, symbol: curr)}',
+              style: const TextStyle(fontSize: 12, color: AppColors.expense),
+            ),
           ),
         ),
         Padding(
@@ -1150,7 +1441,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             alignment: Alignment.centerLeft,
             child: Text(
               '${net >= 0 ? "+" : ""}${CurrencyFormatter.format(net, symbol: curr)}',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: net >= 0 ? AppColors.income : AppColors.expense),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: net >= 0 ? AppColors.income : AppColors.expense,
+              ),
             ),
           ),
         ),
@@ -1170,8 +1465,12 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     double transfersOut = 0.0,
     bool isAccountFiltered = false,
   }) {
-    final coverageRatio = expense > 0 ? (income / expense) : (income > 0 ? 10.0 : 0.0);
-    final coverageText = expense > 0 ? '${coverageRatio.toStringAsFixed(1)}x Inflow Coverage' : 'Coverage: N/A';
+    final coverageRatio = expense > 0
+        ? (income / expense)
+        : (income > 0 ? 10.0 : 0.0);
+    final coverageText = expense > 0
+        ? '${coverageRatio.toStringAsFixed(1)}x Inflow Coverage'
+        : 'Coverage: N/A';
 
     Color statusColor;
     String statusLabel;
@@ -1195,7 +1494,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCard : Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+        ),
       ),
       padding: const EdgeInsets.all(18),
       child: Column(
@@ -1203,7 +1504,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
         children: [
           Row(
             children: [
-              const Icon(Icons.account_balance_wallet_rounded, size: 18, color: AppColors.primary),
+              const Icon(
+                Icons.account_balance_wallet_rounded,
+                size: 18,
+                color: AppColors.primary,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(
@@ -1211,7 +1516,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                   children: [
                     const Text(
                       'Period Cash Flow Summary',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
                       overflow: TextOverflow.ellipsis,
                     ),
                     if (_firstTransactionDate != null) ...[
@@ -1236,7 +1544,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 ),
                 child: Text(
                   statusLabel,
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: statusColor),
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 11,
+                    color: statusColor,
+                  ),
                 ),
               ),
             ],
@@ -1248,14 +1560,21 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Total Income', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    const Text(
+                      'Total Income',
+                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                    ),
                     const SizedBox(height: 2),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
                       child: Text(
                         '+${CurrencyFormatter.format(income, symbol: curr)}',
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppColors.income),
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.income,
+                        ),
                       ),
                     ),
                   ],
@@ -1266,14 +1585,21 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Total Expense', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    const Text(
+                      'Total Expense',
+                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                    ),
                     const SizedBox(height: 2),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
                       child: Text(
                         '-${CurrencyFormatter.format(expense, symbol: curr)}',
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppColors.expense),
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.expense,
+                        ),
                       ),
                     ),
                   ],
@@ -1284,14 +1610,23 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    const Text('Net Savings', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                    const Text(
+                      'Net Savings',
+                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                    ),
                     const SizedBox(height: 2),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerRight,
                       child: Text(
                         '${savings >= 0 ? "+" : ""}${CurrencyFormatter.format(savings, symbol: curr)}',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: savings >= 0 ? AppColors.income : AppColors.expense),
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: savings >= 0
+                              ? AppColors.income
+                              : AppColors.expense,
+                        ),
                       ),
                     ),
                   ],
@@ -1307,7 +1642,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 value: (savingsRate / 100).clamp(0.0, 1.0),
                 minHeight: 5,
                 backgroundColor: Colors.grey.withAlpha(30),
-                valueColor: AlwaysStoppedAnimation<Color>(savings >= 0 ? AppColors.income : AppColors.expense),
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  savings >= 0 ? AppColors.income : AppColors.expense,
+                ),
               ),
             ),
           ],
@@ -1317,18 +1654,27 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             decoration: BoxDecoration(
               color: isDark ? AppColors.darkSurface : const Color(0xFFF1F5F9),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+              border: Border.all(
+                color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+              ),
             ),
             child: Row(
               children: [
-                const Icon(Icons.sync_alt_rounded, size: 16, color: Color(0xFF3B82F6)),
+                const Icon(
+                  Icons.sync_alt_rounded,
+                  size: 16,
+                  color: Color(0xFF3B82F6),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     isAccountFiltered
                         ? 'Transfers In: +${CurrencyFormatter.format(transfersIn, symbol: curr)} | Out: -${CurrencyFormatter.format(transfersOut, symbol: curr)}'
                         : 'Total Account Transfers: ${CurrencyFormatter.format(transfers, symbol: curr)}',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -1351,7 +1697,12 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
   // =========================================================================
   // TAB 2: BREAKDOWN & ACCOUNT FLOWS
   // =========================================================================
-  Widget _buildBreakdownsTab(String curr, bool isDark, double income, double expense) {
+  Widget _buildBreakdownsTab(
+    String curr,
+    bool isDark,
+    double income,
+    double expense,
+  ) {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -1366,7 +1717,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
               height: 320,
               title: 'Expense Share (Donut Chart)',
               subtitle: 'Percentage breakdown of capital outflow',
-              emptyMessage: 'No expense distribution data for current timeframe.',
+              emptyMessage:
+                  'No expense distribution data for current timeframe.',
             ),
             CategoryComparisonBarChart(
               categorySpending: _categoryExpenses,
@@ -1374,7 +1726,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
               height: 320,
               title: 'Category Expenditure (Bar Chart)',
               subtitle: 'Cross-category volume comparison',
-              emptyMessage: 'No category expense records available for comparison.',
+              emptyMessage:
+                  'No category expense records available for comparison.',
             ),
           ),
           const SizedBox(height: 16),
@@ -1387,7 +1740,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
               height: 320,
               title: 'Income Share (Donut Chart)',
               subtitle: 'Percentage breakdown of income streams',
-              emptyMessage: 'No income distribution data for current timeframe.',
+              emptyMessage:
+                  'No income distribution data for current timeframe.',
             ),
             CategoryComparisonBarChart(
               categorySpending: _categoryIncome,
@@ -1395,7 +1749,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
               height: 320,
               title: 'Category Income (Bar Chart)',
               subtitle: 'Cross-category income volume comparison',
-              emptyMessage: 'No category income records available for comparison.',
+              emptyMessage:
+                  'No category income records available for comparison.',
             ),
           ),
           const SizedBox(height: 16),
@@ -1417,14 +1772,40 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : const Color(0xFFF1F5F9),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+        ),
       ),
       child: Row(
         children: [
-          _buildBreakdownTabButton('expenses', 'Expenses', Icons.trending_down_rounded, AppColors.expense, isDark),
-          _buildBreakdownTabButton('income', 'Income', Icons.trending_up_rounded, AppColors.income, isDark),
-          _buildBreakdownTabButton('compare', 'Income vs Exp', Icons.compare_arrows_rounded, const Color(0xFF8B5CF6), isDark),
-          _buildBreakdownTabButton('accounts', 'Flows', Icons.account_balance_rounded, AppColors.primary, isDark),
+          _buildBreakdownTabButton(
+            'expenses',
+            'Expenses',
+            Icons.trending_down_rounded,
+            AppColors.expense,
+            isDark,
+          ),
+          _buildBreakdownTabButton(
+            'income',
+            'Income',
+            Icons.trending_up_rounded,
+            AppColors.income,
+            isDark,
+          ),
+          _buildBreakdownTabButton(
+            'compare',
+            'Income vs Exp',
+            Icons.compare_arrows_rounded,
+            const Color(0xFF8B5CF6),
+            isDark,
+          ),
+          _buildBreakdownTabButton(
+            'accounts',
+            'Flows',
+            Icons.account_balance_rounded,
+            AppColors.primary,
+            isDark,
+          ),
         ],
       ),
     );
@@ -1456,7 +1837,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                       color: Colors.black.withOpacity(0.06),
                       blurRadius: 4,
                       offset: const Offset(0, 2),
-                    )
+                    ),
                   ]
                 : null,
           ),
@@ -1466,7 +1847,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
               Icon(
                 icon,
                 size: 15,
-                color: isSelected ? activeColor : (isDark ? Colors.grey[400] : Colors.grey[600]),
+                color: isSelected
+                    ? activeColor
+                    : (isDark ? Colors.grey[400] : Colors.grey[600]),
               ),
               const SizedBox(width: 6),
               Text(
@@ -1493,7 +1876,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     required bool isExpense,
   }) {
     final list = isExpense ? _categoryExpenses : _categoryIncome;
-    final title = isExpense ? 'Ranked Category Expenditure' : 'Ranked Income Sources & Categories';
+    final title = isExpense
+        ? 'Ranked Category Expenditure'
+        : 'Ranked Income Sources & Categories';
     final emptyText = isExpense
         ? 'No category spending recorded for this period.'
         : 'No category income recorded for this period.';
@@ -1505,12 +1890,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
         decoration: BoxDecoration(
           color: isDark ? AppColors.darkCard : Colors.white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+          border: Border.all(
+            color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+          ),
         ),
         child: Center(
           child: Text(
             emptyText,
-            style: TextStyle(color: isDark ? Colors.grey[400] : Colors.grey[600]),
+            style: TextStyle(
+              color: isDark ? Colors.grey[400] : Colors.grey[600],
+            ),
           ),
         ),
       );
@@ -1520,7 +1909,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCard : Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+        ),
       ),
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -1529,7 +1920,13 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               Text(
                 'Total: ${CurrencyFormatter.format(totalAmount, symbol: curr)}',
                 style: TextStyle(
@@ -1551,7 +1948,13 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(cat['categoryName'] as String, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      Text(
+                        cat['categoryName'] as String,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                       Text(
                         '${isExpense ? "-" : "+"}${CurrencyFormatter.format(amt, symbol: curr)} (${pct.toStringAsFixed(1)}%)',
                         style: TextStyle(
@@ -1581,7 +1984,12 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     );
   }
 
-  Widget _buildIncomeVsExpenseBreakdown(String curr, bool isDark, double totalIncome, double totalExpense) {
+  Widget _buildIncomeVsExpenseBreakdown(
+    String curr,
+    bool isDark,
+    double totalIncome,
+    double totalExpense,
+  ) {
     final net = totalIncome - totalExpense;
 
     final combined = <Map<String, dynamic>>[];
@@ -1603,7 +2011,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
         'icon': exp['categoryIcon'],
       });
     }
-    combined.sort((a, b) => (b['amount'] as double).compareTo(a['amount'] as double));
+    combined.sort(
+      (a, b) => (b['amount'] as double).compareTo(a['amount'] as double),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1621,7 +2031,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             decoration: BoxDecoration(
               color: isDark ? AppColors.darkCard : Colors.white,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+              border: Border.all(
+                color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+              ),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withOpacity(isDark ? 0.2 : 0.03),
@@ -1636,21 +2048,42 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Category Inflow vs Outflow', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: (net >= 0 ? AppColors.income : AppColors.expense).withAlpha(20),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
+                    const Expanded(
                       child: Text(
-                        'Net: ${net >= 0 ? "+" : ""}${CurrencyFormatter.formatCompact(net, symbol: curr)}',
+                        'Category Inflow vs Outflow',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11,
+                          fontSize: 15,
                           fontWeight: FontWeight.bold,
-                          color: net >= 0 ? AppColors.income : AppColors.expense,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color:
+                              (net >= 0 ? AppColors.income : AppColors.expense)
+                                  .withAlpha(20),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'Net: ${net >= 0 ? "+" : ""}${CurrencyFormatter.formatCompact(net, symbol: curr)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: net >= 0
+                                ? AppColors.income
+                                : AppColors.expense,
+                          ),
                         ),
                       ),
                     ),
@@ -1683,10 +2116,21 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('Flow Comparison Ratio', style: TextStyle(fontSize: 11, color: isDark ? Colors.grey[400] : Colors.grey[600], fontWeight: FontWeight.w600)),
+                      Text(
+                        'Flow Comparison Ratio',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: isDark ? Colors.grey[400] : Colors.grey[600],
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                       Text(
                         '${((totalIncome / (totalIncome + totalExpense)) * 100).toStringAsFixed(0)}% In / ${((totalExpense / (totalIncome + totalExpense)) * 100).toStringAsFixed(0)}% Out',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isDark ? Colors.grey[300] : Colors.grey[700]),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? Colors.grey[300] : Colors.grey[700],
+                        ),
                       ),
                     ],
                   ),
@@ -1698,11 +2142,21 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                       child: Row(
                         children: [
                           Expanded(
-                            flex: max(1, ((totalIncome / (totalIncome + totalExpense)) * 100).round()),
+                            flex: max(
+                              1,
+                              ((totalIncome / (totalIncome + totalExpense)) *
+                                      100)
+                                  .round(),
+                            ),
                             child: Container(color: AppColors.income),
                           ),
                           Expanded(
-                            flex: max(1, ((totalExpense / (totalIncome + totalExpense)) * 100).round()),
+                            flex: max(
+                              1,
+                              ((totalExpense / (totalIncome + totalExpense)) *
+                                      100)
+                                  .round(),
+                            ),
                             child: Container(color: AppColors.expense),
                           ),
                         ],
@@ -1727,35 +2181,80 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 decoration: BoxDecoration(
                   color: isDark ? AppColors.darkCard : Colors.white,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+                  border: Border.all(
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : const Color(0xFFE2E8F0),
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.arrow_circle_up_rounded, size: 16, color: AppColors.income),
+                        const Icon(
+                          Icons.arrow_circle_up_rounded,
+                          size: 16,
+                          color: AppColors.income,
+                        ),
                         const SizedBox(width: 4),
-                        const Expanded(child: Text('Top Income Sources', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+                        const Expanded(
+                          child: Text(
+                            'Top Income Sources',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
                     if (_categoryIncome.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8.0),
-                        child: Text('No income categories', style: TextStyle(fontSize: 11, color: Colors.grey[500])),
+                        child: Text(
+                          'No income categories',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey[500],
+                          ),
+                        ),
                       )
                     else
-                      ..._categoryIncome.take(4).map((c) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4.0),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(child: Text(c['categoryName'] as String, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis)),
-                            Text('+${CurrencyFormatter.formatCompact((c['amount'] as num).toDouble(), symbol: curr)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.income)),
-                          ],
-                        ),
-                      )),
+                      ..._categoryIncome
+                          .take(4)
+                          .map(
+                            (c) => Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 4.0,
+                              ),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      c['categoryName'] as String,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  Text(
+                                    '+${CurrencyFormatter.formatCompact((c['amount'] as num).toDouble(), symbol: curr)}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.income,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                   ],
                 ),
               ),
@@ -1768,35 +2267,80 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 decoration: BoxDecoration(
                   color: isDark ? AppColors.darkCard : Colors.white,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+                  border: Border.all(
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : const Color(0xFFE2E8F0),
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.arrow_circle_down_rounded, size: 16, color: AppColors.expense),
+                        const Icon(
+                          Icons.arrow_circle_down_rounded,
+                          size: 16,
+                          color: AppColors.expense,
+                        ),
                         const SizedBox(width: 4),
-                        const Expanded(child: Text('Top Expense Sectors', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
+                        const Expanded(
+                          child: Text(
+                            'Top Expense Sectors',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
                     if (_categoryExpenses.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8.0),
-                        child: Text('No expense categories', style: TextStyle(fontSize: 11, color: Colors.grey[500])),
+                        child: Text(
+                          'No expense categories',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey[500],
+                          ),
+                        ),
                       )
                     else
-                      ..._categoryExpenses.take(4).map((c) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4.0),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(child: Text(c['categoryName'] as String, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500), overflow: TextOverflow.ellipsis)),
-                            Text('-${CurrencyFormatter.formatCompact((c['amount'] as num).toDouble(), symbol: curr)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.expense)),
-                          ],
-                        ),
-                      )),
+                      ..._categoryExpenses
+                          .take(4)
+                          .map(
+                            (c) => Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 4.0,
+                              ),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      c['categoryName'] as String,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  Text(
+                                    '-${CurrencyFormatter.formatCompact((c['amount'] as num).toDouble(), symbol: curr)}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.expense,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                   ],
                 ),
               ),
@@ -1812,22 +2356,33 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             decoration: BoxDecoration(
               color: isDark ? AppColors.darkCard : Colors.white,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+              border: Border.all(
+                color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+              ),
             ),
-            child: const Center(child: Text('No category income or expense recorded for this period.')),
+            child: const Center(
+              child: Text(
+                'No category income or expense recorded for this period.',
+              ),
+            ),
           )
         else
           Container(
             decoration: BoxDecoration(
               color: isDark ? AppColors.darkCard : Colors.white,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+              border: Border.all(
+                color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+              ),
             ),
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('All Active Categories by Volume', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                const Text(
+                  'All Active Categories by Volume',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 12),
                 ...combined.map((cat) {
                   final isInc = cat['type'] == 'income';
@@ -1846,23 +2401,40 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                             Row(
                               children: [
                                 Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: color.withAlpha(20),
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: Text(
                                     isInc ? 'INCOME' : 'EXPENSE',
-                                    style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: color),
+                                    style: TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
+                                      color: color,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-                                Text(cat['name'] as String, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                                Text(
+                                  cat['name'] as String,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                               ],
                             ),
                             Text(
                               '${isInc ? "+" : "-"}${CurrencyFormatter.format(amt, symbol: curr)} (${pct.toStringAsFixed(1)}%)',
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: isInc ? AppColors.income : null),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: isInc ? AppColors.income : null,
+                              ),
                             ),
                           ],
                         ),
@@ -1895,16 +2467,26 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
         decoration: BoxDecoration(
           color: isDark ? AppColors.darkCard : Colors.white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+          border: Border.all(
+            color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+          ),
         ),
         child: const Center(
-          child: Text('No accounts or transaction activity found for this period.'),
+          child: Text(
+            'No accounts or transaction activity found for this period.',
+          ),
         ),
       );
     }
 
-    final totalSystemInflow = list.fold(0.0, (sum, a) => sum + (a['totalInflow'] as double));
-    final totalSystemOutflow = list.fold(0.0, (sum, a) => sum + (a['totalOutflow'] as double));
+    final totalSystemInflow = list.fold(
+      0.0,
+      (sum, a) => sum + (a['totalInflow'] as double),
+    );
+    final totalSystemOutflow = list.fold(
+      0.0,
+      (sum, a) => sum + (a['totalOutflow'] as double),
+    );
     final totalNetFlow = totalSystemInflow - totalSystemOutflow;
 
     return Column(
@@ -1915,7 +2497,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
           decoration: BoxDecoration(
             color: isDark ? AppColors.darkCard : Colors.white,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+            border: Border.all(
+              color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+            ),
           ),
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -1923,19 +2507,33 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             children: [
               Row(
                 children: [
-                  const Icon(Icons.account_tree_rounded, size: 18, color: AppColors.primary),
+                  const Icon(
+                    Icons.account_tree_rounded,
+                    size: 18,
+                    color: AppColors.primary,
+                  ),
                   const SizedBox(width: 8),
-                  const Text('Account Cash Movements', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                  const Text(
+                    'Account Cash Movements',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  ),
                   const Spacer(),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: AppColors.primary.withAlpha(20),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
                       '${list.length} Accounts',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.primary),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.primary,
+                      ),
                     ),
                   ),
                 ],
@@ -1974,7 +2572,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
               const SizedBox(height: 10),
               Text(
                 'Includes direct income, direct expenses, and internal inter-account transfers.',
-                style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+                style: TextStyle(
+                  fontSize: 11,
+                  fontStyle: FontStyle.italic,
+                  color: isDark ? Colors.grey[400] : Colors.grey[600],
+                ),
               ),
             ],
           ),
@@ -1982,30 +2584,50 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
         const SizedBox(height: 16),
 
         // Per Account Cards (Responsive 2-column or 1-column grid)
-        _buildResponsiveGraphGrid(list.map((acc) => _buildAccountFlowCard(acc, curr, isDark)).toList()),
+        _buildResponsiveGraphGrid(
+          list.map((acc) => _buildAccountFlowCard(acc, curr, isDark)).toList(),
+        ),
       ],
     );
   }
 
-  Widget _buildFlowStatBox(String label, String value, Color color, bool isDark) {
+  Widget _buildFlowStatBox(
+    String label,
+    String value,
+    Color color,
+    bool isDark,
+  ) {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold)),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 10,
+              color: Colors.grey,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
           const SizedBox(height: 4),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
               value,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: color),
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
             ),
           ),
         ],
@@ -2013,7 +2635,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     );
   }
 
-  Widget _buildAccountFlowCard(Map<String, dynamic> acc, String curr, bool isDark) {
+  Widget _buildAccountFlowCard(
+    Map<String, dynamic> acc,
+    String curr,
+    bool isDark,
+  ) {
     final name = acc['accountName'] as String;
     final type = acc['accountType'] as String;
     final currentBal = acc['currentBalance'] as double;
@@ -2027,14 +2653,20 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     final txCount = acc['txCount'] as int;
 
     final flowTotal = inflow + outflow;
-    final inflowRatio = flowTotal > 0 ? (inflow / flowTotal).clamp(0.0, 1.0) : 0.5;
+    final inflowRatio = flowTotal > 0
+        ? (inflow / flowTotal).clamp(0.0, 1.0)
+        : 0.5;
 
     IconData getAccountIcon(String typeStr) {
       final t = typeStr.toLowerCase();
-      if (t.contains('bank') || t.contains('savings') || t.contains('checking')) return Icons.account_balance_rounded;
-      if (t.contains('card') || t.contains('credit')) return Icons.credit_card_rounded;
-      if (t.contains('cash') || t.contains('wallet')) return Icons.payments_rounded;
-      if (t.contains('invest') || t.contains('demat') || t.contains('mutual')) return Icons.trending_up_rounded;
+      if (t.contains('bank') || t.contains('savings') || t.contains('checking'))
+        return Icons.account_balance_rounded;
+      if (t.contains('card') || t.contains('credit'))
+        return Icons.credit_card_rounded;
+      if (t.contains('cash') || t.contains('wallet'))
+        return Icons.payments_rounded;
+      if (t.contains('invest') || t.contains('demat') || t.contains('mutual'))
+        return Icons.trending_up_rounded;
       return Icons.account_balance_wallet_rounded;
     }
 
@@ -2044,7 +2676,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCard : Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2058,7 +2692,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                   color: AppColors.primary.withAlpha(20),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Icon(getAccountIcon(type), size: 20, color: AppColors.primary),
+                child: Icon(
+                  getAccountIcon(type),
+                  size: 20,
+                  color: AppColors.primary,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -2067,7 +2705,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                   children: [
                     Text(
                       name,
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 2),
@@ -2075,13 +2716,27 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                       children: [
                         Text(
                           type,
-                          style: TextStyle(fontSize: 11, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isDark ? Colors.grey[400] : Colors.grey[600],
+                          ),
                         ),
                         if (txCount > 0) ...[
-                          Text(' • ', style: TextStyle(fontSize: 11, color: Colors.grey[500])),
+                          Text(
+                            ' • ',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey[500],
+                            ),
+                          ),
                           Text(
                             '$txCount ${txCount == 1 ? "tx" : "txs"}',
-                            style: TextStyle(fontSize: 11, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark
+                                  ? Colors.grey[400]
+                                  : Colors.grey[600],
+                            ),
                           ),
                         ],
                       ],
@@ -2092,11 +2747,17 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  const Text('Current Balance', style: TextStyle(fontSize: 10, color: Colors.grey)),
+                  const Text(
+                    'Current Balance',
+                    style: TextStyle(fontSize: 10, color: Colors.grey),
+                  ),
                   const SizedBox(height: 2),
                   Text(
                     CurrencyFormatter.format(currentBal, symbol: curr),
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
                   ),
                 ],
               ),
@@ -2110,7 +2771,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             decoration: BoxDecoration(
               color: isDark ? AppColors.darkSurface : const Color(0xFFF8FAFC),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+              border: Border.all(
+                color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+              ),
             ),
             child: Column(
               children: [
@@ -2120,20 +2783,36 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Total Inflow', style: TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold)),
+                          const Text(
+                            'Total Inflow',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: Colors.grey,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                           const SizedBox(height: 2),
                           FittedBox(
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerLeft,
                             child: Text(
                               '+${CurrencyFormatter.format(inflow, symbol: curr)}',
-                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppColors.income),
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.income,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 2),
                           Text(
                             'Inc: ${CurrencyFormatter.formatCompact(directIncome, symbol: curr)} | In: ${CurrencyFormatter.formatCompact(transfersIn, symbol: curr)}',
-                            style: TextStyle(fontSize: 10, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: isDark
+                                  ? Colors.grey[400]
+                                  : Colors.grey[600],
+                            ),
                           ),
                         ],
                       ),
@@ -2143,20 +2822,36 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Total Outflow', style: TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold)),
+                          const Text(
+                            'Total Outflow',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: Colors.grey,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                           const SizedBox(height: 2),
                           FittedBox(
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerLeft,
                             child: Text(
                               '-${CurrencyFormatter.format(outflow, symbol: curr)}',
-                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppColors.expense),
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.expense,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 2),
                           Text(
                             'Exp: ${CurrencyFormatter.formatCompact(directExpense, symbol: curr)} | Out: ${CurrencyFormatter.formatCompact(transfersOut, symbol: curr)}',
-                            style: TextStyle(fontSize: 10, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: isDark
+                                  ? Colors.grey[400]
+                                  : Colors.grey[600],
+                            ),
                           ),
                         ],
                       ),
@@ -2169,15 +2864,28 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                     Expanded(
                       child: Row(
                         children: [
-                          const Icon(Icons.shopping_bag_outlined, size: 14, color: AppColors.expense),
+                          const Icon(
+                            Icons.shopping_bag_outlined,
+                            size: 14,
+                            color: AppColors.expense,
+                          ),
                           const SizedBox(width: 4),
                           Text(
                             'Account Expense: ',
-                            style: TextStyle(fontSize: 11, color: isDark ? Colors.grey[300] : Colors.grey[700]),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark
+                                  ? Colors.grey[300]
+                                  : Colors.grey[700],
+                            ),
                           ),
                           Text(
                             '-${CurrencyFormatter.format(directExpense, symbol: curr)}',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.expense),
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.expense,
+                            ),
                           ),
                         ],
                       ),
@@ -2186,14 +2894,19 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                       children: [
                         Text(
                           'Net: ',
-                          style: TextStyle(fontSize: 11, color: isDark ? Colors.grey[300] : Colors.grey[700]),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isDark ? Colors.grey[300] : Colors.grey[700],
+                          ),
                         ),
                         Text(
                           '${netFlow >= 0 ? "+" : ""}${CurrencyFormatter.format(netFlow, symbol: curr)}',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
-                            color: netFlow >= 0 ? AppColors.income : AppColors.expense,
+                            color: netFlow >= 0
+                                ? AppColors.income
+                                : AppColors.expense,
                           ),
                         ),
                       ],
@@ -2209,7 +2922,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             const SizedBox(height: 10),
             Row(
               children: [
-                Text('Flow Split: ', style: TextStyle(fontSize: 10, color: Colors.grey[500])),
+                Text(
+                  'Flow Split: ',
+                  style: TextStyle(fontSize: 10, color: Colors.grey[500]),
+                ),
                 Expanded(
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(4),
@@ -2304,16 +3020,26 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       return const SizedBox.shrink();
     }
 
-    final total6mIncome = _monthlyTrends.fold<double>(0.0, (sum, m) => sum + (m['income'] as double));
-    final total6mExpense = _monthlyTrends.fold<double>(0.0, (sum, m) => sum + (m['expense'] as double));
+    final total6mIncome = _monthlyTrends.fold<double>(
+      0.0,
+      (sum, m) => sum + (m['income'] as double),
+    );
+    final total6mExpense = _monthlyTrends.fold<double>(
+      0.0,
+      (sum, m) => sum + (m['expense'] as double),
+    );
     final total6mSavings = total6mIncome - total6mExpense;
-    final avgMonthlySavings = _monthlyTrends.isNotEmpty ? total6mSavings / _monthlyTrends.length : 0.0;
+    final avgMonthlySavings = _monthlyTrends.isNotEmpty
+        ? total6mSavings / _monthlyTrends.length
+        : 0.0;
 
     return Container(
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCard : Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+        ),
       ),
       padding: const EdgeInsets.all(18),
       child: Column(
@@ -2324,7 +3050,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             children: [
               Row(
                 children: [
-                  const Icon(Icons.analytics_rounded, size: 18, color: AppColors.primary),
+                  const Icon(
+                    Icons.analytics_rounded,
+                    size: 18,
+                    color: AppColors.primary,
+                  ),
                   const SizedBox(width: 8),
                   const Text(
                     'Multi-Month Financial Comparison',
@@ -2340,7 +3070,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 ),
                 child: const Text(
                   'Past 6 Months',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.primary),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ],
@@ -2348,7 +3082,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
           const SizedBox(height: 6),
           Text(
             'Month-over-month income, expense, and net liquidity trend analysis',
-            style: TextStyle(fontSize: 12, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+            style: TextStyle(
+              fontSize: 12,
+              color: isDark ? Colors.grey[400] : Colors.grey[600],
+            ),
           ),
           const SizedBox(height: 16),
 
@@ -2397,14 +3134,70 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             children: [
               TableRow(
                 decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: isDark ? AppColors.darkBorder : AppColors.lightBorder)),
+                  border: Border(
+                    bottom: BorderSide(
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
+                    ),
+                  ),
                 ),
                 children: const [
-                  Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Month', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold))),
-                  Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Income', style: TextStyle(fontSize: 11, color: AppColors.income, fontWeight: FontWeight.bold))),
-                  Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Expense', style: TextStyle(fontSize: 11, color: AppColors.expense, fontWeight: FontWeight.bold))),
-                  Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Net Flow', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold))),
-                  Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('MoM %', style: TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.bold))),
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Month',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Income',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.income,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Expense',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.expense,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Net Flow',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'MoM %',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
                 ],
               ),
               ..._monthlyTrends.asMap().entries.map((entry) {
@@ -2420,7 +3213,13 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                   children: [
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 9),
-                      child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      child: Text(
+                        label,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 9),
@@ -2428,10 +3227,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          inc > 0 ? '+${CurrencyFormatter.format(inc, symbol: curr)}' : '$curr 0',
+                          inc > 0
+                              ? '+${CurrencyFormatter.format(inc, symbol: curr)}'
+                              : '$curr 0',
                           style: TextStyle(
                             fontSize: 12,
-                            color: inc > 0 ? AppColors.income : (isDark ? Colors.grey[500] : Colors.grey[400]),
+                            color: inc > 0
+                                ? AppColors.income
+                                : (isDark
+                                      ? Colors.grey[500]
+                                      : Colors.grey[400]),
                           ),
                         ),
                       ),
@@ -2442,10 +3247,16 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
                         child: Text(
-                          exp > 0 ? '-${CurrencyFormatter.format(exp, symbol: curr)}' : '$curr 0',
+                          exp > 0
+                              ? '-${CurrencyFormatter.format(exp, symbol: curr)}'
+                              : '$curr 0',
                           style: TextStyle(
                             fontSize: 12,
-                            color: exp > 0 ? AppColors.expense : (isDark ? Colors.grey[500] : Colors.grey[400]),
+                            color: exp > 0
+                                ? AppColors.expense
+                                : (isDark
+                                      ? Colors.grey[500]
+                                      : Colors.grey[400]),
                           ),
                         ),
                       ),
@@ -2460,7 +3271,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
-                            color: sav > 0 ? AppColors.income : (sav < 0 ? AppColors.expense : Colors.grey),
+                            color: sav > 0
+                                ? AppColors.income
+                                : (sav < 0 ? AppColors.expense : Colors.grey),
                           ),
                         ),
                       ),
@@ -2468,13 +3281,25 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 9),
                       child: idx == 0
-                          ? Text('Base', style: TextStyle(fontSize: 11, color: isDark ? Colors.grey[500] : Colors.grey[400]))
+                          ? Text(
+                              'Base',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isDark
+                                    ? Colors.grey[500]
+                                    : Colors.grey[400],
+                              ),
+                            )
                           : Row(
                               children: [
                                 Icon(
-                                  mom >= 0 ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+                                  mom >= 0
+                                      ? Icons.arrow_upward_rounded
+                                      : Icons.arrow_downward_rounded,
                                   size: 12,
-                                  color: mom >= 0 ? AppColors.income : AppColors.expense,
+                                  color: mom >= 0
+                                      ? AppColors.income
+                                      : AppColors.expense,
                                 ),
                                 const SizedBox(width: 2),
                                 Expanded(
@@ -2483,7 +3308,9 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.bold,
-                                      color: mom >= 0 ? AppColors.income : AppColors.expense,
+                                      color: mom >= 0
+                                          ? AppColors.income
+                                          : AppColors.expense,
                                     ),
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -2517,30 +3344,48 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
       if (type == 'income') {
         multiMonthIncomeTotal += amount;
         if (incomeMap.containsKey(name)) {
-          incomeMap[name]!['amount'] = (incomeMap[name]!['amount'] as double) + amount;
+          incomeMap[name]!['amount'] =
+              (incomeMap[name]!['amount'] as double) + amount;
         } else {
-          incomeMap[name] = {'name': name, 'amount': amount, 'color': color, 'icon': icon};
+          incomeMap[name] = {
+            'name': name,
+            'amount': amount,
+            'color': color,
+            'icon': icon,
+          };
         }
       } else if (type == 'expense') {
         multiMonthExpenseTotal += amount;
         if (expenseMap.containsKey(name)) {
-          expenseMap[name]!['amount'] = (expenseMap[name]!['amount'] as double) + amount;
+          expenseMap[name]!['amount'] =
+              (expenseMap[name]!['amount'] as double) + amount;
         } else {
-          expenseMap[name] = {'name': name, 'amount': amount, 'color': color, 'icon': icon};
+          expenseMap[name] = {
+            'name': name,
+            'amount': amount,
+            'color': color,
+            'icon': icon,
+          };
         }
       }
     }
 
     final topIncomeList = incomeMap.values.toList()
-      ..sort((a, b) => (b['amount'] as double).compareTo(a['amount'] as double));
+      ..sort(
+        (a, b) => (b['amount'] as double).compareTo(a['amount'] as double),
+      );
     final topExpenseList = expenseMap.values.toList()
-      ..sort((a, b) => (b['amount'] as double).compareTo(a['amount'] as double));
+      ..sort(
+        (a, b) => (b['amount'] as double).compareTo(a['amount'] as double),
+      );
 
     return Container(
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkCard : Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+        ),
       ),
       padding: const EdgeInsets.all(18),
       child: Column(
@@ -2551,7 +3396,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
             children: [
               Row(
                 children: [
-                  const Icon(Icons.pie_chart_outline_rounded, size: 18, color: Color(0xFF8B5CF6)),
+                  const Icon(
+                    Icons.pie_chart_outline_rounded,
+                    size: 18,
+                    color: Color(0xFF8B5CF6),
+                  ),
                   const SizedBox(width: 8),
                   const Text(
                     'Multi-Month Category Trends',
@@ -2567,7 +3416,11 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                 ),
                 child: const Text(
                   'Income & Expense',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF8B5CF6)),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF8B5CF6),
+                  ),
                 ),
               ),
             ],
@@ -2575,7 +3428,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
           const SizedBox(height: 6),
           Text(
             'Aggregated category performance across the past 6 months',
-            style: TextStyle(fontSize: 12, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+            style: TextStyle(
+              fontSize: 12,
+              color: isDark ? Colors.grey[400] : Colors.grey[600],
+            ),
           ),
           const SizedBox(height: 16),
 
@@ -2598,50 +3454,81 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                   child: Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: isDark ? AppColors.darkSurface : const Color(0xFFF8FAFC),
+                      color: isDark
+                          ? AppColors.darkSurface
+                          : const Color(0xFFF8FAFC),
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+                      border: Border.all(
+                        color: isDark
+                            ? AppColors.darkBorder
+                            : const Color(0xFFE2E8F0),
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.arrow_circle_up_rounded, size: 16, color: AppColors.income),
+                            const Icon(
+                              Icons.arrow_circle_up_rounded,
+                              size: 16,
+                              color: AppColors.income,
+                            ),
                             const SizedBox(width: 4),
                             const Expanded(
                               child: Text(
                                 'Top Inflows (6-Mo)',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 10),
                         if (topIncomeList.isEmpty)
-                          Text('No income streams', style: TextStyle(fontSize: 11, color: Colors.grey[500]))
+                          Text(
+                            'No income streams',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey[500],
+                            ),
+                          )
                         else
                           ...topIncomeList.take(5).map((cat) {
                             final amt = cat['amount'] as double;
-                            final pct = multiMonthIncomeTotal > 0 ? (amt / multiMonthIncomeTotal * 100) : 0.0;
+                            final pct = multiMonthIncomeTotal > 0
+                                ? (amt / multiMonthIncomeTotal * 100)
+                                : 0.0;
                             return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 5.0),
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 5.0,
+                              ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
                                       Expanded(
                                         child: Text(
                                           cat['name'] as String,
-                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
                                       Text(
                                         '+${CurrencyFormatter.formatCompact(amt, symbol: curr)}',
-                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.income),
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.income,
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -2650,19 +3537,29 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                                     children: [
                                       Expanded(
                                         child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(3),
+                                          borderRadius: BorderRadius.circular(
+                                            3,
+                                          ),
                                           child: LinearProgressIndicator(
                                             value: (pct / 100).clamp(0.0, 1.0),
                                             minHeight: 4,
-                                            backgroundColor: isDark ? Colors.grey[800] : const Color(0xFFE2E8F0),
-                                            valueColor: const AlwaysStoppedAnimation<Color>(AppColors.income),
+                                            backgroundColor: isDark
+                                                ? Colors.grey[800]
+                                                : const Color(0xFFE2E8F0),
+                                            valueColor:
+                                                const AlwaysStoppedAnimation<
+                                                  Color
+                                                >(AppColors.income),
                                           ),
                                         ),
                                       ),
                                       const SizedBox(width: 6),
                                       Text(
                                         '${pct.toStringAsFixed(0)}%',
-                                        style: TextStyle(fontSize: 10, color: Colors.grey[500]),
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          color: Colors.grey[500],
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -2681,50 +3578,81 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                   child: Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: isDark ? AppColors.darkSurface : const Color(0xFFF8FAFC),
+                      color: isDark
+                          ? AppColors.darkSurface
+                          : const Color(0xFFF8FAFC),
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+                      border: Border.all(
+                        color: isDark
+                            ? AppColors.darkBorder
+                            : const Color(0xFFE2E8F0),
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.arrow_circle_down_rounded, size: 16, color: AppColors.expense),
+                            const Icon(
+                              Icons.arrow_circle_down_rounded,
+                              size: 16,
+                              color: AppColors.expense,
+                            ),
                             const SizedBox(width: 4),
                             const Expanded(
                               child: Text(
                                 'Top Outflows (6-Mo)',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 10),
                         if (topExpenseList.isEmpty)
-                          Text('No expense categories', style: TextStyle(fontSize: 11, color: Colors.grey[500]))
+                          Text(
+                            'No expense categories',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey[500],
+                            ),
+                          )
                         else
                           ...topExpenseList.take(5).map((cat) {
                             final amt = cat['amount'] as double;
-                            final pct = multiMonthExpenseTotal > 0 ? (amt / multiMonthExpenseTotal * 100) : 0.0;
+                            final pct = multiMonthExpenseTotal > 0
+                                ? (amt / multiMonthExpenseTotal * 100)
+                                : 0.0;
                             return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 5.0),
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 5.0,
+                              ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
                                       Expanded(
                                         child: Text(
                                           cat['name'] as String,
-                                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
                                       Text(
                                         '-${CurrencyFormatter.formatCompact(amt, symbol: curr)}',
-                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.expense),
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.expense,
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -2733,19 +3661,29 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
                                     children: [
                                       Expanded(
                                         child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(3),
+                                          borderRadius: BorderRadius.circular(
+                                            3,
+                                          ),
                                           child: LinearProgressIndicator(
                                             value: (pct / 100).clamp(0.0, 1.0),
                                             minHeight: 4,
-                                            backgroundColor: isDark ? Colors.grey[800] : const Color(0xFFE2E8F0),
-                                            valueColor: const AlwaysStoppedAnimation<Color>(AppColors.expense),
+                                            backgroundColor: isDark
+                                                ? Colors.grey[800]
+                                                : const Color(0xFFE2E8F0),
+                                            valueColor:
+                                                const AlwaysStoppedAnimation<
+                                                  Color
+                                                >(AppColors.expense),
                                           ),
                                         ),
                                       ),
                                       const SizedBox(width: 6),
                                       Text(
                                         '${pct.toStringAsFixed(0)}%',
-                                        style: TextStyle(fontSize: 10, color: Colors.grey[500]),
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          color: Colors.grey[500],
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -2764,25 +3702,43 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> with SingleTicker
     );
   }
 
-  Widget _buildTrendStatCard(String title, String val, Color color, bool isDark) {
+  Widget _buildTrendStatCard(
+    String title,
+    String val,
+    Color color,
+    bool isDark,
+  ) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: isDark ? AppColors.darkSurface : const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: TextStyle(fontSize: 10, color: isDark ? Colors.grey[400] : Colors.grey[600], fontWeight: FontWeight.bold)),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 10,
+              color: isDark ? Colors.grey[400] : Colors.grey[600],
+              fontWeight: FontWeight.bold,
+            ),
+          ),
           const SizedBox(height: 4),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
               val,
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: color),
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
             ),
           ),
         ],

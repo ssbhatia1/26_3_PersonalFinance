@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'database_tables.dart';
+import 'database_migrations.dart';
 import 'seed_data.dart';
 
 class AppDatabase {
@@ -44,11 +45,15 @@ class AppDatabase {
       return await databaseFactory.openDatabase(
         inMemoryDatabasePath,
         options: OpenDatabaseOptions(
-          version: 9,
+          version: DatabaseMigrations.currentVersion,
+          onConfigure: (db) async {
+            await db.execute('PRAGMA foreign_keys = ON');
+          },
           onCreate: (db, version) async {
             await _upgradeSchema(db);
             await _createTables(db);
             await _upgradeSchema(db);
+            await DatabaseMigrations.applyV10(db);
             if (_seedInMemory) {
               await _seedInitialData(db, includeDemo: true);
             }
@@ -58,6 +63,9 @@ class AppDatabase {
             await _upgradeSchema(db);
             await _createTables(db);
             await _upgradeSchema(db);
+            if (oldVersion < 10 && newVersion >= 10) {
+              await DatabaseMigrations.applyV10(db);
+            }
             await _ensureDemoUser(db);
           },
         ),
@@ -69,7 +77,7 @@ class AppDatabase {
 
     final databaseInstance = await openDatabase(
       dbPath,
-      version: 9,
+      version: DatabaseMigrations.currentVersion,
       onConfigure: (db) async {
         // Enable foreign key constraints in SQLite
         await db.execute('PRAGMA foreign_keys = ON');
@@ -78,23 +86,18 @@ class AppDatabase {
         await _upgradeSchema(db);
         await _createTables(db);
         await _upgradeSchema(db);
-        await cleanUntokenizedData(db);
+        await DatabaseMigrations.applyV10(db);
         await _seedInitialData(db, includeDemo: false);
+        await _ensureDemoUser(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         debugPrint('Upgrading database from version $oldVersion to $newVersion');
         await _upgradeSchema(db);
         await _createTables(db);
         await _upgradeSchema(db);
-        await cleanUntokenizedData(db);
-        await _ensureDemoUser(db);
-      },
-      onOpen: (db) async {
-        // Guarantee all columns and tables exist even if opened from an older database version without migration
-        await _upgradeSchema(db);
-        await _createTables(db);
-        await _upgradeSchema(db);
-        await cleanUntokenizedData(db);
+        if (oldVersion < 10 && newVersion >= 10) {
+          await DatabaseMigrations.applyV10(db);
+        }
         await _ensureDemoUser(db);
       },
     );
@@ -105,9 +108,6 @@ class AppDatabase {
     // 1. Accounts table column upgrades
     try {
       await db.execute('ALTER TABLE accounts ADD COLUMN user_id TEXT;');
-    } catch (_) {}
-    try {
-      await db.execute("UPDATE accounts SET user_id = 'usr_demo_primary' WHERE user_id IS NULL;");
     } catch (_) {}
     try {
       await db.execute('ALTER TABLE accounts ADD COLUMN account_token TEXT;');
@@ -367,8 +367,6 @@ class AppDatabase {
       await db.execute('CREATE INDEX IF NOT EXISTS idx_accounts_token ON accounts (account_token);');
     } catch (_) {}
 
-    // 10. Purge untokenized data, demo accounts, and orphan records
-    await cleanUntokenizedData(db);
   }
 
   /// Permanently removes untokenized data, sample accounts, and orphan records
@@ -531,11 +529,7 @@ class AppDatabase {
 
   Future<void> _createTables(DatabaseExecutor db) async {
     for (final statement in DatabaseTables.createTableStatements) {
-      try {
-        await db.execute(statement);
-      } catch (e) {
-        debugPrint('Notice executing table/index statement: $e');
-      }
+      await db.execute(statement);
     }
   }
 

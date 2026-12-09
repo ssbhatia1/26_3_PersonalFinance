@@ -8,9 +8,8 @@ export 'app/app.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Initialize SQLite database and clean any untokenized/sample data
+  // Initialize SQLite database before rendering the application.
   await AppDatabase.instance.database;
-  await AppDatabase.instance.cleanUntokenizedData();
 
   runApp(
     const ProviderScope(

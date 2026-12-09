@@ -1,6 +1,6 @@
-# Personal Finance — Backend Scaffold (Spring Boot)
+# Personal Finance — Spring Boot Backend
 
-> **Status:** `SCAFFOLD ONLY` — This Spring Boot project establishes the modular feature-based package structure, Maven build configuration, security placeholder, exception handling, and environment profiles for **optional future multi-device synchronization**. No financial business logic, REST API endpoints, or live database connections are implemented yet.
+> **Status:** Phase 3 implementation in progress. Authentication, refresh-token rotation, user profile, and device-management APIs are implemented. Financial CRUD, reports, attachments, and synchronization APIs are not yet implemented and are not represented by placeholder endpoints.
 
 ---
 
@@ -19,7 +19,24 @@
 - **Database Target**: PostgreSQL (`org.postgresql:postgresql` runtime driver)
 - **Build Tool**: Apache Maven
 
+Passwords are hashed with PBKDF2-HMAC-SHA256. Access JWTs expire after 15 minutes; refresh tokens are random, stored only as SHA-256 hashes, and rotated on use. Registration/login/refresh have an in-process per-IP limiter; multi-instance deployments must also enforce a shared edge rate limit.
+
 ---
+
+## Implemented API
+
+- `POST /api/v1/auth/register`
+- `POST /api/v1/auth/login`
+- `POST /api/v1/auth/refresh`
+- `POST /api/v1/auth/logout`
+- `GET /api/v1/users/me`
+- `PUT /api/v1/users/me`
+- `GET /api/v1/devices`
+- `DELETE /api/v1/devices/{deviceId}`
+- `GET /api/v1/audit?page=0&size=20`
+- OpenAPI JSON: `/v3/api-docs`; Swagger UI: `/swagger-ui/index.html`
+
+See [`docs/api/API_V1.md`](../docs/api/API_V1.md) for request/response and security details.
 
 ## Package Structure (`com.personalfinance`)
 
@@ -27,13 +44,11 @@
 src/main/java/com/personalfinance/
 ├── PersonalFinanceApplication.java
 ├── common/
-│   ├── audit/         # AuditableEntity base metadata (createdAt, updatedAt, deletedAt)
-│   ├── config/        # SecurityConfig placeholder (stateless + BCryptPasswordEncoder)
-│   ├── exception/     # GlobalExceptionHandler & ResourceNotFoundException
+│   ├── config/        # Stateless JWT security, OpenAPI, and typed security settings
+│   ├── exception/     # Consistent API errors and domain exceptions
 │   ├── response/      # Standardized ApiResponse & ApiErrorResponse envelopes
-│   ├── security/      # CurrentUserContext helper
-│   └── util/          # SyncConstants
-└── features/          # 15 isolated feature modules:
+│   └── security/      # Auth filters, current user context, and security handlers
+└── features/
     ├── authentication/
     ├── users/
     ├── dashboard/
@@ -63,6 +78,8 @@ Configure before running against PostgreSQL:
 | `DB_URL` | JDBC PostgreSQL URL (e.g., `jdbc:postgresql://localhost:5432/personal_finance`) |
 | `DB_USERNAME` | PostgreSQL role username |
 | `DB_PASSWORD` | PostgreSQL role password |
+| `JWT_SECRET_BASE64` | Base64-encoded HMAC secret with at least 256 bits of entropy |
+| `ATTACHMENT_STORAGE_DIRECTORY` | Reserved attachment storage root; no attachment API is currently exposed |
 | `PORT` | Optional HTTP server port (defaults to `8080`) |
 
 ---

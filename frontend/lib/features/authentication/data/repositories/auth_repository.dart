@@ -6,64 +6,143 @@ import '../../../../core/database/database_tables.dart';
 import '../../../../core/services/crypto_utils.dart';
 import '../models/user.dart';
 import '../models/user_session.dart';
+import '../session_token_storage.dart';
 
 class AuthRepository {
   final AppDatabase _db;
-  static const String _prefSessionKey = 'app_session_token';
+  final SessionTokenStorage _sessionTokenStorage;
+  static const String _legacyPrefSessionKey = 'app_session_token';
+  static const String _sessionTokenMigrationKey = 'session_tokens_hashed_v1';
   static const _uuid = Uuid();
 
-  AuthRepository(this._db);
+  AuthRepository(this._db, {required this._sessionTokenStorage});
 
   Future<Database> get _database => _db.database;
 
-  /// Restores active session if valid token exists in SharedPreferences and SQLite
+  /// Restores a session from secure storage and SQLite, migrating legacy preferences once.
   Future<User?> restoreSession() async {
-    try {
-      await _db.ensureTablesAndDemoUser();
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString(_prefSessionKey);
-      if (token == null || token.isEmpty) return null;
+    await _db.ensureTablesAndDemoUser();
+    final db = await _database;
+    await _ensureSessionTokensAreHashed(db);
+    final token = await _sessionTokenStorage.read();
+    if (token == null || token.isEmpty) return null;
 
-      final db = await _database;
-      final sessionRows = await db.query(
+    final user = await _restoreHashedSession(
+      db,
+      CryptoUtils.hashSessionToken(token),
+    );
+    if (user != null) return user;
+    await _sessionTokenStorage.delete();
+    return null;
+  }
+
+  Future<void> _ensureSessionTokensAreHashed(Database db) async {
+    final migration = await db.query(
+      DatabaseTables.settings,
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [_sessionTokenMigrationKey],
+      limit: 1,
+    );
+    if (migration.isNotEmpty && migration.first['value'] == 'true') {
+      await _clearLegacySessionPreference();
+      return;
+    }
+
+    final storedToken = await _sessionTokenStorage.read();
+    final prefs = await SharedPreferences.getInstance();
+    final legacyToken = prefs.getString(_legacyPrefSessionKey);
+    if ((storedToken == null || storedToken.isEmpty) &&
+        legacyToken != null &&
+        legacyToken.isNotEmpty) {
+      final legacyRows = await db.query(
         DatabaseTables.userSessions,
         where: 'token = ?',
-        whereArgs: [token],
+        whereArgs: [legacyToken],
         limit: 1,
       );
-
-      if (sessionRows.isEmpty) {
-        await prefs.remove(_prefSessionKey);
-        return null;
+      if (legacyRows.isNotEmpty) {
+        final legacySession = UserSession.fromMap(legacyRows.first);
+        final userRows = await db.query(
+          DatabaseTables.users,
+          where: 'id = ?',
+          whereArgs: [legacySession.userId],
+          limit: 1,
+        );
+        if (!legacySession.isExpired && userRows.isNotEmpty) {
+          await _sessionTokenStorage.write(legacyToken);
+        }
       }
+    }
 
-      final session = UserSession.fromMap(sessionRows.first);
-      if (session.isExpired) {
-        await db.delete(
+    await db.transaction((txn) async {
+      final sessions = await txn.query(
+        DatabaseTables.userSessions,
+        columns: ['token'],
+      );
+      for (final session in sessions) {
+        final token = session['token'] as String;
+        await txn.update(
           DatabaseTables.userSessions,
+          {'token': CryptoUtils.hashSessionToken(token)},
           where: 'token = ?',
           whereArgs: [token],
         );
-        await prefs.remove(_prefSessionKey);
-        return null;
       }
+      await txn.insert(DatabaseTables.settings, {
+        'key': _sessionTokenMigrationKey,
+        'value': 'true',
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+    await prefs.remove(_legacyPrefSessionKey);
+  }
 
-      final userRows = await db.query(
-        DatabaseTables.users,
-        where: 'id = ?',
-        whereArgs: [session.userId],
-        limit: 1,
+  Future<User?> _restoreHashedSession(Database db, String tokenHash) async {
+    final sessionRows = await db.query(
+      DatabaseTables.userSessions,
+      where: 'token = ?',
+      whereArgs: [tokenHash],
+      limit: 1,
+    );
+    if (sessionRows.isEmpty) return null;
+
+    final session = UserSession.fromMap(sessionRows.first);
+    if (session.isExpired) {
+      await db.delete(
+        DatabaseTables.userSessions,
+        where: 'token = ?',
+        whereArgs: [tokenHash],
       );
-
-      if (userRows.isEmpty) {
-        await prefs.remove(_prefSessionKey);
-        return null;
-      }
-
-      return User.fromMap(userRows.first);
-    } catch (_) {
       return null;
     }
+    return _loadSessionUser(db, session.userId, tokenHash);
+  }
+
+  Future<User?> _loadSessionUser(
+    Database db,
+    String userId,
+    String storedToken,
+  ) async {
+    final userRows = await db.query(
+      DatabaseTables.users,
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (userRows.isEmpty) {
+      await db.delete(
+        DatabaseTables.userSessions,
+        where: 'token = ?',
+        whereArgs: [storedToken],
+      );
+      return null;
+    }
+    return User.fromMap(userRows.first);
+  }
+
+  Future<void> _clearLegacySessionPreference() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_legacyPrefSessionKey);
   }
 
   /// Authenticates user with username/email and password
@@ -83,6 +162,7 @@ class AuthRepository {
     await _db.ensureTablesAndDemoUser();
 
     final db = await _database;
+    await _ensureSessionTokensAreHashed(db);
     final rows = await db.query(
       DatabaseTables.users,
       where: 'LOWER(email) = ? OR LOWER(username) = ?',
@@ -91,11 +171,17 @@ class AuthRepository {
     );
 
     if (rows.isEmpty) {
-      throw Exception('Account not found. Please check your username and password or sign up.');
+      throw Exception(
+        'Account not found. Please check your username and password or sign up.',
+      );
     }
 
     final user = User.fromMap(rows.first);
-    final isValid = CryptoUtils.verifyPassword(password, user.salt, user.passwordHash);
+    final isValid = CryptoUtils.verifyPassword(
+      password,
+      user.salt,
+      user.passwordHash,
+    );
     if (!isValid) {
       throw Exception('Incorrect password. Please try again.');
     }
@@ -114,13 +200,11 @@ class AuthRepository {
 
     await db.insert(
       DatabaseTables.userSessions,
-      session.toMap(),
+      session.copyWithToken(CryptoUtils.hashSessionToken(token)).toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
-
-    // Save session in SharedPreferences
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefSessionKey, token);
+    await _sessionTokenStorage.write(token);
+    await _clearLegacySessionPreference();
 
     return user;
   }
@@ -136,7 +220,9 @@ class AuthRepository {
     final cleanUsername = username.trim().toLowerCase();
     final cleanName = fullName.trim();
 
-    if (cleanEmail.isEmpty || !cleanEmail.contains('@') || !cleanEmail.contains('.')) {
+    if (cleanEmail.isEmpty ||
+        !cleanEmail.contains('@') ||
+        !cleanEmail.contains('.')) {
       throw Exception('Please enter a valid email address.');
     }
     if (cleanUsername.isEmpty || cleanUsername.length < 3) {
@@ -151,6 +237,7 @@ class AuthRepository {
 
     await _db.ensureTablesAndDemoUser();
     final db = await _database;
+    await _ensureSessionTokensAreHashed(db);
 
     // Check duplicate email
     final emailExists = await db.query(
@@ -189,9 +276,7 @@ class AuthRepository {
       updatedAt: now,
     );
 
-    await db.insert(DatabaseTables.users, newUser.toMap());
-
-    // Automatically create session
+    // Automatically create a local session
     final token = CryptoUtils.generateSessionToken();
     final expiresAt = now.add(const Duration(days: 30));
     final session = UserSession(
@@ -200,14 +285,16 @@ class AuthRepository {
       createdAt: now,
       expiresAt: expiresAt,
     );
-    await db.insert(
-      DatabaseTables.userSessions,
-      session.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefSessionKey, token);
+    await db.transaction((txn) async {
+      await txn.insert(DatabaseTables.users, newUser.toMap());
+      await txn.insert(
+        DatabaseTables.userSessions,
+        session.copyWithToken(CryptoUtils.hashSessionToken(token)).toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
+    await _sessionTokenStorage.write(token);
+    await _clearLegacySessionPreference();
 
     return newUser;
   }
@@ -279,8 +366,11 @@ class AuthRepository {
       throw Exception('Invalid verification code. Please check and try again.');
     }
 
-    if (user.resetTokenExpiry == null || DateTime.now().isAfter(user.resetTokenExpiry!)) {
-      throw Exception('Verification code has expired. Please request a new one.');
+    if (user.resetTokenExpiry == null ||
+        DateTime.now().isAfter(user.resetTokenExpiry!)) {
+      throw Exception(
+        'Verification code has expired. Please request a new one.',
+      );
     }
 
     // Update password with fresh salt
@@ -303,17 +393,28 @@ class AuthRepository {
 
   /// Logs out user by clearing session
   Future<void> logout() async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString(_prefSessionKey);
+    final db = await _database;
+    await _ensureSessionTokensAreHashed(db);
+    final token = await _sessionTokenStorage.read();
     if (token != null) {
-      final db = await _database;
       await db.delete(
         DatabaseTables.userSessions,
         where: 'token = ?',
-        whereArgs: [token],
+        whereArgs: [CryptoUtils.hashSessionToken(token)],
       );
-      await prefs.remove(_prefSessionKey);
+    } else {
+      final prefs = await SharedPreferences.getInstance();
+      final legacyToken = prefs.getString(_legacyPrefSessionKey);
+      if (legacyToken != null) {
+        await db.delete(
+          DatabaseTables.userSessions,
+          where: 'token = ?',
+          whereArgs: [legacyToken],
+        );
+      }
     }
+    await _sessionTokenStorage.delete();
+    await _clearLegacySessionPreference();
   }
 
   /// Tokenizes sensitive data and records surrogate token in database
@@ -325,17 +426,13 @@ class AuthRepository {
     final db = await _database;
     final tokenId = _uuid.v4();
 
-    await db.insert(
-      DatabaseTables.sensitiveTokens,
-      {
-        'token_id': tokenId,
-        'user_id': userId,
-        'masked_value': result['maskedDisplay']!,
-        'tokenized_surrogate': result['surrogateToken']!,
-        'created_at': DateTime.now().toIso8601String(),
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.insert(DatabaseTables.sensitiveTokens, {
+      'token_id': tokenId,
+      'user_id': userId,
+      'masked_value': result['maskedDisplay']!,
+      'tokenized_surrogate': result['surrogateToken']!,
+      'created_at': DateTime.now().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
 
     return result;
   }
@@ -354,7 +451,9 @@ class AuthRepository {
     if (cleanName.isEmpty) {
       throw Exception('Full name cannot be empty.');
     }
-    if (cleanEmail.isEmpty || !cleanEmail.contains('@') || !cleanEmail.contains('.')) {
+    if (cleanEmail.isEmpty ||
+        !cleanEmail.contains('@') ||
+        !cleanEmail.contains('.')) {
       throw Exception('Please enter a valid email address.');
     }
     if (cleanUsername.isEmpty || cleanUsername.length < 3) {
@@ -398,7 +497,9 @@ class AuthRepository {
         limit: 1,
       );
       if (duplicateUsername.isNotEmpty) {
-        throw Exception('This username is already taken. Please choose another.');
+        throw Exception(
+          'This username is already taken. Please choose another.',
+        );
       }
     }
 
@@ -449,7 +550,11 @@ class AuthRepository {
     }
 
     final user = User.fromMap(rows.first);
-    final isCurrentValid = CryptoUtils.verifyPassword(currentPassword, user.salt, user.passwordHash);
+    final isCurrentValid = CryptoUtils.verifyPassword(
+      currentPassword,
+      user.salt,
+      user.passwordHash,
+    );
     if (!isCurrentValid) {
       throw Exception('Current password is incorrect. Please try again.');
     }
@@ -469,10 +574,6 @@ class AuthRepository {
       whereArgs: [userId],
     );
 
-    return user.copyWith(
-      passwordHash: newHash,
-      salt: newSalt,
-      updatedAt: now,
-    );
+    return user.copyWith(passwordHash: newHash, salt: newSalt, updatedAt: now);
   }
 }

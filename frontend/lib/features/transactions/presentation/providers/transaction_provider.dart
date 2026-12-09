@@ -90,6 +90,7 @@ class TransactionNotifier extends Notifier<TransactionState> {
     Future.microtask(loadTransactions);
     return TransactionState(
       filter: TransactionFilterState(startDate: start, endDate: end),
+      isLoading: true,
     );
   }
 

@@ -9,12 +9,19 @@ class CryptoUtils {
 
   /// Generates a cryptographically secure random salt encoded in base64
   static String generateSalt([int length = 16]) {
-    final values = List<int>.generate(length, (_) => _secureRandom.nextInt(256));
+    final values = List<int>.generate(
+      length,
+      (_) => _secureRandom.nextInt(256),
+    );
     return base64Url.encode(values);
   }
 
   /// Hashes a password with a cryptographic salt using multi-round SHA-256
-  static String hashPassword(String password, String salt, {int iterations = 1000}) {
+  static String hashPassword(
+    String password,
+    String salt, {
+    int iterations = 1000,
+  }) {
     var key = utf8.encode('$password::$salt');
     var digest = sha256.convert(key);
 
@@ -26,7 +33,11 @@ class CryptoUtils {
   }
 
   /// Verifies a plain text password against a stored salt and hash
-  static bool verifyPassword(String password, String salt, String expectedHash) {
+  static bool verifyPassword(
+    String password,
+    String salt,
+    String expectedHash,
+  ) {
     final calculated = hashPassword(password, salt);
     return calculated == expectedHash;
   }
@@ -35,6 +46,10 @@ class CryptoUtils {
   static String generateSessionToken() {
     final values = List<int>.generate(32, (_) => _secureRandom.nextInt(256));
     return values.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  static String hashSessionToken(String token) {
+    return sha256.convert(utf8.encode(token)).toString();
   }
 
   /// Generates a 6-digit verification code token for password resets
@@ -47,16 +62,18 @@ class CryptoUtils {
   /// Returns a map with 'surrogateToken' and 'maskedDisplay'
   static Map<String, String> tokenizeSensitiveReference(String raw) {
     final cleaned = raw.replaceAll(RegExp(r'\s+'), '');
-    final lastFour = cleaned.length >= 4 ? cleaned.substring(cleaned.length - 4) : cleaned;
+    final lastFour = cleaned.length >= 4
+        ? cleaned.substring(cleaned.length - 4)
+        : cleaned;
     final masked = '•••• $lastFour';
 
-    final hash = sha256.convert(utf8.encode(cleaned)).toString().substring(0, 16);
+    final hash = sha256
+        .convert(utf8.encode(cleaned))
+        .toString()
+        .substring(0, 16);
     final surrogate = 'tok_${DateTime.now().millisecondsSinceEpoch}_$hash';
 
-    return {
-      'surrogateToken': surrogate,
-      'maskedDisplay': masked,
-    };
+    return {'surrogateToken': surrogate, 'maskedDisplay': masked};
   }
 
   /// Generates a cryptographically unique surrogate token for financial accounts
@@ -72,4 +89,3 @@ class CryptoUtils {
     return token.startsWith('tok_') && token.length >= 10;
   }
 }
-

@@ -10,6 +10,7 @@ import 'package:personal_finance/main.dart';
 import 'package:personal_finance/features/authentication/presentation/screens/auth_screen.dart';
 import 'package:personal_finance/features/authentication/presentation/screens/tutorial_screen.dart';
 import 'package:personal_finance/features/authentication/presentation/screens/splash_screen.dart';
+import 'support/memory_session_token_storage.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,6 +47,9 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           appDatabaseProvider.overrideWithValue(testDb),
+          sessionTokenStorageProvider.overrideWithValue(
+            MemorySessionTokenStorage(),
+          ),
         ],
       );
       addTearDown(container.dispose);
@@ -65,15 +69,18 @@ void main() {
   });
 
   group('TutorialScreen Widget Tests', () {
-    testWidgets('TutorialScreen renders 5 slides and navigation controls', (WidgetTester tester) async {
+    testWidgets('TutorialScreen renders 5 slides and navigation controls', (
+      WidgetTester tester,
+    ) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             appDatabaseProvider.overrideWithValue(testDb),
+            sessionTokenStorageProvider.overrideWithValue(
+              MemorySessionTokenStorage(),
+            ),
           ],
-          child: const MaterialApp(
-            home: TutorialScreen(isFromSettings: true),
-          ),
+          child: const MaterialApp(home: TutorialScreen(isFromSettings: true)),
         ),
       );
       await tester.pumpAndSettle();
@@ -110,37 +117,40 @@ void main() {
       expect(find.text('Done'), findsOneWidget);
     });
 
-    testWidgets('TutorialScreen first-time mode shows Skip Intro and Get Started', (WidgetTester tester) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            appDatabaseProvider.overrideWithValue(testDb),
-          ],
-          child: const MaterialApp(
-            home: TutorialScreen(isFromSettings: false),
+    testWidgets(
+      'TutorialScreen first-time mode shows Skip Intro and Get Started',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [appDatabaseProvider.overrideWithValue(testDb)],
+            child: const MaterialApp(
+              home: TutorialScreen(isFromSettings: false),
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Skip Intro'), findsOneWidget);
+        expect(find.text('Skip Intro'), findsOneWidget);
 
-      // Advance to 5th slide
-      await tester.tap(find.text('Next'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Next'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Next'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Next'));
-      await tester.pumpAndSettle();
+        // Advance to 5th slide
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
 
-      expect(find.text('Get Started'), findsOneWidget);
-    });
+        expect(find.text('Get Started'), findsOneWidget);
+      },
+    );
   });
 
   group('SplashScreen Widget Tests', () {
-    testWidgets('SplashScreen mounts branded elements and loading indicators', (WidgetTester tester) async {
+    testWidgets('SplashScreen mounts branded elements and loading indicators', (
+      WidgetTester tester,
+    ) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -159,74 +169,83 @@ void main() {
       expect(find.text('Personal Finance'), findsOneWidget);
       expect(find.text('PRIVATE  •  OFFLINE-FIRST  •  LEDGER'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
-      expect(find.text('100% On-Device SQLite  •  Zero Cloud Dependency'), findsOneWidget);
+      expect(
+        find.text('100% On-Device SQLite  •  Zero Cloud Dependency'),
+        findsOneWidget,
+      );
     });
   });
 
   group('AppEntryGate Integration & Sign-In Flow Tests', () {
-    testWidgets('Transitions from AuthScreen to ResponsiveScaffold upon successful sign in', (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1280, 800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
+    testWidgets(
+      'Transitions from AuthScreen to ResponsiveScaffold upon successful sign in',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            appDatabaseProvider.overrideWithValue(testDb),
-          ],
-          child: const PersonalFinanceApp(minSplashDuration: Duration.zero),
-        ),
-      );
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              appDatabaseProvider.overrideWithValue(testDb),
+              sessionTokenStorageProvider.overrideWithValue(
+                MemorySessionTokenStorage(),
+              ),
+            ],
+            child: const PersonalFinanceApp(minSplashDuration: Duration.zero),
+          ),
+        );
 
-      // Allow real-world FFI database queries to complete
-      await tester.runAsync(() async {
-        await Future.delayed(const Duration(milliseconds: 250));
-      });
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(find.byType(TutorialScreen), findsOneWidget);
-
-      // Tap Skip Intro to proceed to AuthScreen
-      await tester.tap(find.text('Skip Intro'));
-      await tester.runAsync(() async {
-        await Future.delayed(const Duration(milliseconds: 250));
-      });
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
-
-      // Dismiss first-time reminder prompt if shown
-      if (find.text('Maybe Later').evaluate().isNotEmpty) {
-        await tester.tap(find.text('Maybe Later'));
+        // Allow real-world FFI database queries to complete
         await tester.runAsync(() async {
           await Future.delayed(const Duration(milliseconds: 250));
         });
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
-      }
+        expect(find.byType(TutorialScreen), findsOneWidget);
 
-      // Now AuthScreen is active
-      expect(find.byType(AuthScreen), findsOneWidget);
-      expect(find.text('Sign In'), findsWidgets);
+        // Tap Skip Intro to proceed to AuthScreen
+        await tester.tap(find.text('Skip Intro'));
+        await tester.runAsync(() async {
+          await Future.delayed(const Duration(milliseconds: 250));
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
 
-      // Tap Sign In button with seeded demo credentials (demouser / demo123)
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Sign In'));
-      await tester.runAsync(() async {
-        await Future.delayed(const Duration(milliseconds: 300));
-      });
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
+        // Dismiss first-time reminder prompt if shown
+        if (find.text('Maybe Later').evaluate().isNotEmpty) {
+          await tester.tap(find.text('Maybe Later'));
+          await tester.runAsync(() async {
+            await Future.delayed(const Duration(milliseconds: 250));
+          });
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+        }
 
-      // Should seamlessly navigate to ResponsiveScaffold!
-      expect(find.byType(ResponsiveScaffold), findsOneWidget);
+        // Now AuthScreen is active
+        expect(find.byType(AuthScreen), findsOneWidget);
+        expect(find.text('Sign In'), findsWidgets);
 
-      // Allow background initialization and FFI SQLite transactions to complete before tearDown
-      await tester.runAsync(() async {
-        await Future.delayed(const Duration(milliseconds: 1000));
-      });
-      await tester.pump(const Duration(seconds: 11));
-    });
+        // Tap Sign In button with seeded demo credentials (demouser / demo123)
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Sign In'));
+        await tester.runAsync(() async {
+          await Future.delayed(const Duration(milliseconds: 300));
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+
+        // Should seamlessly navigate to ResponsiveScaffold!
+        expect(find.byType(ResponsiveScaffold), findsOneWidget);
+
+        // Allow background initialization and FFI SQLite transactions to complete before tearDown
+        await tester.runAsync(() async {
+          await Future.delayed(const Duration(milliseconds: 1000));
+        });
+        await tester.pump(const Duration(seconds: 11));
+      },
+    );
   });
 }

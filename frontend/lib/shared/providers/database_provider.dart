@@ -3,6 +3,7 @@ import '../../core/database/app_database.dart';
 import '../../features/accounts/data/repositories/account_repository.dart';
 import '../../features/attachments/data/repositories/attachment_repository.dart';
 import '../../features/authentication/data/repositories/auth_repository.dart';
+import '../../features/authentication/data/session_token_storage.dart';
 import '../../features/budgets/data/repositories/budget_repository.dart';
 import '../../features/categories/data/repositories/category_repository.dart';
 import '../../features/financial_goals/data/repositories/goal_repository.dart';
@@ -61,7 +62,12 @@ final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  return AuthRepository(db);
+  final sessionTokens = ref.watch(sessionTokenStorageProvider);
+  return AuthRepository(db, sessionTokenStorage: sessionTokens);
+});
+
+final sessionTokenStorageProvider = Provider<SessionTokenStorage>((ref) {
+  return const SecureSessionTokenStorage();
 });
 
 final attachmentRepositoryProvider = Provider<AttachmentRepository>((ref) {
@@ -73,4 +79,3 @@ final investmentRepositoryProvider = Provider<InvestmentRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
   return InvestmentRepository(db);
 });
-

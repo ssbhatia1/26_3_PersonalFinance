@@ -24,8 +24,10 @@ class GoalNotifier extends Notifier<AsyncValue<List<FinancialGoal>>> {
       state = const AsyncValue.loading();
       final activeUserId = userId ?? ref.read(authProvider).user?.id;
       final list = await _repo.getAllGoals(userId: activeUserId);
+      if (!ref.mounted) return;
       state = AsyncValue.data(list);
     } catch (e, st) {
+      if (!ref.mounted) return;
       state = AsyncValue.error(e, st);
     }
   }

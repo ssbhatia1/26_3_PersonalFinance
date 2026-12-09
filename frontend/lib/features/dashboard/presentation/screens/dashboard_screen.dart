@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/widgets/app_logo.dart';
 import '../../../reports/data/models/report.dart';
+import '../../../accounts/presentation/screens/accounts_screen.dart';
 import '../../../accounts/presentation/providers/account_provider.dart';
 import '../../../budgets/presentation/providers/budget_provider.dart';
 import '../../../financial_goals/presentation/providers/goal_provider.dart';
@@ -51,20 +52,20 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       case 'This Month':
         return (
           DateTime(now.year, now.month, 1),
-          DateTime(now.year, now.month + 1, 0, 23, 59, 59)
+          DateTime(now.year, now.month + 1, 0, 23, 59, 59),
         );
       case 'Last 30 Days':
         return (now.subtract(const Duration(days: 30)), now);
       case 'This Year':
         return (
           DateTime(now.year, 1, 1),
-          DateTime(now.year, 12, 31, 23, 59, 59)
+          DateTime(now.year, 12, 31, 23, 59, 59),
         );
       case 'Last 6 Months':
       default:
         return (
           DateTime(now.year, now.month - 5, 1),
-          DateTime(now.year, now.month + 1, 0, 23, 59, 59)
+          DateTime(now.year, now.month + 1, 0, 23, 59, 59),
         );
     }
   }
@@ -77,17 +78,74 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final budgetState = ref.watch(budgetProvider);
     final investmentState = ref.watch(investmentProvider);
     final goalsAsync = ref.watch(goalProvider);
-    final goals = goalsAsync.value ?? [];
-
     final allTxsAsync = ref.watch(allTransactionsProvider);
-    final allTransactions = allTxsAsync.value ?? txState.transactions;
+
+    final isLoading =
+        accountState.isLoading ||
+        txState.isLoading ||
+        budgetState.isLoading ||
+        investmentState.isLoading ||
+        goalsAsync.isLoading ||
+        allTxsAsync.isLoading;
+    final loadError =
+        accountState.error ??
+        txState.error ??
+        budgetState.error ??
+        investmentState.error ??
+        (goalsAsync.hasError ? goalsAsync.error.toString() : null) ??
+        (allTxsAsync.hasError ? allTxsAsync.error.toString() : null);
+    if (isLoading) {
+      return _buildDataStatus(
+        title: 'Loading your financial data',
+        message:
+            'Your dashboard will appear when local records finish loading.',
+        child: const CircularProgressIndicator(),
+      );
+    }
+    if (loadError != null) {
+      return _buildDataStatus(
+        title: 'Unable to load your financial data',
+        message: loadError,
+        child: FilledButton.icon(
+          onPressed: _reloadDashboardData,
+          icon: const Icon(Icons.refresh),
+          label: const Text('Try again'),
+        ),
+      );
+    }
+
+    final goals = goalsAsync.value!;
+    final allTransactions = allTxsAsync.value!;
+    if (accountState.accounts.isEmpty &&
+        allTransactions.isEmpty &&
+        goals.isEmpty &&
+        investmentState.investments.isEmpty &&
+        budgetState.budgets.isEmpty) {
+      return _buildDataStatus(
+        title: 'Your finances start here',
+        message:
+            'Add an account to see balances, cash flow, and financial insights.',
+        child: FilledButton.icon(
+          onPressed: () {
+            Navigator.of(
+              context,
+            ).push(MaterialPageRoute(builder: (_) => const AccountsScreen()));
+          },
+          icon: const Icon(Icons.add),
+          label: const Text('Add account'),
+        ),
+      );
+    }
+
     final curr = settings.currency;
 
     // Financial Metrics
     final netWorth = accountState.netWorthSummary['netWorth'] ?? 0.0;
     final totalAssets = accountState.netWorthSummary['totalAssets'] ?? 0.0;
-    final totalLiabilities = accountState.netWorthSummary['totalLiabilities'] ?? 0.0;
-    final totalInvestments = accountState.netWorthSummary['totalInvestments'] ?? 0.0;
+    final totalLiabilities =
+        accountState.netWorthSummary['totalLiabilities'] ?? 0.0;
+    final totalInvestments =
+        accountState.netWorthSummary['totalInvestments'] ?? 0.0;
     final totalBank = accountState.netWorthSummary['totalBank'] ?? 0.0;
     final totalCash = accountState.netWorthSummary['totalCash'] ?? 0.0;
     final liquidAssets = totalBank + totalCash;
@@ -99,8 +157,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           t.date.isBefore(end.add(const Duration(seconds: 1)));
     }).toList();
 
-    final income = periodTxs.where((t) => t.isIncome).fold<double>(0.0, (s, t) => s + t.amount);
-    final expense = periodTxs.where((t) => t.isExpense).fold<double>(0.0, (s, t) => s + t.amount);
+    final income = periodTxs
+        .where((t) => t.isIncome)
+        .fold<double>(0.0, (s, t) => s + t.amount);
+    final expense = periodTxs
+        .where((t) => t.isExpense)
+        .fold<double>(0.0, (s, t) => s + t.amount);
 
     // Financial Runway
     final daysInPeriod = max(1, end.difference(start).inDays + 1);
@@ -114,16 +176,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+      backgroundColor: isDark
+          ? const Color(0xFF0F172A)
+          : const Color(0xFFF8FAFC),
       appBar: AppBar(
         leading: const Padding(
           padding: EdgeInsets.only(left: 16.0),
           child: Center(
-            child: AppLogo(
-              size: 32,
-              borderRadius: 8,
-              showShadow: true,
-            ),
+            child: AppLogo(size: 32, borderRadius: 8, showShadow: true),
           ),
         ),
         leadingWidth: 52,
@@ -154,7 +214,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Synchronize Data',
+            tooltip: 'Refresh financial data',
             onPressed: () {
               ref.invalidate(allTransactionsProvider);
               ref.read(accountProvider.notifier).loadAccounts();
@@ -232,6 +292,40 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildDataStatus({
+    required String title,
+    required String message,
+    required Widget child,
+  }) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Dashboard')),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              Text(message, textAlign: TextAlign.center),
+              const SizedBox(height: 20),
+              child,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _reloadDashboardData() {
+    ref.invalidate(allTransactionsProvider);
+    ref.read(accountProvider.notifier).loadAccounts();
+    ref.read(transactionProvider.notifier).loadTransactions();
+    ref.read(budgetProvider.notifier).loadBudgets();
+    ref.read(investmentProvider.notifier).loadInvestments();
+    ref.read(goalProvider.notifier).loadGoals();
   }
 
   // =========================================================================
@@ -316,11 +410,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         if (isNarrow) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              titleBlock,
-              const SizedBox(height: 12),
-              dropdownBlock,
-            ],
+            children: [titleBlock, const SizedBox(height: 12), dropdownBlock],
           );
         }
 
@@ -455,11 +545,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         currency: curr,
         height: cardHeight,
       ),
-      SavingsGoalCard(
-        goals: goals.cast(),
-        currency: curr,
-        height: cardHeight,
-      ),
+      SavingsGoalCard(goals: goals.cast(), currency: curr, height: cardHeight),
     ];
 
     final int crossAxisCount;

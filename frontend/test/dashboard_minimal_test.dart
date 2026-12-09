@@ -1,90 +1,118 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:personal_finance/core/database/app_database.dart';
-import 'package:personal_finance/features/accounts/data/repositories/account_repository.dart';
-import 'package:personal_finance/features/transactions/data/repositories/transaction_repository.dart';
-import 'package:personal_finance/shared/providers/database_provider.dart';
+import 'package:personal_finance/features/accounts/presentation/providers/account_provider.dart';
+import 'package:personal_finance/features/budgets/presentation/providers/budget_provider.dart';
+import 'package:personal_finance/features/financial_goals/presentation/providers/goal_provider.dart';
+import 'package:personal_finance/features/financial_goals/data/models/financial_goal.dart';
+import 'package:personal_finance/features/investments/presentation/providers/investment_provider.dart';
 import 'package:personal_finance/features/recurring_transactions/presentation/providers/recurring_provider.dart';
+import 'package:personal_finance/features/recurring_transactions/data/models/recurring_transaction.dart';
+import 'package:personal_finance/features/settings/presentation/providers/settings_provider.dart';
 import 'package:personal_finance/features/dashboard/presentation/screens/dashboard_screen.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:personal_finance/features/transactions/presentation/providers/transaction_provider.dart';
 
 void main() {
-  setUpAll(() {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
-  });
-
-  testWidgets('DashboardScreen renders clean minimal executive summary', (tester) async {
+  testWidgets('DashboardScreen shows an empty state without invented metrics', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(1200, 1800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
 
-    final db = AppDatabase.inMemory();
-    final accRepo = AccountRepository(db);
-    final txRepo = TransactionRepository(db);
-
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          accountRepositoryProvider.overrideWithValue(accRepo),
-          transactionRepositoryProvider.overrideWithValue(txRepo),
-          upcomingPaymentsProvider.overrideWith((ref) => Future.value([])),
+          accountProvider.overrideWith(_EmptyAccountNotifier.new),
+          transactionProvider.overrideWith(_EmptyTransactionNotifier.new),
+          allTransactionsProvider.overrideWith((ref) async => []),
+          budgetProvider.overrideWith(_EmptyBudgetNotifier.new),
+          investmentProvider.overrideWith(_EmptyInvestmentNotifier.new),
+          goalProvider.overrideWith(_EmptyGoalNotifier.new),
+          recurringProvider.overrideWith(_EmptyRecurringNotifier.new),
+          settingsProvider.overrideWith(_TestSettingsNotifier.new),
         ],
-        child: const MaterialApp(
-          home: DashboardScreen(),
-        ),
+        child: const MaterialApp(home: DashboardScreen()),
       ),
     );
 
-    await tester.pumpAndSettle();
+    await tester.pump();
 
-    // 1. Verify AppBar and Minimal Title
+    // 1. Verify the empty state and prevent zero-valued placeholder metrics.
     expect(find.text('Dashboard'), findsOneWidget);
-    expect(find.byIcon(Icons.dark_mode_outlined), findsOneWidget);
-
-    // 2. Verify Minimal Executive Summary Card Elements
-    expect(find.text('Financial Overview'), findsOneWidget);
-    expect(find.text('Total Balance'), findsOneWidget);
-    expect(find.text('Available Balance'), findsOneWidget);
-    expect(find.text('Total Inflow'), findsOneWidget);
-    expect(find.text('Total Outflow'), findsOneWidget);
-
-    // 3. Verify Alerts & Accounts Carousel
-    expect(find.text('Alerts & Upcoming Payments'), findsOneWidget);
-    expect(find.text('Accounts & Vaults'), findsOneWidget);
-    expect(find.text('Recent Transactions'), findsOneWidget);
-
-    // 4. Verify link to detailed Reports & Analysis exists
-    expect(find.text('Reports'), findsOneWidget);
+    expect(find.text('Your finances start here'), findsOneWidget);
+    expect(find.text('Add account'), findsOneWidget);
+    expect(find.text('Total Balance'), findsNothing);
+    expect(find.text('Total Inflow'), findsNothing);
+    expect(find.text('Total Outflow'), findsNothing);
   });
 
-  testWidgets('DashboardScreen renders without overflow on compact mobile screen (360x640)', (tester) async {
-    tester.view.physicalSize = const Size(360, 640);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
+  testWidgets(
+    'DashboardScreen renders without overflow on compact mobile screen (360x640)',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
 
-    final db = AppDatabase.inMemory();
-    final accRepo = AccountRepository(db);
-    final txRepo = TransactionRepository(db);
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          accountRepositoryProvider.overrideWithValue(accRepo),
-          transactionRepositoryProvider.overrideWithValue(txRepo),
-          upcomingPaymentsProvider.overrideWith((ref) => Future.value([])),
-        ],
-        child: const MaterialApp(
-          home: DashboardScreen(),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            accountProvider.overrideWith(_EmptyAccountNotifier.new),
+            transactionProvider.overrideWith(_EmptyTransactionNotifier.new),
+            allTransactionsProvider.overrideWith((ref) async => []),
+            budgetProvider.overrideWith(_EmptyBudgetNotifier.new),
+            investmentProvider.overrideWith(_EmptyInvestmentNotifier.new),
+            goalProvider.overrideWith(_EmptyGoalNotifier.new),
+            recurringProvider.overrideWith(_EmptyRecurringNotifier.new),
+            settingsProvider.overrideWith(_TestSettingsNotifier.new),
+          ],
+          child: const MaterialApp(home: DashboardScreen()),
         ),
-      ),
-    );
+      );
 
-    await tester.pumpAndSettle();
+      await tester.pump();
 
-    expect(find.text('Dashboard'), findsOneWidget);
-    expect(find.text('Financial Overview'), findsOneWidget);
-    expect(find.text('Total Balance'), findsOneWidget);
-  });
+      expect(find.text('Dashboard'), findsOneWidget);
+      expect(find.text('Your finances start here'), findsOneWidget);
+      expect(find.text('Add account'), findsOneWidget);
+    },
+  );
+}
+
+class _EmptyAccountNotifier extends AccountNotifier {
+  @override
+  AccountState build() => const AccountState();
+}
+
+class _EmptyTransactionNotifier extends TransactionNotifier {
+  @override
+  TransactionState build() => const TransactionState();
+}
+
+class _EmptyBudgetNotifier extends BudgetNotifier {
+  @override
+  BudgetState build() => BudgetState(selectedMonth: DateTime.now());
+}
+
+class _EmptyInvestmentNotifier extends InvestmentNotifier {
+  @override
+  InvestmentState build() => const InvestmentState();
+}
+
+class _EmptyGoalNotifier extends GoalNotifier {
+  @override
+  AsyncValue<List<FinancialGoal>> build() => const AsyncValue.data([]);
+}
+
+class _EmptyRecurringNotifier extends RecurringNotifier {
+  @override
+  AsyncValue<List<RecurringTransaction>> build() => const AsyncValue.data([]);
+
+  @override
+  Future<int> processDue() async => 0;
+}
+
+class _TestSettingsNotifier extends SettingsNotifier {
+  @override
+  SettingsState build() => const SettingsState();
 }

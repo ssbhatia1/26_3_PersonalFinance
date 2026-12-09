@@ -185,7 +185,7 @@ class BudgetNotifier extends Notifier<BudgetState> {
     });
 
     Future.microtask(loadBudgets);
-    return BudgetState(selectedMonth: DateTime.now());
+    return BudgetState(selectedMonth: DateTime.now(), isLoading: true);
   }
 
   void reset() {

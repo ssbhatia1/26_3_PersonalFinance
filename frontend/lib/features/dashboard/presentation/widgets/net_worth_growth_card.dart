@@ -54,7 +54,11 @@ class NetWorthGrowthCard extends StatelessWidget {
               SizedBox(height: 10),
               Text(
                 'No net worth history available',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.grey),
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.grey,
+                ),
               ),
               SizedBox(height: 4),
               Text(
@@ -80,7 +84,10 @@ class NetWorthGrowthCard extends StatelessWidget {
       isMonthly = false;
       final count = min(10, max(5, diffDays + 1));
       final step = diffDays / max(1, count - 1);
-      timePoints = List.generate(count, (i) => start.add(Duration(seconds: (i * step * 86400).round())));
+      timePoints = List.generate(
+        count,
+        (i) => start.add(Duration(seconds: (i * step * 86400).round())),
+      );
     } else {
       isMonthly = true;
       final startMonth = DateTime(start.year, start.month, 1);
@@ -113,10 +120,14 @@ class NetWorthGrowthCard extends StatelessWidget {
         if (y > maxVal) maxVal = y;
         if (y < minVal) minVal = y;
       } else {
-        final flowsAfter = sortedTxs.where((t) => t.date.isAfter(ptEnd)).fold<double>(
-          0.0,
-          (sum, t) => sum + (t.isIncome ? t.amount : (t.isExpense ? -t.amount : 0.0)),
-        );
+        final flowsAfter = sortedTxs
+            .where((t) => t.date.isAfter(ptEnd))
+            .fold<double>(
+              0.0,
+              (sum, t) =>
+                  sum +
+                  (t.isIncome ? t.amount : (t.isExpense ? -t.amount : 0.0)),
+            );
         final y = currentNetWorth - flowsAfter;
         spots.add(FlSpot(i.toDouble(), y));
         if (y > maxVal) maxVal = y;
@@ -130,7 +141,8 @@ class NetWorthGrowthCard extends StatelessWidget {
         ? ((lastVal - firstVal) / firstVal.abs() * 100)
         : (lastVal != 0 ? 100.0 : 0.0);
     final isPositive = growthPct >= 0;
-    final growthText = '${isPositive ? '+' : ''}${growthPct.toStringAsFixed(1)}% ${isPositive ? '↗' : '↘'}';
+    final growthText =
+        '${isPositive ? '+' : ''}${growthPct.toStringAsFixed(1)}% ${isPositive ? '↗' : '↘'}';
 
     final range = maxVal - minVal;
     final yMax = max(10.0, maxVal + (range * 0.25).clamp(5.0, 50000.0));
@@ -158,27 +170,34 @@ class NetWorthGrowthCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Net Worth Growth',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
+              const Expanded(
+                child: Text(
+                  'Net Worth Growth',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: (isPositive ? const Color(0xFF10B981) : AppColors.expense).withOpacity(0.12),
+                  color:
+                      (isPositive ? const Color(0xFF10B981) : AppColors.expense)
+                          .withOpacity(0.12),
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Text(
                   growthText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
-                    color: isPositive ? const Color(0xFF10B981) : AppColors.expense,
+                    color: isPositive
+                        ? const Color(0xFF10B981)
+                        : AppColors.expense,
                   ),
                 ),
               ),
@@ -196,33 +215,46 @@ class NetWorthGrowthCard extends StatelessWidget {
                   show: true,
                   drawVerticalLine: false,
                   getDrawingHorizontalLine: (_) => FlLine(
-                    color: isDark ? Colors.white.withOpacity(0.05) : const Color(0xFFF1F5F9),
+                    color: isDark
+                        ? Colors.white.withOpacity(0.05)
+                        : const Color(0xFFF1F5F9),
                     strokeWidth: 1,
                     dashArray: [4, 4],
                   ),
                 ),
                 titlesData: FlTitlesData(
-                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                  topTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  rightTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  leftTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
                   bottomTitles: AxisTitles(
                     sideTitles: SideTitles(
                       showTitles: true,
                       reservedSize: 22,
                       interval: xInterval,
                       getTitlesWidget: (value, meta) {
-                        if (value != value.roundToDouble()) return const SizedBox.shrink();
+                        if (value != value.roundToDouble())
+                          return const SizedBox.shrink();
                         final idx = value.round();
                         if (idx >= 0 && idx < timePoints.length) {
                           final dt = timePoints[idx];
-                          final label = isMonthly ? DateFormat('MMM').format(dt) : DateFormat('d MMM').format(dt);
+                          final label = isMonthly
+                              ? DateFormat('MMM').format(dt)
+                              : DateFormat('d MMM').format(dt);
                           return Padding(
                             padding: const EdgeInsets.only(top: 4.0),
                             child: Text(
                               label,
                               style: TextStyle(
                                 fontSize: 10,
-                                color: isDark ? Colors.grey[400] : const Color(0xFF94A3B8),
+                                color: isDark
+                                    ? Colors.grey[400]
+                                    : const Color(0xFF94A3B8),
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
@@ -238,7 +270,13 @@ class NetWorthGrowthCard extends StatelessWidget {
                   tracerColor: const Color(0xFF10B981),
                   currency: currency,
                   isDark: isDark,
-                  xLabels: timePoints.map((dt) => isMonthly ? DateFormat('MMM yyyy').format(dt) : DateFormat('d MMM yyyy').format(dt)).toList(),
+                  xLabels: timePoints
+                      .map(
+                        (dt) => isMonthly
+                            ? DateFormat('MMM yyyy').format(dt)
+                            : DateFormat('d MMM yyyy').format(dt),
+                      )
+                      .toList(),
                 ),
                 lineBarsData: [
                   LineChartBarData(
@@ -256,7 +294,9 @@ class NetWorthGrowthCard extends StatelessWidget {
                           radius: 3.5,
                           color: const Color(0xFF10B981),
                           strokeWidth: 2,
-                          strokeColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+                          strokeColor: isDark
+                              ? const Color(0xFF1E293B)
+                              : Colors.white,
                         );
                       },
                     ),
