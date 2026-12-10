@@ -9,7 +9,9 @@ public class AttachmentMapper {
     private AttachmentMapper() {
     }
 
-    public static Attachment toEntity(AttachmentRequestDto dto) {
+    public static Attachment toEntity(
+            AttachmentRequestDto dto) {
+
         return Attachment.builder()
                 .fileName(dto.getFileName())
                 .fileType(dto.getFileType())
@@ -18,7 +20,9 @@ public class AttachmentMapper {
                 .build();
     }
 
-    public static AttachmentResponseDto toDto(Attachment attachment) {
+    public static AttachmentResponseDto toDto(
+            Attachment attachment) {
+
         return AttachmentResponseDto.builder()
                 .id(attachment.getId())
                 .fileName(attachment.getFileName())
