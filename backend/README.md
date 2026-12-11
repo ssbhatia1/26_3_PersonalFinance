@@ -1,6 +1,6 @@
 # Personal Finance — Backend Scaffold (Spring Boot)
 
-> **Status:** `SCAFFOLD ONLY` — This Spring Boot project establishes the modular feature-based package structure, Maven build configuration, security placeholder, exception handling, and environment profiles for **optional future multi-device synchronization**. No financial business logic, REST API endpoints, or live database connections are implemented yet.
+> **Status:** `EARLY IMPLEMENTATION` — The backend provides registration/login with signed JWT access tokens and initial account, user, and attachment-metadata APIs. Other financial modules and multi-device synchronization remain scaffolding; this is not yet a production-ready sync service.
 
 ---
 
@@ -63,6 +63,8 @@ Configure before running against PostgreSQL:
 | `DB_URL` | JDBC PostgreSQL URL (e.g., `jdbc:postgresql://localhost:5432/personal_finance`) |
 | `DB_USERNAME` | PostgreSQL role username |
 | `DB_PASSWORD` | PostgreSQL role password |
+| `JWT_SECRET` | Base64-encoded random secret with at least 32 bytes for signing access tokens |
+| `JWT_EXPIRATION_MS` | Optional access-token lifetime in milliseconds (defaults to `86400000`) |
 | `PORT` | Optional HTTP server port (defaults to `8080`) |
 
 ---
