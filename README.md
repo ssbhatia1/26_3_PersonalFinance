@@ -1,6 +1,6 @@
 # Personal Finance Management System (`26_3_PersonalFinance`)
 
-A **local-first, modular, feature-based full-stack repository** consisting of a cross-platform **Flutter** client (`frontend/`) backed by on-device **SQLite**, paired with an optional **Spring Boot** backend scaffold (`backend/`) designed for future same-user multi-device synchronization.
+A **local-first, modular, feature-based full-stack repository** consisting of a cross-platform **Flutter** client (`frontend/`) backed by on-device **SQLite**, paired with a **Spring Boot** backend (`backend/`) using PostgreSQL for connected multi-device synchronization.
 
 ---
 
@@ -8,7 +8,8 @@ A **local-first, modular, feature-based full-stack repository** consisting of a 
 
 - **SQLite Remains Primary**: `personal_finance_app.db` on the user's device is the operational database (`frontend/`).
 - **100% Offline Core Workflows**: Accounts, transactions, transfers, budgets, recurring payments, loans, investments, goals, reports, and JSON/CSV/PDF exports work without internet access.
-- **Optional Online Backend**: `backend/` (`com.personalfinance`) is a Java 21 / Spring Boot 3.3.4 **scaffold** for future opt-in multi-device sync, PostgreSQL persistence, and owner-isolated REST APIs. No financial endpoints or bank integrations are implemented in the backend yet.
+- **Connected Sync Mode**: The application must synchronize local SQLite data with PostgreSQL through authenticated backend APIs when online; the client never connects directly to PostgreSQL. Offline transactions stay available locally and queue for later synchronization.
+- **Current Integration Status**: Backend authentication/profile/device/audit APIs and PostgreSQL financial/sync schemas exist. End-to-end financial sync is not yet implemented: SQLite has v10 outbox/state tables, but repositories do not populate them; the Flutter sync coordinator and backend financial sync handlers are missing.
 
 ---
 
@@ -16,7 +17,7 @@ A **local-first, modular, feature-based full-stack repository** consisting of a 
 
 ```text
 26_3_PersonalFinance/
-├── frontend/                     # Flutter client (Riverpod v3 + SQLite v9)
+├── frontend/                     # Flutter client (Riverpod v3 + SQLite v11)
 │   ├── lib/
 │   │   ├── main.dart             # Bootstrap & AppDatabase initialization
 │   │   ├── app/                  # PersonalFinanceApp, AppEntryGate, themes

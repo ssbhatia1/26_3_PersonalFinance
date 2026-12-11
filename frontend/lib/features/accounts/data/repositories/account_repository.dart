@@ -4,14 +4,20 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/database_tables.dart';
 import '../../../../core/services/crypto_utils.dart';
+import '../../../../core/sync/sync_outbox_repository.dart';
 import '../models/account.dart';
 import '../models/account_adjustment.dart';
 
 class AccountRepository {
   final AppDatabase _dbManager;
+  final SyncOutboxRepository _syncOutbox;
   final _uuid = const Uuid();
 
-  AccountRepository([AppDatabase? dbManager]) : _dbManager = dbManager ?? AppDatabase.instance;
+  AccountRepository([
+    AppDatabase? dbManager,
+    SyncOutboxRepository? syncOutboxRepository,
+  ]) : _dbManager = dbManager ?? AppDatabase.instance,
+       _syncOutbox = syncOutboxRepository ?? const SyncOutboxRepository();
 
   Future<List<Account>> getAllAccounts({
     bool includeDeleted = false,
@@ -106,27 +112,44 @@ class AccountRepository {
 
     final accountWithToken = account.copyWith(accountToken: token);
 
-    await db.insert(
-      DatabaseTables.accounts,
-      accountWithToken.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-
-    // Record token into sensitive_tokens
-    try {
-      final tokenId = _uuid.v4();
-      await db.insert(
-        DatabaseTables.sensitiveTokens,
-        {
-          'token_id': tokenId,
-          'user_id': account.userId ?? 'usr_demo_primary',
-          'masked_value': account.maskedReference ?? '•••• ${account.id.substring(account.id.length >= 4 ? account.id.length - 4 : 0)}',
-          'tokenized_surrogate': token,
-          'created_at': DateTime.now().toIso8601String(),
-        },
-        conflictAlgorithm: ConflictAlgorithm.ignore,
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        DatabaseTables.accounts,
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [account.id],
+        limit: 1,
       );
-    } catch (_) {}
+      await txn.insert(
+        DatabaseTables.accounts,
+        accountWithToken.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+      await _syncOutbox.enqueueLinkedMutation(
+        transaction: txn,
+        localOwnerId: account.userId,
+        entityType: 'account',
+        entityId: account.id,
+        operation: existing.isEmpty ? 'create' : 'update',
+        payload: _accountSyncPayload(accountWithToken),
+      );
+
+      try {
+        final tokenId = _uuid.v4();
+        await txn.insert(
+          DatabaseTables.sensitiveTokens,
+          {
+            'token_id': tokenId,
+            'user_id': account.userId ?? 'usr_demo_primary',
+            'masked_value': account.maskedReference ?? '•••• ${account.id.substring(account.id.length >= 4 ? account.id.length - 4 : 0)}',
+            'tokenized_surrogate': token,
+            'created_at': DateTime.now().toIso8601String(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      } catch (_) {}
+    });
   }
 
   Future<void> updateAccount(Account account) async {
@@ -137,27 +160,60 @@ class AccountRepository {
 
     final accountWithToken = account.copyWith(accountToken: token);
 
-    await db.update(
-      DatabaseTables.accounts,
-      accountWithToken.toMap(),
-      where: 'id = ?',
-      whereArgs: [account.id],
-    );
-
-    // Keep sensitive_tokens synchronized
-    try {
-      await db.insert(
-        DatabaseTables.sensitiveTokens,
-        {
-          'token_id': 'tok_id_${account.id}',
-          'user_id': account.userId ?? 'usr_demo_primary',
-          'masked_value': account.maskedReference ?? '•••• ${account.id.substring(account.id.length >= 4 ? account.id.length - 4 : 0)}',
-          'tokenized_surrogate': token,
-          'created_at': DateTime.now().toIso8601String(),
-        },
-        conflictAlgorithm: ConflictAlgorithm.ignore,
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        DatabaseTables.accounts,
+        where: 'id = ?',
+        whereArgs: [account.id],
+        limit: 1,
       );
-    } catch (_) {}
+      final updatedCount = await txn.update(
+        DatabaseTables.accounts,
+        accountWithToken.toMap(),
+        where: 'id = ?',
+        whereArgs: [account.id],
+      );
+      if (updatedCount == 0) return;
+
+      final hasSyncState = account.userId == null
+          ? false
+          : (await txn.query(
+              'sync_state',
+              columns: ['entity_id'],
+              where:
+                  'owner_id = ? AND entity_type = ? AND entity_id = ?',
+              whereArgs: [account.userId, 'account', account.id],
+              limit: 1,
+            )).isNotEmpty;
+      final payloadChanged =
+          existing.isNotEmpty &&
+          jsonEncode(_accountSyncPayload(Account.fromMap(existing.single))) !=
+              jsonEncode(_accountSyncPayload(accountWithToken));
+      if (existing.isNotEmpty && (!hasSyncState || payloadChanged)) {
+        await _syncOutbox.enqueueLinkedMutation(
+          transaction: txn,
+          localOwnerId: account.userId,
+          entityType: 'account',
+          entityId: account.id,
+          operation: 'update',
+          payload: _accountSyncPayload(accountWithToken),
+        );
+      }
+
+      try {
+        await txn.insert(
+          DatabaseTables.sensitiveTokens,
+          {
+            'token_id': 'tok_id_${account.id}',
+            'user_id': account.userId ?? 'usr_demo_primary',
+            'masked_value': account.maskedReference ?? '•••• ${account.id.substring(account.id.length >= 4 ? account.id.length - 4 : 0)}',
+            'tokenized_surrogate': token,
+            'created_at': DateTime.now().toIso8601String(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      } catch (_) {}
+    });
   }
 
   /// Rotates the cryptographic security token of an existing account
@@ -213,6 +269,27 @@ class AccountRepository {
         where: 'is_deleted = 0 AND (source_account_id = ? OR destination_account_id = ?)',
         whereArgs: [id, id],
       );
+      for (final row in txRows) {
+        final sourceAccountRows = await txn.query(
+          DatabaseTables.accounts,
+          columns: ['user_id'],
+          where: 'id = ?',
+          whereArgs: [row['source_account_id']],
+          limit: 1,
+        );
+        if (sourceAccountRows.isEmpty ||
+            sourceAccountRows.single['user_id'] != acc.userId) {
+          continue;
+        }
+        await _syncOutbox.enqueueLinkedMutation(
+          transaction: txn,
+          localOwnerId: acc.userId,
+          entityType: 'transaction',
+          entityId: row['id'] as String,
+          operation: 'delete',
+          payload: {'id': row['id'] as String},
+        );
+      }
 
       // 2. Adjust paired transfer accounts to preserve ledger mathematical consistency
       for (final row in txRows) {
@@ -279,6 +356,14 @@ class AccountRepository {
         {'is_deleted': 1, 'status': 'closed'},
         where: 'id = ?',
         whereArgs: [id],
+      );
+      await _syncOutbox.enqueueLinkedMutation(
+        transaction: txn,
+        localOwnerId: acc.userId,
+        entityType: 'account',
+        entityId: id,
+        operation: 'delete',
+        payload: {'id': id},
       );
 
       // 9. Record in audit logs
@@ -487,6 +572,26 @@ class AccountRepository {
         txMap,
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
+      await _syncOutbox.enqueueLinkedMutation(
+        transaction: txn,
+        localOwnerId: acc.userId,
+        entityType: 'transaction',
+        entityId: txId,
+        operation: 'create',
+        payload: {
+          'id': txId,
+          'type': 'adjustment',
+          'sourceAccountId': accountId,
+          'destinationAccountId': null,
+          'categoryId': null,
+          'amountDecimal': absAmount.toString(),
+          'currencyCode': acc.currency,
+          'localDate': SyncOutboxRepository.localDate(now),
+          if (now.isUtc) 'occurredAtUtc': now.toIso8601String(),
+          'description': txMap['description'],
+          'status': 'completed',
+        },
+      );
 
       // 3. Now insert into account_adjustments referencing the existing transaction
       final adjustment = AccountAdjustment(
@@ -528,5 +633,19 @@ class AccountRepository {
     );
     return maps.map((m) => AccountAdjustment.fromMap(m)).toList();
   }
+
+  Map<String, Object?> _accountSyncPayload(Account account) => {
+    'id': account.id,
+    'name': account.name,
+    'type': account.type,
+    'currencyCode': account.currency,
+    'openingBalanceDecimal': account.openingBalance.toString(),
+    'status': account.status,
+    if (account.institution != null) 'institution': account.institution,
+    if (account.openedAt != null)
+      'openedAt': account.openedAt!.toIso8601String(),
+    if (account.notes != null) 'notes': account.notes,
+  };
+
 }
 

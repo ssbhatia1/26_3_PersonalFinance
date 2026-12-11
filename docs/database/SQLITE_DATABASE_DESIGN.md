@@ -1,12 +1,12 @@
 # SQLite Database Design
 
-**Status:** Additive SQLite v10 sync foundation implemented; financial-model expansion remains proposed.  
+**Status:** Additive SQLite v11 sync foundation implemented; financial-model expansion remains proposed.
 **Operational role:** Primary store for Flutter workflows, including all offline reads and writes.  
-**Current baseline:** SQLite schema version 10. Legacy financial tables remain as version 9 with three additive synchronization tables.
+**Current baseline:** SQLite schema version 11. Legacy financial tables remain unchanged; v10 added three sync tables and v11 added account-link metadata and outbox base revisions.
 
 ## 1. Existing Schema Summary
 
-The original financial schema has 17 tables: `users`, `user_sessions`, `accounts`, `categories`, `transactions`, `budgets`, `recurring_transactions`, `payment_records`, `loans`, `loan_repayments`, `financial_goals`, `investments`, `attachments`, `account_adjustments`, `audit_logs`, `settings`, and `sensitive_tokens`. Version 10 adds `devices`, `sync_outbox`, and `sync_state`; total is 20 tables.
+The original financial schema has 17 tables: `users`, `user_sessions`, `accounts`, `categories`, `transactions`, `budgets`, `recurring_transactions`, `payment_records`, `loans`, `loan_repayments`, `financial_goals`, `investments`, `attachments`, `account_adjustments`, `audit_logs`, `settings`, and `sensitive_tokens`. Version 10 adds `devices`, `sync_outbox`, and `sync_state`; version 11 adds `sync_account_links`; total is 21 tables.
 
 - Primary keys are `TEXT`; generated IDs are a mixture of UUIDs and prefixed strings.
 - Monetary values use SQLite `REAL`; amounts are Dart `double`.
@@ -15,7 +15,7 @@ The original financial schema has 17 tables: `users`, `user_sessions`, `accounts
 - Transfers are transaction rows with `type='transfer'`, source and destination account IDs, and one amount; there is no separate transfer table.
 - Account balances are persisted as `current_balance` and adjusted by repository operations.
 - Production and in-memory SQLite now enable foreign keys.
-- The legacy `_upgradeSchema()` still uses broad exception catches around old additive DDL. New v10 sync DDL is isolated in a versioned migration and failures propagate.
+- The legacy `_upgradeSchema()` still uses broad exception catches around old additive DDL. New v10/v11 sync DDL is isolated in versioned migrations and failures propagate.
 - Startup no longer calls `cleanUntokenizedData()`. The explicit legacy cleanup method remains available and is not part of v10 migration.
 
 The complete current physical schema is in `frontend/lib/core/database/database_tables.dart`. Do not infer the current production DB layout from design documents alone.
@@ -39,7 +39,7 @@ Use UUID v4 strings for newly created cross-device entities and mutation IDs. Pr
 
 All owner-scoped records carry a non-null `owner_id`. For local data this is the local profile ID; in the central store it maps to the authenticated server user ID. Copy system categories into each user's category set so financial foreign keys can enforce same-owner references without a global-category ownership exception.
 
-**Compatibility status:** v10 currently adds owner/device-scoped sync tables only. Existing financial tables do not yet all have owner IDs, explicit transaction currencies, or minor-unit values. Consequently, the complete financial schema is not yet ready for cross-device synchronization; do not enqueue legacy financial rows until their ownership and currency are resolved under a later approved migration.
+**Compatibility status:** v11 adds account-link metadata and an outbox base revision to the owner/device-scoped sync foundation. Existing financial tables do not yet all have owner IDs, explicit transaction currencies, or minor-unit values. Consequently, the complete financial schema is not yet ready for cross-device synchronization; do not enqueue legacy financial rows until their ownership and currency are resolved under a later approved migration.
 
 ## 3. Monetary Representation
 

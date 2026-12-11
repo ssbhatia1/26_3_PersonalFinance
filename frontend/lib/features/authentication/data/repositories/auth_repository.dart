@@ -14,8 +14,13 @@ class AuthRepository {
   static const String _legacyPrefSessionKey = 'app_session_token';
   static const String _sessionTokenMigrationKey = 'session_tokens_hashed_v1';
   static const _uuid = Uuid();
+  final int _passwordHashIterations;
 
-  AuthRepository(this._db, {required this._sessionTokenStorage});
+  AuthRepository(
+    this._db, {
+    required this._sessionTokenStorage,
+    this._passwordHashIterations = CryptoUtils.passwordHashIterations,
+  });
 
   Future<Database> get _database => _db.database;
 
@@ -177,13 +182,39 @@ class AuthRepository {
     }
 
     final user = User.fromMap(rows.first);
-    final isValid = CryptoUtils.verifyPassword(
+    final isValid = await CryptoUtils.verifyPassword(
       password,
       user.salt,
       user.passwordHash,
     );
     if (!isValid) {
       throw Exception('Incorrect password. Please try again.');
+    }
+
+    var authenticatedUser = user;
+    if (!user.passwordHash.startsWith('pbkdf2_sha256\$')) {
+      final salt = CryptoUtils.generateSalt();
+      final passwordHash = await CryptoUtils.hashPassword(
+        password,
+        salt,
+        iterations: _passwordHashIterations,
+      );
+      final updatedAt = DateTime.now();
+      await db.update(
+        DatabaseTables.users,
+        {
+          'password_hash': passwordHash,
+          'salt': salt,
+          'updated_at': updatedAt.toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [user.id],
+      );
+      authenticatedUser = user.copyWith(
+        passwordHash: passwordHash,
+        salt: salt,
+        updatedAt: updatedAt,
+      );
     }
 
     // Generate secure session token (30 days validity)
@@ -206,7 +237,7 @@ class AuthRepository {
     await _sessionTokenStorage.write(token);
     await _clearLegacySessionPreference();
 
-    return user;
+    return authenticatedUser;
   }
 
   /// Registers a new user account
@@ -262,7 +293,11 @@ class AuthRepository {
     }
 
     final salt = CryptoUtils.generateSalt();
-    final passwordHash = CryptoUtils.hashPassword(password, salt);
+    final passwordHash = await CryptoUtils.hashPassword(
+      password,
+      salt,
+      iterations: _passwordHashIterations,
+    );
     final now = DateTime.now();
 
     final newUser = User(
@@ -375,7 +410,11 @@ class AuthRepository {
 
     // Update password with fresh salt
     final newSalt = CryptoUtils.generateSalt();
-    final newHash = CryptoUtils.hashPassword(newPassword, newSalt);
+    final newHash = await CryptoUtils.hashPassword(
+      newPassword,
+      newSalt,
+      iterations: _passwordHashIterations,
+    );
 
     await db.update(
       DatabaseTables.users,
@@ -550,7 +589,7 @@ class AuthRepository {
     }
 
     final user = User.fromMap(rows.first);
-    final isCurrentValid = CryptoUtils.verifyPassword(
+    final isCurrentValid = await CryptoUtils.verifyPassword(
       currentPassword,
       user.salt,
       user.passwordHash,
@@ -560,7 +599,11 @@ class AuthRepository {
     }
 
     final newSalt = CryptoUtils.generateSalt();
-    final newHash = CryptoUtils.hashPassword(newPassword, newSalt);
+    final newHash = await CryptoUtils.hashPassword(
+      newPassword,
+      newSalt,
+      iterations: _passwordHashIterations,
+    );
     final now = DateTime.now();
 
     await db.update(

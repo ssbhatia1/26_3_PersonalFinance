@@ -1,18 +1,18 @@
 # Database Migration Strategy
 
-**Status:** SQLite v10 additive migration and PostgreSQL Flyway V1/V2 migrations implemented. PostgreSQL execution remains unverified in this environment. Legacy financial ownership and money conversion remain deferred.  
+**Status:** SQLite v10/v11 additive migrations and PostgreSQL Flyway V1/V2 migrations implemented. PostgreSQL execution remains unverified in this environment. Legacy financial ownership and money conversion remain deferred.
 **Safety constraint:** Never drop/reset existing tables or rewrite IDs. No migration runs automatically at startup unless it is a reviewed, versioned upgrade with preconditions and tests.
 
 ## 1. Current Migration Baseline
 
-- SQLite reports logical version 10; version 9 is the migration source.
+- SQLite reports logical version 11; version 10 is the migration source for the account-link and outbox-revision additions.
 - Schema creation lives in `frontend/lib/core/database/database_tables.dart`.
 - `AppDatabase._upgradeSchema()` uses cumulative `ALTER TABLE` statements wrapped in broad `catch` blocks and runs during create, upgrade, and open.
 - Startup no longer invokes `cleanUntokenizedData()`. The legacy method remains available for explicit calls and can delete records; it must not be used by a migration.
 - PostgreSQL authentication/user/device entities and repositories are present; financial API entities remain absent. Flyway V1/V2 are present and Hibernate remains in schema validation mode.
 - No historical SQLite snapshots from versions 1-8 or representative anonymized production data were supplied.
 
-**Do not use the current silent additive-repair pattern for new schema changes.** SQLite v10 adds sync tables without changing or deleting legacy financial tables. Money conversion and legacy owner backfill remain deferred.
+**Do not use the current silent additive-repair pattern for new schema changes.** SQLite v10/v11 add sync schema without changing or deleting legacy financial tables. Money conversion and legacy owner backfill remain deferred.
 
 ## 2. Required Migration Principles
 
@@ -41,6 +41,7 @@
 - Increment DB version with an ordered migration registry.
 - Add nullable `owner_id`, `currency_code`, `amount_minor`, `deleted_at`, revision, and timezone/date fields as required, without dropping legacy columns.
 - Version 10 adds `devices`, `sync_outbox`, and `sync_state` with explicit ownership, idempotency, and retry indexes.
+- Version 11 adds `sync_outbox.base_revision` and `sync_account_links` without changing legacy financial records.
 - Seed no credential/demo records as a migration side effect.
 
 ### Phase C: Backfill and quarantine

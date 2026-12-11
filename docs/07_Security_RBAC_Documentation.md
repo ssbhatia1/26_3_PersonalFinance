@@ -16,9 +16,9 @@
 This document audits the authentication, cryptographic, session, data isolation, backup, and authorization controls verified in the `personal_finance` repository.
 
 **Critical Finding Summary**:
-- Core local authentication, password salting/hashing, session tracking, and account reference masking exist in source.
+- Core local authentication, password salting/hashing, secure session storage, and account reference masking exist in source.
 - However, **several PRD/feature-documented security controls (SQLCipher at-rest encryption, `local_auth` biometric lock, PIN lock, and inactivity auto-timeout) are `NOT IMPLEMENTED`**.
-- **Significant security weaknesses** were identified in password KDF strength, session token storage, local password reset exposure, plaintext credential export in JSON backups, seeded default credentials, and incomplete multi-user isolation.
+- Remaining significant weaknesses include local password reset exposure, plaintext credential export in JSON backups, seeded default credentials, and incomplete multi-user isolation.
 
 ---
 
@@ -27,15 +27,15 @@ This document audits the authentication, cryptographic, session, data isolation,
 ### 2.1 Registration & Login (`AuthRepository`)
 
 - **Registration (`AuthRepository.register`)**: Validates email format (`@` and `.`), username (`>= 3` chars), password (`>= 6` chars), full name, and uniqueness of lowercased email and username. Generates a UUID `id`, random 16-byte Base64URL salt (`CryptoUtils.generateSalt`), and password digest (`CryptoUtils.hashPassword`).
-- **Login (`AuthRepository.login`)**: Queries `users` by lowercased `email` or `username`, verifies password via `CryptoUtils.verifyPassword`, issues a 256-bit random hex session token valid for **30 days**, inserts into `user_sessions`, and saves `app_session_token` in `SharedPreferences`.
+- **Login (`AuthRepository.login`)**: Queries `users` by lowercased `email` or `username`, verifies password via `CryptoUtils.verifyPassword`, upgrades legacy password hashes after successful verification, issues a 256-bit random hex session token valid for **30 days**, stores its SHA-256 hash in `user_sessions`, and stores the token via platform secure storage.
 
-### 2.2 Password Storage & Cryptographic Review (`lib/core/security/crypto_utils.dart`)
+### 2.2 Password Storage & Cryptographic Review (`frontend/lib/core/services/crypto_utils.dart`)
 
 | Aspect | Verified Implementation | Security Assessment |
 |---|---|---|
 | **Salt Generation** | `Random.secure()` generating 16 bytes encoded via `base64Url` (`CryptoUtils.generateSalt`) | Acceptable CSPRNG salt per newly registered/reset user. **Exception**: Seeded demo user `usr_demo_primary` uses hardcoded static salt `'s4lt_d3m0_2026'` (`seed_data.dart` L174). |
-| **Password Hashing** | Custom loop: `sha256('$password::$salt')` iterated `1000` times (`sha256.convert(digest.bytes + key)`) (`CryptoUtils.hashPassword` L17–L26) | **WEAK KDF**: Not a standard memory-hard or standardized password KDF (Argon2id, scrypt, bcrypt, or high-iteration PBKDF2-HMAC-SHA256). 1,000 raw SHA-256 rounds are trivially brute-forced on modern GPUs. |
-| **Comparison** | `calculated == expectedHash` (`CryptoUtils.verifyPassword` L31) | Not constant-time (minor on local device, relevant if moved server-side). |
+| **Password Hashing** | New hashes use PBKDF2-HMAC-SHA256 with 600,000 iterations, encoded with the algorithm and iteration count; derivation runs through Flutter `compute`. Existing 1,000-round custom SHA-256 hashes remain verifiable and are upgraded on successful login. | Standardized password KDF with a per-user random salt. The iteration count is encoded to allow future parameter changes. |
+| **Comparison** | Constant-time comparison for both current and legacy hashes. | Avoids content-dependent early exit for equal-length hash strings. |
 | **Password Policy** | Minimum 6 characters (`auth_repository.dart` L145, `auth_screen.dart` L651) | Weak minimum length; no complexity or breached-password checks. |
 
 ### 2.3 Password Reset (`AuthRepository.requestPasswordReset`, `resetPassword`)
@@ -48,11 +48,10 @@ This document audits the authentication, cryptographic, session, data isolation,
 ## 3. Session Management (`IMPLEMENTED` — Local Only)
 
 - **Token Generation**: `CryptoUtils.generateSessionToken()` generates 32 random bytes via `Random.secure()` formatted as 64 hex characters (256-bit entropy).
-- **Storage**: Stored in SQLite `user_sessions` (plaintext token as `PRIMARY KEY`) and in `SharedPreferences` under key `'app_session_token'`.
-- **Lifetime & Restoration**: 30-day fixed expiry (`Duration(days: 30)`). `restoreSession()` checks token presence in `SharedPreferences` and non-expiry in `user_sessions`.
-- **Logout**: `AuthRepository.logout()` deletes the matching `user_sessions` row and removes `app_session_token` from `SharedPreferences`; `AuthNotifier.logout()` calls `_resetFinancialData()` to clear Riverpod states.
+- **Storage**: The raw token is stored via `flutter_secure_storage`; SQLite stores only its SHA-256 hash as the `user_sessions` key. Legacy `SharedPreferences` tokens and plaintext SQLite session rows are migrated and removed.
+- **Lifetime & Restoration**: 30-day fixed expiry (`Duration(days: 30)`). `restoreSession()` reads the token from secure storage, hashes it, and checks for a matching non-expired SQLite row.
+- **Logout**: `AuthRepository.logout()` deletes the matching hashed `user_sessions` row and removes the secure token; `AuthNotifier.logout()` calls `_resetFinancialData()` to clear Riverpod states.
 - **Session Gaps**:
-  - `SharedPreferences` is **plaintext storage** (XML/plist/JSON on disk), not platform-encrypted secure storage (`flutter_secure_storage` / Keychain / Keystore / DPAPI).
   - No inactivity auto-lock or screen-lock timeout exists (`NOT IMPLEMENTED`).
   - No "Sign out all devices" / bulk session revocation exists.
 
@@ -119,8 +118,8 @@ Although `AuthProvider` passes `user.id` to most providers upon login, repositor
 
 | Finding ID | Severity | Evidence | Risk / Impact | Recommended Remediation |
 |---|---|---|---|---|
-| **SEC-P1-01** | High | `crypto_utils.dart` L17–L26 | Weak custom 1,000-round SHA-256 password hashing. | Replace with Argon2id or PBKDF2-HMAC-SHA256 (>= 600,000 iterations) / bcrypt, and use constant-time comparison. |
-| **SEC-P1-02** | High | `auth_repository.dart` L12, L122 | Session token stored in plaintext `SharedPreferences` and unhashed in `user_sessions`. | Use platform secure storage (`flutter_secure_storage`) and store SHA-256 hash of session tokens in SQLite; shorten session TTL when online sync is added. |
+| **SEC-P1-01** | Resolved | `frontend/lib/core/services/crypto_utils.dart` | New password hashes use PBKDF2-HMAC-SHA256 with 600,000 iterations and constant-time comparison; legacy hashes upgrade on successful login. | Keep derivation parameters versioned and benchmark on supported release devices. |
+| **SEC-P1-02** | Resolved | `frontend/lib/features/authentication/data/session_token_storage.dart`, `auth_repository.dart` | Secure token storage and hashed SQLite session tokens are implemented, including migration of legacy values. | Shorten session TTL when online sync is added. |
 | **SEC-P1-03** | High | `auth_repository.dart` L216–L250, `auth_provider.dart` L146–L151, `auth_screen.dart` L95–L99 | Local password reset returns and auto-fills 6-digit code in UI without identity verification. | For local-only usage, gate reset behind recovery key/passphrase or OS biometric/PIN; for online sync, send codes exclusively via verified server email/MFA. |
 | **SEC-P1-04** | High | `settings_repository.dart` L117, L153 | Plaintext JSON backup exports `users` (`password_hash`, `salt`, `reset_token`) and `account_token`. | Exclude credential/session/reset fields from backups (or require user-supplied passphrase encryption with AES-GCM + Argon2id/PBKDF2 key derivation). |
 | **SEC-P1-05** | High | `app_database.dart` L98, `seed_data.dart` L173–L189 | `_ensureDemoUser` re-creates `demouser`/`demo123` on every DB open (`onOpen`) with static salt. | Remove `_ensureDemoUser` from `onOpen`; gate demo seeding strictly behind an explicit developer/demo mode flag. |

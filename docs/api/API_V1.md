@@ -1,6 +1,6 @@
 # Personal Finance API v1
 
-This document describes only routes currently implemented in the backend. Financial-record, reporting, attachment, and synchronization endpoints are not available yet; no placeholder routes are published.
+This document describes only routes currently implemented in the backend. Financial-record, reporting, attachment, and synchronization endpoints are not available yet; no placeholder routes are published. See the [draft sync API contract](SYNC_API_CONTRACT.md) for the proposed first implementation slice.
 
 ## Common conventions
 

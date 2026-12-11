@@ -1,9 +1,13 @@
+
 package com.personalfinance.features.authentication.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 
@@ -24,6 +28,7 @@ public class RefreshTokenEntity {
     @Column(name = "family_id", nullable = false, length = 128)
     private String familyId;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "token_hash", nullable = false, unique = true, length = 64, columnDefinition = "char(64)")
     private String tokenHash;
 
@@ -36,6 +41,7 @@ public class RefreshTokenEntity {
     @Column(name = "revoked_at")
     private Instant revokedAt;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "replaced_by_hash", length = 64, columnDefinition = "char(64)")
     private String replacedByHash;
 

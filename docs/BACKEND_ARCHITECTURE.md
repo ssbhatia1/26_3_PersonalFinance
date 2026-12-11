@@ -7,13 +7,13 @@
 | **Workspace** | `backend/` |
 | **Base Package** | `com.personalfinance` |
 | **Tech Stack** | Java 21, Spring Boot `3.3.4`, Spring Security, Spring Data JPA, Bean Validation, PostgreSQL, Maven |
-| **Implementation Status** | **Scaffold Only** (Verified buildable with `mvn -o test`; no business APIs or live DB implemented) |
+| **Implementation Status** | Auth/profile/device/audit APIs and PostgreSQL schema are implemented; financial sync APIs are not yet implemented |
 
 ---
 
 ## 1. Purpose & Local-First Role
 
-The `backend/` directory provides a clean, modular, feature-based **Spring Boot** foundation for **optional future multi-device synchronization** across a single user's authorized devices.
+The `backend/` directory provides a modular, feature-based **Spring Boot** backend and PostgreSQL persistence for connected synchronization across a single user's authorized devices. The app remains local-first and must continue to function while offline.
 
 - **Non-Mandatory Connectivity**: The Flutter app (`frontend/`) remains 100% local-first with SQLite as its primary store.
 - **Zero Fake Business Logic**: Per project constraints, no unverified financial REST controllers, bank integrations, or hardcoded credentials are implemented in this scaffold.

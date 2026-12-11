@@ -3,7 +3,7 @@ import 'package:sqflite/sqflite.dart';
 class DatabaseMigrations {
   DatabaseMigrations._();
 
-  static const int currentVersion = 10;
+  static const int currentVersion = 11;
 
   static Future<void> applyV10(DatabaseExecutor db) async {
     await db.execute('''
@@ -77,5 +77,32 @@ class DatabaseMigrations {
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_sync_state_revision ON sync_state (owner_id, server_revision);',
     );
+  }
+
+  static Future<void> applyV11(DatabaseExecutor db) async {
+    final columns = await db.rawQuery('PRAGMA table_info(sync_outbox)');
+    if (!columns.any((column) => column['name'] == 'base_revision')) {
+      await db.execute('''
+        ALTER TABLE sync_outbox
+        ADD COLUMN base_revision INTEGER NOT NULL DEFAULT 0
+          CHECK (base_revision >= 0);
+      ''');
+    }
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sync_account_links (
+        local_owner_id TEXT PRIMARY KEY,
+        remote_owner_id TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        last_pulled_revision INTEGER NOT NULL DEFAULT 0
+          CHECK (last_pulled_revision >= 0),
+        linked_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (remote_owner_id, device_id),
+        FOREIGN KEY (local_owner_id) REFERENCES users(id) ON DELETE RESTRICT,
+        FOREIGN KEY (local_owner_id, device_id)
+          REFERENCES devices(owner_id, id) ON DELETE RESTRICT
+      );
+    ''');
   }
 }

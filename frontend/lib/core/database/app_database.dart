@@ -54,6 +54,7 @@ class AppDatabase {
             await _createTables(db);
             await _upgradeSchema(db);
             await DatabaseMigrations.applyV10(db);
+            await DatabaseMigrations.applyV11(db);
             if (_seedInMemory) {
               await _seedInitialData(db, includeDemo: true);
             }
@@ -65,6 +66,9 @@ class AppDatabase {
             await _upgradeSchema(db);
             if (oldVersion < 10 && newVersion >= 10) {
               await DatabaseMigrations.applyV10(db);
+            }
+            if (oldVersion < 11 && newVersion >= 11) {
+              await DatabaseMigrations.applyV11(db);
             }
             await _ensureDemoUser(db);
           },
@@ -87,6 +91,7 @@ class AppDatabase {
         await _createTables(db);
         await _upgradeSchema(db);
         await DatabaseMigrations.applyV10(db);
+        await DatabaseMigrations.applyV11(db);
         await _seedInitialData(db, includeDemo: false);
         await _ensureDemoUser(db);
       },
@@ -97,6 +102,9 @@ class AppDatabase {
         await _upgradeSchema(db);
         if (oldVersion < 10 && newVersion >= 10) {
           await DatabaseMigrations.applyV10(db);
+        }
+        if (oldVersion < 11 && newVersion >= 11) {
+          await DatabaseMigrations.applyV11(db);
         }
         await _ensureDemoUser(db);
       },

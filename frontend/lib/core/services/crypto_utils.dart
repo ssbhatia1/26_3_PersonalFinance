@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
+import 'package:flutter/foundation.dart';
 import 'package:crypto/crypto.dart';
 
 class CryptoUtils {
@@ -16,30 +17,57 @@ class CryptoUtils {
     return base64Url.encode(values);
   }
 
-  /// Hashes a password with a cryptographic salt using multi-round SHA-256
-  static String hashPassword(
+  static const int passwordHashIterations = 600000;
+  static const String _passwordHashPrefix = 'pbkdf2_sha256';
+
+  /// Derives a password hash using PBKDF2-HMAC-SHA256.
+  static Future<String> hashPassword(
     String password,
     String salt, {
-    int iterations = 1000,
-  }) {
-    var key = utf8.encode('$password::$salt');
-    var digest = sha256.convert(key);
-
-    for (int i = 1; i < iterations; i++) {
-      digest = sha256.convert(digest.bytes + key);
+    int iterations = passwordHashIterations,
+  }) async {
+    if (iterations < 10000 || iterations > 1000000) {
+      throw ArgumentError.value(
+        iterations,
+        'iterations',
+        'Must be between 10000 and 1000000.',
+      );
     }
 
-    return digest.toString();
+    final derivedKey = await compute<Map<String, Object>, String>(
+      _derivePbkdf2Sha256,
+      {'password': password, 'salt': salt, 'iterations': iterations},
+      debugLabel: 'derive password hash',
+    );
+    return '$_passwordHashPrefix\$$iterations\$$derivedKey';
   }
 
-  /// Verifies a plain text password against a stored salt and hash
-  static bool verifyPassword(
+  /// Verifies PBKDF2 hashes and accepts legacy SHA-256 hashes for migration.
+  static Future<bool> verifyPassword(
     String password,
     String salt,
     String expectedHash,
-  ) {
-    final calculated = hashPassword(password, salt);
-    return calculated == expectedHash;
+  ) async {
+    final parts = expectedHash.split(r'$');
+    if (parts.length == 3 && parts.first == _passwordHashPrefix) {
+      final iterations = int.tryParse(parts[1]);
+      if (iterations == null || iterations < 10000 || iterations > 1000000) {
+        return false;
+      }
+
+      final calculatedHash = await compute<Map<String, Object>, String>(
+        _derivePbkdf2Sha256,
+        {'password': password, 'salt': salt, 'iterations': iterations},
+        debugLabel: 'verify password hash',
+      );
+      return _constantTimeEquals(calculatedHash, parts[2]);
+    }
+
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(expectedHash)) return false;
+    return _constantTimeEquals(
+      _legacyPasswordHash(password, salt),
+      expectedHash,
+    );
   }
 
   /// Generates a 256-bit secure session authentication token
@@ -88,4 +116,45 @@ class CryptoUtils {
     if (token == null || token.isEmpty) return false;
     return token.startsWith('tok_') && token.length >= 10;
   }
+
+  static String _legacyPasswordHash(String password, String salt) {
+    final key = utf8.encode('$password::$salt');
+    var digest = sha256.convert(key);
+
+    for (var i = 1; i < 1000; i++) {
+      digest = sha256.convert([...digest.bytes, ...key]);
+    }
+
+    return digest.toString();
+  }
+
+  static bool _constantTimeEquals(String left, String right) {
+    if (left.length != right.length) return false;
+    var difference = 0;
+    for (var i = 0; i < left.length; i++) {
+      difference |= left.codeUnitAt(i) ^ right.codeUnitAt(i);
+    }
+    return difference == 0;
+  }
+}
+
+String _derivePbkdf2Sha256(Map<String, Object> input) {
+  final password = utf8.encode(input['password']! as String);
+  final salt = utf8.encode(input['salt']! as String);
+  final iterations = input['iterations']! as int;
+  final hmac = Hmac(sha256, password);
+  final block = hmac.convert([...salt, 0, 0, 0, 1]).bytes;
+  var current = block;
+  final derivedKey = List<int>.from(block);
+
+  for (var iteration = 1; iteration < iterations; iteration++) {
+    current = hmac.convert(current).bytes;
+    for (var index = 0; index < derivedKey.length; index++) {
+      derivedKey[index] ^= current[index];
+    }
+  }
+
+  return derivedKey
+      .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+      .join();
 }

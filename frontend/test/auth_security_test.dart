@@ -21,6 +21,7 @@ void main() {
     authRepo = AuthRepository(
       testDbManager,
       sessionTokenStorage: sessionTokenStorage,
+      passwordHashIterations: 10000,
     );
   });
 
@@ -38,28 +39,56 @@ void main() {
       expect(salt1, isNot(equals(salt2)));
     });
 
-    test('hashPassword produces identical hash for same salt and password', () {
+    test('hashPassword produces a versioned PBKDF2 hash', () async {
       const password = 'Secur3Password!2026';
       const salt = 'random_salt_12345';
 
-      final hash1 = CryptoUtils.hashPassword(password, salt);
-      final hash2 = CryptoUtils.hashPassword(password, salt);
+      final hash1 = await CryptoUtils.hashPassword(
+        password,
+        salt,
+        iterations: 10000,
+      );
+      final hash2 = await CryptoUtils.hashPassword(
+        password,
+        salt,
+        iterations: 10000,
+      );
 
       expect(hash1, equals(hash2));
-      expect(hash1.length, equals(64)); // SHA-256 hex length
+      expect(hash1, startsWith('pbkdf2_sha256\$10000\$'));
+      expect(hash1.split(r'$').last.length, equals(64));
     });
 
     test(
       'verifyPassword confirms valid credentials and rejects incorrect ones',
-      () {
+      () async {
         const password = 'MySuperSecretPassword';
         final salt = CryptoUtils.generateSalt();
-        final hash = CryptoUtils.hashPassword(password, salt);
+        final hash = await CryptoUtils.hashPassword(
+          password,
+          salt,
+          iterations: 10000,
+        );
 
-        expect(CryptoUtils.verifyPassword(password, salt, hash), isTrue);
+        expect(await CryptoUtils.verifyPassword(password, salt, hash), isTrue);
         expect(
-          CryptoUtils.verifyPassword('WrongPassword', salt, hash),
+          await CryptoUtils.verifyPassword('WrongPassword', salt, hash),
           isFalse,
+        );
+      },
+    );
+
+    test(
+      'verifyPassword accepts legacy hashes for login-time upgrade',
+      () async {
+        const password = 'LegacyPassword123';
+        const salt = 'old-salt';
+        const legacyHash =
+            '80caf85353db05104415990fba2b9c7fbea892ab22518d1c0cddd63742b8d711';
+
+        expect(
+          await CryptoUtils.verifyPassword(password, salt, legacyHash),
+          isTrue,
         );
       },
     );
@@ -103,7 +132,7 @@ void main() {
       // Verify password stored is hashed, not plain text
       expect(user.passwordHash, isNot(contains('Password123!')));
       expect(
-        CryptoUtils.verifyPassword(
+        await CryptoUtils.verifyPassword(
           'Password123!',
           user.salt,
           user.passwordHash,
@@ -171,7 +200,47 @@ void main() {
         password: 'TradePassword!2026',
       );
       expect(userByUsername.id, equals(userByEmail.id));
+      expect(userByEmail.passwordHash, startsWith('pbkdf2_sha256\$'));
     });
+
+    test(
+      'login upgrades a legacy password hash without changing credentials',
+      () async {
+        await authRepo.register(
+          email: 'legacy-password@example.com',
+          username: 'legacy_password',
+          password: 'LegacyPassword123',
+          fullName: 'Legacy Password',
+        );
+        final db = await testDbManager.database;
+        const legacySalt = 'old-salt';
+        await db.update(
+          DatabaseTables.users,
+          {
+            'salt': legacySalt,
+            'password_hash':
+                '80caf85353db05104415990fba2b9c7fbea892ab22518d1c0cddd63742b8d711',
+          },
+          where: 'email = ?',
+          whereArgs: ['legacy-password@example.com'],
+        );
+
+        final user = await authRepo.login(
+          usernameOrEmail: 'legacy-password@example.com',
+          password: 'LegacyPassword123',
+        );
+
+        expect(user.passwordHash, startsWith('pbkdf2_sha256\$'));
+        expect(
+          await CryptoUtils.verifyPassword(
+            'LegacyPassword123',
+            user.salt,
+            user.passwordHash,
+          ),
+          isTrue,
+        );
+      },
+    );
 
     test('login fails with wrong password or unknown user', () async {
       await authRepo.register(

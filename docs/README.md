@@ -34,6 +34,8 @@ This directory contains the complete technical, architectural, database, securit
 | [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | `STR-001` | Complete verified directory tree, logical group breakdown, and folder responsibilities | Complete |
 | [PROJECT_ARCHITECTURE.md](PROJECT_ARCHITECTURE.md) | `ARC-002` | Layered architecture, database architecture, Riverpod/repository data flow, and platform support visuals | Complete |
 | [GIT_BRANCHING_STRATEGY.md](GIT_BRANCHING_STRATEGY.md) | `GIT-003` | Verified Git branches/tags, recommended team branching model, PR/review flow, and conflict guidelines | Complete |
+| [TEAM_WORK_ALLOCATION.md](TEAM_WORK_ALLOCATION.md) | `TEAM-001` | Three-member parallel workstreams, ownership boundaries, contract-first integration, and validation checklist | Complete |
+| [api/SYNC_API_CONTRACT.md](api/SYNC_API_CONTRACT.md) | `SYNC-API-001` | Draft push/pull, identity, ownership, idempotency, revisions, and first-slice payload contract | Draft for Review |
 | [FRONTEND_ARCHITECTURE.md](FRONTEND_ARCHITECTURE.md) | `FARC-004` | Flutter feature-based architecture (`app/`, `core/`, `shared/`, `features/`), Riverpod providers, SQLite/local-first storage | Complete |
 | [BACKEND_ARCHITECTURE.md](BACKEND_ARCHITECTURE.md) | `BARC-005` | Spring Boot 3.3.4 / Java 21 modular scaffold (`common/`, `features/`), security, validation, PostgreSQL/Flyway placeholders | Complete |
 | [MIGRATION_REPORT.md](MIGRATION_REPORT.md) | `MIG-006` | Full-stack reorganization summary, file mapping from flat `lib/` to `frontend/lib/`, import verification, and tool constraints | Complete |

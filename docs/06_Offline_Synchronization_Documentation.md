@@ -7,7 +7,7 @@
 | **Version** | 1.0 |
 | **Document Status** | Complete (Static Inspection + Target Sync Architecture) |
 | **Review Status** | Pending Stakeholder Review |
-| **Current Sync Engine Status** | `NOT IMPLEMENTED` (`PLANNED` Future Capability) |
+| **Current Sync Engine Status** | `NOT IMPLEMENTED` (Required integration deliverable) |
 | **Offline-First Local Persistence** | `IMPLEMENTED` (SQLite) |
 
 ---
@@ -29,35 +29,37 @@ Today, `personal_finance` operates strictly as a **single-device, offline-only S
 |---|---|---|
 | Local SQLite operational persistence | `AppDatabase`, `DatabaseTables`, repositories | `IMPLEMENTED` |
 | Manual JSON backup export/import | `SettingsRepository`, `SettingsScreen`, `AuthScreen` | `IMPLEMENTED` |
-| `sync_outbox` / offline mutation queue table | Not present in `database_tables.dart` | `NOT IMPLEMENTED` |
-| Sync metadata columns (`sync_id`, `server_revision`, `deleted_at`, `sync_status`) | Not present in `database_tables.dart` | `NOT IMPLEMENTED` |
+| SQLite v10 `devices`, `sync_outbox`, and `sync_state` tables; v11 adds account-link metadata and outbox base revisions | `DatabaseMigrations.applyV10` / `applyV11`; migration and repository tests pass | `PARTIAL` (account/transaction writes enqueue atomically after explicit linking; initial-link backfill and network sync are not connected) |
+| Outbox insertion in financial repository mutation transactions | No feature repository currently writes `sync_outbox` | `NOT IMPLEMENTED` |
+| Local/server revision tracking | `sync_state` table exists; no sync coordinator updates it | `IMPLEMENTED` (schema only) |
 | `SyncCoordinator` & connectivity monitor | Not present in `lib/` | `NOT IMPLEMENTED` |
 | Device registration & cursor checkpoints | Not present in `lib/` | `NOT IMPLEMENTED` |
-| Remote sync backend (`/sync/push`, `/sync/pull`) | Not present in repository | `PLANNED` / `NOT IMPLEMENTED` |
+| PostgreSQL sync schema and receipts/change-log tables | Flyway V1/V2 migrations | `IMPLEMENTED` (schema only) |
+| Remote sync handlers (`/sync/push`, `/sync/pull`) | No controller/service in backend synchronization module | `NOT IMPLEMENTED` |
 
 > [!NOTE]
 > The Dashboard refresh tooltip (`"Synchronize Data"` in `dashboard_screen.dart` L157) and `features.md` references to `"Riverpod multi-provider synchronization"` refer solely to **reloading in-memory Riverpod providers from local SQLite**, not network synchronization.
 
 ---
 
-## 3. Target Multi-Device Synchronization Architecture (`PLANNED`)
+## 3. Required Multi-Device Synchronization Architecture (Not Yet Implemented)
 
-To enable optional same-user multi-device synchronization while preserving 100% offline capability:
+To deliver same-user multi-device synchronization while preserving 100% offline capability:
 
 ```mermaid
 sequenceDiagram
     participant UI as Flutter UI
     participant Repo as Repository
     participant DB as Local SQLite + sync_outbox
-    participant Coord as Sync Coordinator (PLANNED)
-    participant API as Backend Sync API (PLANNED)
+    participant Coord as Sync Coordinator (Required)
+    participant API as Backend Sync API (Required)
 
     UI->>Repo: Create / Update / Soft-Delete Financial Entity
     Repo->>DB: BEGIN TRANSACTION
     Repo->>DB: Mutate entity + Insert sync_outbox row (operation_id UUID)
     Repo->>DB: COMMIT (Local UI updates immediately)
 
-    Note over Coord,API: Asynchronous when network connectivity is available & user opted in
+    Note over Coord,API: Asynchronous when network connectivity is available and the user is authenticated
     Coord->>DB: Fetch pending sync_outbox rows
     Coord->>API: POST /api/v1/sync/push (deviceId, operations[])
     API->>API: Verify JWT + Owner + Idempotency (operation_id) + Base Revision
@@ -68,15 +70,18 @@ sequenceDiagram
     Coord->>DB: Apply non-conflicting remote changes + update cursor
 ```
 
-### Design Requirements for Planned Sync
+### Design Requirements for Connected Sync
 
-1. **Optional Opt-In**: Users must be able to continue using the app purely locally without an online account.
+1. **Offline Availability**: Users must be able to continue using the app purely locally while offline or when backend service is unavailable.
 2. **SQLite First**: Every user action must persist locally first and never block on network availability.
 3. **UUID Primary Keys**: Most local entities already use UUID v4 (`uuid` package), which supports collision-free client-side ID generation across devices.
+4. **Explicit Identity Link**: Local SQLite authentication and backend authentication are separate. A user must explicitly sign into and link a backend account to a local profile; do not auto-link by email or send the local password to the backend.
+5. **Owner Mapping**: Keep local `owner_id` values for SQLite partitioning and use the authenticated backend identity as the server owner. Store the mapping explicitly and never trust a client-supplied remote owner ID to authorize server writes.
+6. **Token Handling**: Keep access/refresh tokens in platform secure storage. Do not place tokens in SQLite sync payloads, outbox records, exports, or logs.
 
 ---
 
-## 4. Transactional Outbox & Duplicate Prevention (`PLANNED`)
+## 4. Transactional Outbox & Duplicate Prevention (Required)
 
 To guarantee offline changes are never lost and never duplicated upon retry:
 
@@ -86,7 +91,7 @@ To guarantee offline changes are never lost and never duplicated upon retry:
 
 ---
 
-## 5. Conflict Resolution Strategy (`PLANNED`)
+## 5. Conflict Resolution Strategy (Required)
 
 Blind "last-write-wins" is unsafe for financial ledgers where balances and transactions interact.
 
@@ -99,7 +104,7 @@ Blind "last-write-wins" is unsafe for financial ledgers where balances and trans
 
 ---
 
-## 6. Retry, Failure Handling & Connectivity Restoration (`PLANNED`)
+## 6. Retry, Failure Handling & Connectivity Restoration (Required)
 
 1. **Connectivity Restoration Workflow**:
    - Connectivity listener triggers `SyncCoordinator.syncNow()` when network returns (or on app resume / manual sync).

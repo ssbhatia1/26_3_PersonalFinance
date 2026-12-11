@@ -3,14 +3,20 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/database_tables.dart';
+import '../../../../core/sync/sync_outbox_repository.dart';
 import '../../../financial_goals/data/models/financial_goal.dart';
 import '../models/transaction.dart';
 
 class TransactionRepository {
   final AppDatabase _dbManager;
+  final SyncOutboxRepository _syncOutbox;
   final _uuid = const Uuid();
 
-  TransactionRepository([AppDatabase? dbManager]) : _dbManager = dbManager ?? AppDatabase.instance;
+  TransactionRepository([
+    AppDatabase? dbManager,
+    SyncOutboxRepository? syncOutboxRepository,
+  ]) : _dbManager = dbManager ?? AppDatabase.instance,
+       _syncOutbox = syncOutboxRepository ?? const SyncOutboxRepository();
 
   /// Insert a new transaction with atomic balance updates and audit logging
   Future<TransactionModel> createTransaction(TransactionModel tx) async {
@@ -41,6 +47,8 @@ class TransactionRepository {
           'timestamp': DateTime.now().toIso8601String(),
         },
       );
+
+      await _enqueueTransactionMutation(txn, tx, operation: 'create');
     });
 
     return tx;
@@ -93,6 +101,12 @@ class TransactionRepository {
           'timestamp': DateTime.now().toIso8601String(),
         },
       );
+
+      await _enqueueTransactionMutation(
+        txn,
+        updatedTx,
+        operation: 'update',
+      );
     });
   }
 
@@ -134,7 +148,74 @@ class TransactionRepository {
           'timestamp': DateTime.now().toIso8601String(),
         },
       );
+
+      await _enqueueTransactionMutation(
+        txn,
+        tx,
+        operation: 'delete',
+      );
     });
+  }
+
+  Future<void> _enqueueTransactionMutation(
+    Transaction txn,
+    TransactionModel tx, {
+    required String operation,
+  }) async {
+    final sourceAccounts = await txn.query(
+      DatabaseTables.accounts,
+      columns: ['user_id', 'currency'],
+      where: 'id = ?',
+      whereArgs: [tx.sourceAccountId],
+      limit: 1,
+    );
+    if (sourceAccounts.isEmpty) return;
+
+    final ownerId = sourceAccounts.single['user_id'] as String?;
+    if (ownerId == null || ownerId.isEmpty) return;
+
+    if (tx.destinationAccountId != null) {
+      final destinationAccounts = await txn.query(
+        DatabaseTables.accounts,
+        columns: ['user_id'],
+        where: 'id = ?',
+        whereArgs: [tx.destinationAccountId],
+        limit: 1,
+      );
+      if (destinationAccounts.isEmpty ||
+          destinationAccounts.single['user_id'] != ownerId) {
+        return;
+      }
+    }
+
+    final payload = operation == 'delete'
+        ? {'id': tx.id}
+        : {
+            'id': tx.id,
+            'type': tx.type,
+            'sourceAccountId': tx.sourceAccountId,
+            'destinationAccountId': tx.destinationAccountId,
+            'categoryId': tx.categoryId,
+            'amountDecimal': tx.amount.toString(),
+            'currencyCode': sourceAccounts.single['currency'] as String,
+            'localDate': SyncOutboxRepository.localDate(tx.date),
+            if (tx.date.isUtc) 'occurredAtUtc': tx.date.toIso8601String(),
+            'description': tx.description,
+            'status': tx.status,
+            'payeePayer': tx.payeePayer,
+            'paymentMethod': tx.paymentMethod,
+            'referenceNumber': tx.referenceNumber,
+            'notes': tx.notes,
+          };
+
+    await _syncOutbox.enqueueLinkedMutation(
+      transaction: txn,
+      localOwnerId: ownerId,
+      entityType: 'transaction',
+      entityId: tx.id,
+      operation: operation,
+      payload: payload,
+    );
   }
 
   /// Helper to adjust account balances mathematically

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/database/app_database.dart';
+import '../../core/sync/sync_outbox_repository.dart';
 import '../../features/accounts/data/repositories/account_repository.dart';
 import '../../features/attachments/data/repositories/attachment_repository.dart';
 import '../../features/authentication/data/repositories/auth_repository.dart';
@@ -17,14 +18,20 @@ final appDatabaseProvider = Provider<AppDatabase>((ref) {
   return AppDatabase.instance;
 });
 
+final syncOutboxRepositoryProvider = Provider<SyncOutboxRepository>((ref) {
+  return const SyncOutboxRepository();
+});
+
 final accountRepositoryProvider = Provider<AccountRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  return AccountRepository(db);
+  final syncOutbox = ref.watch(syncOutboxRepositoryProvider);
+  return AccountRepository(db, syncOutbox);
 });
 
 final transactionRepositoryProvider = Provider<TransactionRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  return TransactionRepository(db);
+  final syncOutbox = ref.watch(syncOutboxRepositoryProvider);
+  return TransactionRepository(db, syncOutbox);
 });
 
 final categoryRepositoryProvider = Provider<CategoryRepository>((ref) {

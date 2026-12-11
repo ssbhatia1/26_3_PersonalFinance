@@ -34,6 +34,7 @@ void main() {
         },
       ),
     );
+
     await _insertRepresentativeV9Data(legacyDb);
   });
 
@@ -41,6 +42,38 @@ void main() {
     await legacyDb.close();
     await tempDirectory.delete(recursive: true);
   });
+
+  test(
+    'v11 adds base revisions and owner-scoped account links repeatably',
+    () async {
+      await DatabaseMigrations.applyV10(legacyDb);
+      await DatabaseMigrations.applyV11(legacyDb);
+      await DatabaseMigrations.applyV11(legacyDb);
+
+      final columns = await legacyDb.rawQuery('PRAGMA table_info(sync_outbox)');
+      expect(
+        columns.any((column) => column['name'] == 'base_revision'),
+        isTrue,
+      );
+
+      await legacyDb.insert('devices', {
+        'id': 'device_link_test',
+        'owner_id': 'user_legacy_test',
+        'platform': 'windows',
+        'created_at': '2026-01-01T00:00:00Z',
+      });
+      await legacyDb.insert('sync_account_links', {
+        'local_owner_id': 'user_legacy_test',
+        'remote_owner_id': 'remote_user_test',
+        'device_id': 'device_link_test',
+        'linked_at': '2026-01-01T00:00:00Z',
+        'updated_at': '2026-01-01T00:00:00Z',
+      });
+
+      final link = await legacyDb.query('sync_account_links');
+      expect(link.single['last_pulled_revision'], 0);
+    },
+  );
 
   test(
     'v10 migration preserves all representative v9 rows and identifiers',
@@ -117,7 +150,7 @@ void main() {
   );
 
   test(
-    'opening a v9 database at v10 runs migration and preserves existing data',
+    'opening a v9 database at the latest version runs migrations and preserves existing data',
     () async {
       final before = await _snapshotLegacyRows(legacyDb);
       await legacyDb.close();
@@ -131,6 +164,9 @@ void main() {
         onUpgrade: (db, oldVersion, newVersion) async {
           if (oldVersion < 10 && newVersion >= 10) {
             await DatabaseMigrations.applyV10(db);
+          }
+          if (oldVersion < 11 && newVersion >= 11) {
+            await DatabaseMigrations.applyV11(db);
           }
         },
       );
@@ -154,7 +190,15 @@ void main() {
       final tables = (await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'table'",
       )).map((row) => row['name'] as String).toSet();
-      expect(tables, containsAll({'devices', 'sync_outbox', 'sync_state'}));
+      expect(
+        tables,
+        containsAll({
+          'devices',
+          'sync_outbox',
+          'sync_state',
+          'sync_account_links',
+        }),
+      );
       expect(
         (await db.rawQuery('PRAGMA foreign_keys')).single['foreign_keys'],
         1,
