@@ -131,6 +131,21 @@ public class RecurringTransactionService {
 
     @Transactional
     public RecurringExecutionResponse processDue(String ownerId, String id, ExecuteRecurringRequest request) {
+        return processDue(ownerId, id, request, MAX_CATCH_UP_PER_CALL);
+    }
+
+    /**
+     * Processes a due schedule using the caller's catch-up bound. The public manual
+     * endpoint retains the historical limit; the background scheduler supplies its
+     * configured limit. The schedule row is pessimistically locked for the entire
+     * transaction, so concurrent scheduler instances cannot generate the same occurrence.
+     */
+    @Transactional
+    public RecurringExecutionResponse processDue(String ownerId, String id, ExecuteRecurringRequest request,
+                                                  int maxCatchUpPerCall) {
+        if (maxCatchUpPerCall < 1) {
+            throw new IllegalArgumentException("maxCatchUpPerCall must be at least 1");
+        }
         RecurringTransactionEntity schedule = findForUpdate(ownerId, id);
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         int generated = 0;
@@ -148,7 +163,7 @@ public class RecurringTransactionService {
         }
 
         Instant executionTime = Instant.now();
-        int maxCount = schedule.isFlexibleAmount() ? 1 : MAX_CATCH_UP_PER_CALL;
+        int maxCount = schedule.isFlexibleAmount() ? 1 : maxCatchUpPerCall;
         while (schedule.isActive() && !schedule.getNextExecutionDate().isAfter(today) && generated < maxCount) {
             LocalDate dueDate = schedule.getNextExecutionDate();
             if (schedule.getEndDate() != null && dueDate.isAfter(schedule.getEndDate())) {

@@ -2,18 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../../../shared/providers/database_provider.dart';
+import '../../../../core/notifications/local_notification_service.dart';
 
 class ReminderState {
   final bool isEnabled;
   final TimeOfDay reminderTime;
   final bool hasBeenPrompted;
   final bool isInitializing;
+  final bool isSaving;
 
   const ReminderState({
     this.isEnabled = false,
     this.reminderTime = const TimeOfDay(hour: 20, minute: 0),
     this.hasBeenPrompted = false,
     this.isInitializing = true,
+    this.isSaving = false,
   });
 
   ReminderState copyWith({
@@ -21,12 +24,14 @@ class ReminderState {
     TimeOfDay? reminderTime,
     bool? hasBeenPrompted,
     bool? isInitializing,
+    bool? isSaving,
   }) {
     return ReminderState(
       isEnabled: isEnabled ?? this.isEnabled,
       reminderTime: reminderTime ?? this.reminderTime,
       hasBeenPrompted: hasBeenPrompted ?? this.hasBeenPrompted,
       isInitializing: isInitializing ?? this.isInitializing,
+      isSaving: isSaving ?? this.isSaving,
     );
   }
 
@@ -88,6 +93,14 @@ class ReminderNotifier extends Notifier<ReminderState> {
     state = state.copyWith(isEnabled: enabled);
     try {
       await _settingsRepo.setSetting(keyEnabled, enabled ? 'true' : 'false');
+      if (enabled) {
+        await LocalNotificationService.instance.scheduleDailyReminder(
+          hour: state.reminderTime.hour,
+          minute: state.reminderTime.minute,
+        );
+      } else {
+        await LocalNotificationService.instance.cancelDailyReminder();
+      }
     } catch (_) {}
   }
 
@@ -97,6 +110,9 @@ class ReminderNotifier extends Notifier<ReminderState> {
       final h = time.hour.toString().padLeft(2, '0');
       final m = time.minute.toString().padLeft(2, '0');
       await _settingsRepo.setSetting(keyTime, '$h:$m');
+      if (state.isEnabled) {
+        await LocalNotificationService.instance.scheduleDailyReminder(hour: time.hour, minute: time.minute);
+      }
     } catch (_) {}
   }
 
@@ -109,14 +125,19 @@ class ReminderNotifier extends Notifier<ReminderState> {
       isEnabled: enabled,
       reminderTime: finalTime,
       hasBeenPrompted: true,
+      isSaving: true,
     );
     try {
       final h = finalTime.hour.toString().padLeft(2, '0');
       final m = finalTime.minute.toString().padLeft(2, '0');
-      await _settingsRepo.setSetting(keyEnabled, enabled ? 'true' : 'false');
-      await _settingsRepo.setSetting(keyTime, '$h:$m');
-      await _settingsRepo.setSetting(keyPrompted, 'true');
+      await _settingsRepo.setSettings({
+        keyEnabled: enabled ? 'true' : 'false',
+        keyTime: '$h:$m',
+        keyPrompted: 'true',
+      });
     } catch (_) {}
+    if (!ref.mounted) return;
+    state = state.copyWith(isSaving: false);
   }
 }
 

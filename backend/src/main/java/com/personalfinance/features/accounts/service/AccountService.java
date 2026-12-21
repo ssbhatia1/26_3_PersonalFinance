@@ -36,12 +36,17 @@ public class AccountService {
 
     @Transactional
     public AccountResponse create(String ownerId, CreateAccountRequest request) {
+        return createWithId(ownerId, UUID.randomUUID().toString(), request);
+    }
+
+    @Transactional
+    public AccountResponse createWithId(String ownerId, String accountId, CreateAccountRequest request) {
         validateCurrencyCode(request.currencyCode());
         long openingBalanceMinor = request.openingBalanceMinor() == null
                 ? 0
                 : request.openingBalanceMinor();
         AccountEntity account = new AccountEntity(
-                UUID.randomUUID().toString(),
+                accountId,
                 ownerId,
                 request.name().trim(),
                 request.type().trim(),

@@ -9,6 +9,8 @@ import '../../../transactions/presentation/providers/transaction_provider.dart';
 
 class RecurringNotifier extends Notifier<AsyncValue<List<RecurringTransaction>>> {
   RecurringRepository get _repo => ref.read(recurringRepositoryProvider);
+  Future<void>? _loadInFlight;
+  Future<int>? _processInFlight;
 
   @override
   AsyncValue<List<RecurringTransaction>> build() {
@@ -21,6 +23,24 @@ class RecurringNotifier extends Notifier<AsyncValue<List<RecurringTransaction>>>
   }
 
   Future<void> loadRecurring({String? userId}) async {
+    final existing = _loadInFlight;
+    if (existing != null) {
+      await existing;
+      return;
+    }
+
+    final operation = _loadRecurring(userId: userId);
+    _loadInFlight = operation;
+    try {
+      await operation;
+    } finally {
+      if (identical(_loadInFlight, operation)) {
+        _loadInFlight = null;
+      }
+    }
+  }
+
+  Future<void> _loadRecurring({String? userId}) async {
     try {
       final activeUserId = userId ?? ref.read(authProvider).user?.id;
       final list = await _repo.getAllRecurring(userId: activeUserId);
@@ -93,13 +113,35 @@ class RecurringNotifier extends Notifier<AsyncValue<List<RecurringTransaction>>>
   }
 
   Future<int> processDue() async {
+    final existing = _processInFlight;
+    if (existing != null) return existing;
+
+    final operation = _processDue();
+    _processInFlight = operation;
+    try {
+      return await operation;
+    } finally {
+      if (identical(_processInFlight, operation)) {
+        _processInFlight = null;
+      }
+    }
+  }
+
+  Future<int> _processDue() async {
+    // Do not write payment/account data while the initial recurring read is
+    // still running. This serializes dashboard startup against provider build.
+    final initialLoad = _loadInFlight;
+    if (initialLoad != null) await initialLoad;
+
     final count = await _repo.processDueRecurringTransactions();
+    if (!ref.mounted) return count;
     await loadRecurring();
-    if (count > 0) {
+    if (count > 0 && ref.mounted) {
       await ref.read(transactionProvider.notifier).loadTransactions();
+      if (!ref.mounted) return count;
       await ref.read(accountProvider.notifier).loadAccounts();
     }
-    _refreshRelatedProviders();
+    if (ref.mounted) _refreshRelatedProviders();
     return count;
   }
 

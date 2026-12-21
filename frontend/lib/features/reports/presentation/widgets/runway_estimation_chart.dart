@@ -325,7 +325,7 @@ class RunwayEstimationChart extends StatelessWidget {
               Expanded(
                 child: _buildMetricBadge(
                   icon: Icons.account_balance_rounded,
-                  label: 'Balance',
+                  label: 'Available Balance',
                   value: CurrencyFormatter.formatCompact(liquidAssets, symbol: currency),
                   color: const Color(0xFF0284C7),
                   isDark: isDark,
@@ -335,7 +335,7 @@ class RunwayEstimationChart extends StatelessWidget {
               Expanded(
                 child: _buildMetricBadge(
                   icon: Icons.local_fire_department_rounded,
-                  label: 'Outflow',
+                  label: 'Avg Daily Outflow',
                   value: avgDailyOutflow > 0
                       ? '-${CurrencyFormatter.formatCompact(avgDailyOutflow, symbol: currency)}/d'
                       : '$currency 0/d',
@@ -347,7 +347,7 @@ class RunwayEstimationChart extends StatelessWidget {
               Expanded(
                 child: _buildMetricBadge(
                   icon: Icons.hourglass_bottom_rounded,
-                  label: 'Horizon',
+                  label: 'Runway Horizon',
                   value: isInfiniteRunway ? 'Indefinite' : '$runwayDays Days',
                   color: runwayColor,
                   isDark: isDark,

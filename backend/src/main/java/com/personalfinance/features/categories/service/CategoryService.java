@@ -29,11 +29,16 @@ public class CategoryService {
 
     @Transactional
     public CategoryResponse create(String ownerId, CreateCategoryRequest request) {
+        return createWithId(ownerId, UUID.randomUUID().toString(), request);
+    }
+
+    @Transactional
+    public CategoryResponse createWithId(String ownerId, String categoryId, CreateCategoryRequest request) {
         String name = request.name().trim();
         String parentId = normalizeParent(request.parentId());
         validateParent(ownerId, null, parentId);
         ensureUnique(ownerId, name, request.type().value());
-        CategoryEntity saved = repository.save(new CategoryEntity(UUID.randomUUID().toString(), ownerId,
+        CategoryEntity saved = repository.save(new CategoryEntity(categoryId, ownerId,
                 name, request.type(), request.icon().trim(), request.color().trim(), parentId));
         auditLogService.record(ownerId, null, "category", saved.getId(), "create");
         return response(saved);

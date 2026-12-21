@@ -264,7 +264,7 @@ class PdfExporter {
             if (transactions.isEmpty)
               pw.Text(
                 'No transaction records found for the selected filter.',
-                style: const pw.TextStyle(
+                style: pw.TextStyle(
                   fontSize: 10,
                   fontStyle: pw.FontStyle.italic,
                   color: PdfColors.grey600,

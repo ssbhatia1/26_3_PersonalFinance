@@ -1,0 +1,115 @@
+warning: in the working copy of 'backend/pom.xml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/budgets/entity/BudgetEntity.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/categories/entity/CategoryEntity.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/categories/service/CategoryService.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/financialgoals/entity/FinancialGoalEntity.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/investments/entity/InvestmentEntity.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/loans/dto/CreateLoanRequest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/loans/entity/LoanEntity.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/loans/entity/LoanRepaymentEntity.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/loans/repository/LoanRepaymentRepository.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/loans/service/LoanRepaymentService.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/loans/service/LoanService.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/recurringtransactions/entity/RecurringTransactionEntity.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/recurringtransactions/repository/RecurringTransactionRepository.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/recurringtransactions/service/RecurringTransactionService.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/transactions/entity/TransactionEntity.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/transactions/repository/TransactionRepository.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/java/com/personalfinance/features/transactions/service/TransactionService.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/resources/application-dev.yml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/main/resources/application.yml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/test/java/com/personalfinance/database/PostgresMigrationIntegrationTest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/test/java/com/personalfinance/features/budgets/BudgetApiIntegrationTest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/test/java/com/personalfinance/features/categories/CategoryApiIntegrationTest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/test/java/com/personalfinance/features/financialgoals/FinancialGoalApiIntegrationTest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/test/java/com/personalfinance/features/investments/InvestmentApiIntegrationTest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/test/java/com/personalfinance/features/loans/LoanApiIntegrationTest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/test/java/com/personalfinance/features/loans/LoanRepaymentApiIntegrationTest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/test/java/com/personalfinance/features/loans/LoanServiceTest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/test/java/com/personalfinance/features/recurringtransactions/RecurringTransactionApiIntegrationTest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/test/java/com/personalfinance/features/transactions/TransactionApiIntegrationTest.java', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/lib/core/database/app_database.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/lib/features/categories/data/repositories/category_repository.dart', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/macos/Flutter/GeneratedPluginRegistrant.swift', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/windows/flutter/generated_plugin_registrant.cc', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/windows/flutter/generated_plugins.cmake', LF will be replaced by CRLF the next time Git touches it
+backend/pom.xml
+backend/src/main/java/com/personalfinance/features/accounts/entity/AccountEntity.java
+backend/src/main/java/com/personalfinance/features/accounts/service/AccountService.java
+backend/src/main/java/com/personalfinance/features/budgets/entity/BudgetEntity.java
+backend/src/main/java/com/personalfinance/features/categories/entity/CategoryEntity.java
+backend/src/main/java/com/personalfinance/features/categories/service/CategoryService.java
+backend/src/main/java/com/personalfinance/features/financialgoals/entity/FinancialGoalEntity.java
+backend/src/main/java/com/personalfinance/features/investments/entity/InvestmentEntity.java
+backend/src/main/java/com/personalfinance/features/loans/dto/CreateLoanRequest.java
+backend/src/main/java/com/personalfinance/features/loans/entity/LoanEntity.java
+backend/src/main/java/com/personalfinance/features/loans/entity/LoanRepaymentEntity.java
+backend/src/main/java/com/personalfinance/features/loans/repository/LoanRepaymentRepository.java
+backend/src/main/java/com/personalfinance/features/loans/service/LoanRepaymentService.java
+backend/src/main/java/com/personalfinance/features/loans/service/LoanService.java
+backend/src/main/java/com/personalfinance/features/recurringtransactions/entity/RecurringTransactionEntity.java
+backend/src/main/java/com/personalfinance/features/recurringtransactions/repository/RecurringTransactionRepository.java
+backend/src/main/java/com/personalfinance/features/recurringtransactions/service/RecurringTransactionService.java
+backend/src/main/java/com/personalfinance/features/transactions/entity/TransactionEntity.java
+backend/src/main/java/com/personalfinance/features/transactions/repository/TransactionRepository.java
+backend/src/main/java/com/personalfinance/features/transactions/service/TransactionService.java
+backend/src/main/java/com/personalfinance/features/users/controller/UserProfileController.java
+backend/src/main/resources/application-dev.yml
+backend/src/main/resources/application.yml
+backend/src/test/java/com/personalfinance/database/PostgresMigrationIntegrationTest.java
+backend/src/test/java/com/personalfinance/features/accounts/AccountApiIntegrationTest.java
+backend/src/test/java/com/personalfinance/features/authentication/AuthenticationApiIntegrationTest.java
+backend/src/test/java/com/personalfinance/features/budgets/BudgetApiIntegrationTest.java
+backend/src/test/java/com/personalfinance/features/categories/CategoryApiIntegrationTest.java
+backend/src/test/java/com/personalfinance/features/financialgoals/FinancialGoalApiIntegrationTest.java
+backend/src/test/java/com/personalfinance/features/investments/InvestmentApiIntegrationTest.java
+backend/src/test/java/com/personalfinance/features/loans/LoanApiIntegrationTest.java
+backend/src/test/java/com/personalfinance/features/loans/LoanRepaymentApiIntegrationTest.java
+backend/src/test/java/com/personalfinance/features/loans/LoanServiceTest.java
+backend/src/test/java/com/personalfinance/features/recurringtransactions/RecurringTransactionApiIntegrationTest.java
+backend/src/test/java/com/personalfinance/features/transactions/TransactionApiIntegrationTest.java
+docs/api/SYNC_API_CONTRACT.md
+frontend/lib/core/database/app_database.dart
+frontend/lib/core/database/database_migrations.dart
+frontend/lib/core/sync/sync_outbox_repository.dart
+frontend/lib/core/utils/pdf_exporter.dart
+frontend/lib/core/widgets/responsive_scaffold.dart
+frontend/lib/features/accounts/data/repositories/account_repository.dart
+frontend/lib/features/attachments/data/repositories/attachment_repository.dart
+frontend/lib/features/attachments/presentation/providers/attachment_provider.dart
+frontend/lib/features/authentication/presentation/providers/auth_provider.dart
+frontend/lib/features/authentication/presentation/screens/auth_screen.dart
+frontend/lib/features/authentication/presentation/screens/splash_screen.dart
+frontend/lib/features/authentication/presentation/screens/tutorial_screen.dart
+frontend/lib/features/budgets/presentation/providers/budget_provider.dart
+frontend/lib/features/categories/data/repositories/category_repository.dart
+frontend/lib/features/categories/presentation/providers/category_provider.dart
+frontend/lib/features/dashboard/presentation/screens/dashboard_screen.dart
+frontend/lib/features/dashboard/presentation/widgets/cash_flow_line_chart.dart
+frontend/lib/features/dashboard/presentation/widgets/monthly_stacked_bar_chart.dart
+frontend/lib/features/dashboard/presentation/widgets/net_worth_growth_card.dart
+frontend/lib/features/financial_goals/data/repositories/goal_repository.dart
+frontend/lib/features/loans/data/repositories/loan_repository.dart
+frontend/lib/features/loans/presentation/providers/loan_provider.dart
+frontend/lib/features/loans/presentation/screens/loans_screen.dart
+frontend/lib/features/loans/presentation/widgets/loan_form_dialog.dart
+frontend/lib/features/loans/presentation/widgets/loan_repayment_dialog.dart
+frontend/lib/features/recurring_transactions/presentation/providers/recurring_provider.dart
+frontend/lib/features/reports/presentation/screens/reports_screen.dart
+frontend/lib/features/reports/presentation/widgets/runway_estimation_chart.dart
+frontend/lib/features/settings/data/repositories/settings_repository.dart
+frontend/lib/features/settings/presentation/providers/reminder_provider.dart
+frontend/lib/features/settings/presentation/providers/settings_provider.dart
+frontend/lib/features/settings/presentation/screens/settings_screen.dart
+frontend/lib/features/transactions/data/repositories/transaction_repository.dart
+frontend/lib/shared/providers/database_provider.dart
+frontend/macos/Flutter/GeneratedPluginRegistrant.swift
+frontend/pubspec.lock
+frontend/pubspec.yaml
+frontend/test/data_export_test.dart
+frontend/test/goal_repository_test.dart
+frontend/test/reports_actual_data_test.dart
+frontend/test/reports_screen_test.dart
+frontend/test/tutorial_test.dart
+frontend/windows/flutter/generated_plugin_registrant.cc
+frontend/windows/flutter/generated_plugins.cmake

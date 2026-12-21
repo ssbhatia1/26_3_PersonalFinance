@@ -9,6 +9,9 @@ import com.personalfinance.features.loans.entity.LoanEntity;
 import com.personalfinance.features.loans.entity.LoanStatus;
 import com.personalfinance.features.loans.entity.LoanType;
 import com.personalfinance.features.loans.repository.LoanRepository;
+import com.personalfinance.features.loans.repository.LoanRepaymentRepository;
+import com.personalfinance.features.transactions.repository.TransactionRepository;
+import com.personalfinance.features.transactions.service.TransactionService;
 import com.personalfinance.features.loans.service.LoanService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -32,6 +35,9 @@ class LoanServiceTest {
     @Mock private LoanRepository loanRepository;
     @Mock private AccountRepository accountRepository;
     @Mock private AuditLogService auditLogService;
+    @Mock private LoanRepaymentRepository repaymentRepository;
+    @Mock private TransactionRepository transactionRepository;
+    @Mock private TransactionService transactionService;
     @InjectMocks private LoanService service;
 
     @Test
@@ -44,7 +50,7 @@ class LoanServiceTest {
         when(loanRepository.save(any(LoanEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
         var request = new CreateLoanRequest("account", "Lender", LoanType.BORROWED,
                 50_000L, new BigDecimal("8.500000"), false, 24, 2_500L,
-                LocalDate.of(2026, 1, 31), null);
+                LocalDate.of(2026, 1, 31), null, false);
 
         var response = service.create("owner", request);
 
@@ -53,6 +59,23 @@ class LoanServiceTest {
         assertEquals("USD", response.currencyCode());
         assertEquals(LocalDate.of(2028, 1, 31), response.maturityDate());
         verify(auditLogService).record("owner", null, "loan", response.id(), "create");
+    }
+
+    @Test
+    void borrowedDisbursementCreatesIncomeThroughTransactionService() {
+        var account = new com.personalfinance.features.accounts.entity.AccountEntity("account", "owner", "Main",
+                "Bank Account", null, null, 0, 0, "USD",
+                com.personalfinance.features.accounts.entity.AccountStatus.ACTIVE, 0, BigDecimal.ZERO, null, null);
+        when(accountRepository.findByIdAndOwnerIdAndDeletedAtIsNull("account", "owner"))
+                .thenReturn(Optional.of(account));
+        when(loanRepository.save(any(LoanEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        service.create("owner", new CreateLoanRequest("account", "Lender", LoanType.BORROWED,
+                50_000L, BigDecimal.ZERO, false, 12, 0L, LocalDate.of(2026, 1, 1), null, true));
+        verify(transactionService).create(org.mockito.ArgumentMatchers.eq("owner"),
+                org.mockito.ArgumentMatchers.argThat(request -> request.type()
+                        == com.personalfinance.features.transactions.entity.TransactionType.INCOME
+                        && request.amountMinor() == 50_000L
+                        && request.referenceNumber().startsWith("loan-disbursement:")));
     }
 
     @Test

@@ -3,7 +3,21 @@ import 'package:sqflite/sqflite.dart';
 class DatabaseMigrations {
   DatabaseMigrations._();
 
-  static const int currentVersion = 11;
+  static const int currentVersion = 13;
+
+  static Future<void> applyV13(DatabaseExecutor db) async {
+    final columns = await db.rawQuery('PRAGMA table_info(loan_repayments)');
+    if (!columns.any((column) => column['name'] == 'idempotency_key')) {
+      await db.execute(
+        'ALTER TABLE loan_repayments ADD COLUMN idempotency_key TEXT;',
+      );
+    }
+    await db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_loan_repayments_idempotency_key
+      ON loan_repayments(idempotency_key)
+      WHERE idempotency_key IS NOT NULL;
+    ''');
+  }
 
   static Future<void> applyV10(DatabaseExecutor db) async {
     await db.execute('''
@@ -104,5 +118,68 @@ class DatabaseMigrations {
           REFERENCES devices(owner_id, id) ON DELETE RESTRICT
       );
     ''');
+  }
+
+  static Future<void> applyV12(DatabaseExecutor db) async {
+    final linkColumns = await db.rawQuery(
+      'PRAGMA table_info(sync_account_links)',
+    );
+    if (!linkColumns.any((c) => c['name'] == 'last_synced_at')) {
+      await db.execute(
+        'ALTER TABLE sync_account_links ADD COLUMN last_synced_at TEXT;',
+      );
+    }
+    if (!linkColumns.any((c) => c['name'] == 'last_sync_error')) {
+      await db.execute(
+        'ALTER TABLE sync_account_links ADD COLUMN last_sync_error TEXT;',
+      );
+    }
+    if (!linkColumns.any((c) => c['name'] == 'backend_base_url')) {
+      await db.execute(
+        'ALTER TABLE sync_account_links ADD COLUMN backend_base_url TEXT;',
+      );
+    }
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sync_conflicts (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        entity_type TEXT NOT NULL CHECK (
+          entity_type IN (
+            'account', 'category', 'transaction', 'budget', 'recurring_transaction',
+            'payment_record', 'loan', 'loan_repayment', 'financial_goal',
+            'investment', 'attachment', 'setting'
+          )
+        ),
+        entity_id TEXT NOT NULL,
+        conflict_type TEXT NOT NULL CHECK (
+          conflict_type IN (
+            'concurrent_update', 'update_vs_delete',
+            'delete_vs_update', 'hierarchy_conflict'
+          )
+        ),
+        local_operation TEXT NOT NULL CHECK (
+          local_operation IN ('create', 'update', 'delete')
+        ),
+        remote_operation TEXT NOT NULL CHECK (
+          remote_operation IN ('upsert', 'tombstone')
+        ),
+        local_payload_json TEXT NOT NULL CHECK (length(local_payload_json) > 0),
+        remote_payload_json TEXT,
+        local_base_revision INTEGER NOT NULL DEFAULT 0 CHECK (local_base_revision >= 0),
+        server_revision INTEGER NOT NULL DEFAULT 0 CHECK (server_revision >= 0),
+        status TEXT NOT NULL DEFAULT 'open' CHECK (
+          status IN ('open', 'resolved_keep_local', 'resolved_keep_remote')
+        ),
+        resolution_note TEXT,
+        created_at TEXT NOT NULL,
+        resolved_at TEXT,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+    ''');
+
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_sync_conflicts_owner_status ON sync_conflicts (owner_id, status, entity_type, entity_id);',
+    );
   }
 }

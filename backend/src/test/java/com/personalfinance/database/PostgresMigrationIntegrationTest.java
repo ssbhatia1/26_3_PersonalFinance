@@ -2,59 +2,69 @@ package com.personalfinance.database;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-@Testcontainers(disabledWithoutDocker = true)
 class PostgresMigrationIntegrationTest {
-
-    @Container
-    private static final PostgreSQLContainer<?> POSTGRES =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("personal_finance_test")
-                    .withUsername("test_user")
-                    .withPassword("test_password");
 
     @Test
     void flywayCreatesSchemaAndDatabaseEnforcesOwnerMoneyAndIdempotencyConstraints() throws Exception {
-        Flyway.configure()
-                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+        PostgresTestDatabase.DatabaseConnection db = PostgresTestDatabase.connection();
+        String schema = "pf_it_migrations_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        try (Connection admin = DriverManager.getConnection(db.url(), db.username(), db.password());
+             Statement statement = admin.createStatement()) {
+            statement.execute("CREATE SCHEMA " + schema);
+        }
+        String schemaUrl = db.url() + (db.url().contains("?") ? "&" : "?") + "currentSchema=" + schema;
+        Flyway flyway = Flyway.configure()
+                .dataSource(schemaUrl, db.username(), db.password())
+                .schemas(schema)
+                .defaultSchema(schema)
+                .createSchemas(false)
                 .locations("classpath:db/migration")
-                .load()
-                .migrate();
+                .load();
+        flyway.migrate();
+        assertEquals("Success", flyway.info().current().getState().getDisplayName());
 
-        try (Connection connection = DriverManager.getConnection(
-                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())) {
-            insertUser(connection, "user-a");
-            insertUser(connection, "user-b");
-            insertDevice(connection, "user-a", "device-a");
-            insertAccount(connection, "user-a", "account-a", "USD");
-            insertAccount(connection, "user-a", "account-b", "USD");
-            insertCategory(connection, "user-a", "category-a");
-            insertCategory(connection, "user-b", "category-b");
+        try (Connection connection = DriverManager.getConnection(schemaUrl, db.username(), db.password())) {
+            String suffix = UUID.randomUUID().toString();
+            String userA = "user-a-" + suffix;
+            String userB = "user-b-" + suffix;
+            String deviceA = "device-a-" + suffix;
+            String accountA = "account-a-" + suffix;
+            String accountB = "account-b-" + suffix;
+            String categoryA = "category-a-" + suffix;
+            String categoryB = "category-b-" + suffix;
+            String txA = "tx-a-" + suffix;
+            insertUser(connection, userA);
+            insertUser(connection, userB);
+            insertDevice(connection, userA, deviceA);
+            insertAccount(connection, userA, accountA, "USD");
+            insertAccount(connection, userA, accountB, "USD");
+            insertCategory(connection, userA, categoryA);
+            insertCategory(connection, userB, categoryB);
 
-            insertTransaction(connection, "user-a", "tx-a", "account-a", null, "category-a", "expense", "USD");
-            insertReceipt(connection, "user-a", "device-a", "receipt-a", "idem-a");
+            insertTransaction(connection, userA, txA, accountA, null, categoryA, "expense", "USD");
+            insertReceipt(connection, userA, deviceA, "receipt-a-" + suffix, "idem-a-" + suffix);
 
-            assertThrows(SQLException.class, () -> insertTransaction(
-                    connection, "user-a", "tx-cross-owner", "account-a", null, "category-b", "expense", "USD"));
-            assertThrows(SQLException.class, () -> insertTransaction(
-                    connection, "user-a", "tx-cross-currency", "account-a", "account-b", null, "transfer", "EUR"));
-            assertThrows(SQLException.class,
-                    () -> insertReceipt(connection, "user-a", "device-a", "receipt-b", "idem-a"));
+            assertThrows(SQLException.class, () -> insertTransaction(connection,
+                    userA, "tx-cross-owner-" + suffix, accountA, null, categoryB, "expense", "USD"));
+            assertThrows(SQLException.class, () -> insertTransaction(connection,
+                    userA, "tx-cross-currency-" + suffix, accountA, accountB, null, "transfer", "EUR"));
+            assertThrows(SQLException.class, () -> insertReceipt(connection, userA, deviceA,
+                    "receipt-b-" + suffix, "idem-a-" + suffix));
 
             try (PreparedStatement query = connection.prepareStatement(
                     "SELECT COUNT(*) FROM transactions WHERE owner_id = ?")) {
-                query.setString(1, "user-a");
+                query.setString(1, userA);
                 try (var result = query.executeQuery()) {
                     result.next();
                     assertEquals(1, result.getInt(1));
@@ -104,15 +114,8 @@ class PostgresMigrationIntegrationTest {
         }
     }
 
-    private static void insertTransaction(
-            Connection connection,
-            String ownerId,
-            String id,
-            String sourceAccountId,
-            String destinationAccountId,
-            String categoryId,
-            String type,
-            String currency) throws SQLException {
+    private static void insertTransaction(Connection connection, String ownerId, String id, String sourceAccountId,
+            String destinationAccountId, String categoryId, String type, String currency) throws SQLException {
         String sql = "INSERT INTO transactions "
                 + "(id, owner_id, source_account_id, destination_account_id, category_id, type, amount_minor, "
                 + "currency_code, occurred_at_utc, local_date, timezone_id) "
@@ -129,8 +132,8 @@ class PostgresMigrationIntegrationTest {
         }
     }
 
-    private static void insertReceipt(
-            Connection connection, String ownerId, String deviceId, String id, String key) throws SQLException {
+    private static void insertReceipt(Connection connection, String ownerId, String deviceId, String id, String key)
+            throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
                 "INSERT INTO sync_receipts "
                         + "(id, owner_id, device_id, idempotency_key, payload_sha256, entity_type, entity_id, "

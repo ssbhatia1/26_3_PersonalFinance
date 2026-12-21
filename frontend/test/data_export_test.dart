@@ -193,7 +193,12 @@ void main() {
 
       final metadata = decoded['metadata'] as Map<String, dynamic>;
       expect(metadata['appName'], 'Personal Finance Ledger');
-      expect(metadata['version'], 1);
+      expect(metadata['version'], 2);
+      expect(metadata['format'], 'personal-finance-local-backup');
+      expect(metadata['schemaVersion'], 11);
+      expect(metadata['sha256'], isA<String>());
+      expect(decoded.containsKey('users'), isFalse);
+      expect((decoded['accounts'] as List).first.containsKey('account_token'), isFalse);
 
       final counts = metadata['counts'] as Map<String, dynamic>;
       expect(counts['accounts'], 2);
@@ -204,6 +209,51 @@ void main() {
       expect(accountsList.length, 2);
       final transactionsList = decoded['transactions'] as List;
       expect(transactionsList.length, 3);
+    });
+
+    test('export embeds attachment content and records its checksum', () async {
+      final attachmentFile = File('${tempTestDir.path}/receipt.txt');
+      await attachmentFile.writeAsString('offline receipt bytes');
+      final db = await testDb.database;
+      await db.insert('attachments', {
+        'id': 'attachment_test',
+        'transaction_id': 'tx_1',
+        'account_id': 'acc_checking',
+        'file_name': 'receipt.txt',
+        'file_path': attachmentFile.path,
+        'file_type': 'text/plain',
+        'file_size': 20,
+        'uploaded_at': DateTime.now().toIso8601String(),
+      });
+
+      final backup = jsonDecode(await settingsRepo.exportFullBackupJson()) as Map<String, dynamic>;
+      final attachment = (backup['attachments'] as List).single as Map<String, dynamic>;
+      expect(utf8.decode(base64Decode(attachment['backupContentBase64'] as String)), 'offline receipt bytes');
+      expect(attachment['backupContentSha256'], isA<String>());
+      expect((attachment['file_path'] as String).startsWith('attachments/'), isTrue);
+
+      await settingsRepo.importBackupJson(jsonEncode(backup));
+      final restored = (await db.query('attachments', where: 'id = ?', whereArgs: ['attachment_test'])).single;
+      final restoredFile = File(restored['file_path'] as String);
+      expect(await restoredFile.readAsString(), 'offline receipt bytes');
+    });
+
+    test('corrupt backup is rejected before database rows change', () async {
+      final decoded = jsonDecode(await settingsRepo.exportFullBackupJson()) as Map<String, dynamic>;
+      (decoded['accounts'] as List).first['name'] = 'tampered';
+      await expectLater(settingsRepo.importBackupJson(jsonEncode(decoded)), throwsFormatException);
+      final accounts = await (await testDb.database).query('accounts');
+      expect(accounts.length, 2);
+      expect(accounts.first['name'], isNot('tampered'));
+    });
+
+    test('version two backup restores records in a database transaction', () async {
+      final backup = await settingsRepo.exportFullBackupJson();
+      final counts = await settingsRepo.importBackupJson(backup);
+      expect(counts['accounts'], 2);
+      expect(counts['transactions'], 3);
+      expect((await (await testDb.database).query('accounts')).length, 2);
+      expect((await (await testDb.database).query('transactions')).length, 3);
     });
 
     test('saveToFile writes content to file system via fallback directory in test environment', () async {
@@ -219,6 +269,20 @@ void main() {
       expect(savedFile.existsSync(), isTrue);
       final readContent = savedFile.readAsStringSync();
       expect(readContent.contains('2026-03-10,expense,50.0'), isTrue);
+    });
+
+    test('saveToFile never overwrites an existing file', () async {
+      final firstPath = await settingsRepo.saveToFile(
+        content: 'first', defaultFileName: 'same_name.json', fileExtension: 'json', dialogTitle: 'Save',
+      );
+      final secondPath = await settingsRepo.saveToFile(
+        content: 'second', defaultFileName: 'same_name.json', fileExtension: 'json', dialogTitle: 'Save',
+      );
+      expect(firstPath, isNotNull);
+      expect(secondPath, isNotNull);
+      expect(secondPath, isNot(firstPath));
+      expect(File(firstPath!).readAsStringSync(), 'first');
+      expect(File(secondPath!).readAsStringSync(), 'second');
     });
 
     test('importTransactionsCsv parses rows and persists new transactions in SQLite', () async {

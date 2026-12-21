@@ -124,9 +124,10 @@ class NetWorthGrowthCard extends StatelessWidget {
             .where((t) => t.date.isAfter(ptEnd))
             .fold<double>(
               0.0,
-              (sum, t) =>
-                  sum +
-                  (t.isIncome ? t.amount : (t.isExpense ? -t.amount : 0.0)),
+              (sum, t) => sum +
+                  ((t.isIncome || t.isRefund)
+                      ? t.amount
+                      : ((t.isExpense || t.isReversal) ? -t.amount : 0.0)),
             );
         final y = currentNetWorth - flowsAfter;
         spots.add(FlSpot(i.toDouble(), y));

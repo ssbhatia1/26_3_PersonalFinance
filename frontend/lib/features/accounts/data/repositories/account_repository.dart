@@ -580,7 +580,7 @@ class AccountRepository {
         operation: 'create',
         payload: {
           'id': txId,
-          'type': 'adjustment',
+          'type': diff >= 0 ? 'adjustment' : 'reversal',
           'sourceAccountId': accountId,
           'destinationAccountId': null,
           'categoryId': null,
@@ -639,13 +639,25 @@ class AccountRepository {
     'name': account.name,
     'type': account.type,
     'currencyCode': account.currency,
-    'openingBalanceDecimal': account.openingBalance.toString(),
+    // Keep decimal compatibility fields for older sync consumers while the
+    // canonical financial value remains the integer minor-unit field.
+    'openingBalanceDecimal': account.openingBalance.toStringAsFixed(2),
+    'currentBalanceDecimal': account.currentBalance.toStringAsFixed(2),
+    'openingBalanceMinor': _toMinorUnits(account.openingBalance, account.currency),
     'status': account.status,
     if (account.institution != null) 'institution': account.institution,
     if (account.openedAt != null)
-      'openedAt': account.openedAt!.toIso8601String(),
+      'openedAt': account.openedAt!.toIso8601String().substring(0, 10),
     if (account.notes != null) 'notes': account.notes,
   };
+
+  int _toMinorUnits(double amount, String currency) {
+    const zeroDigits = {'JPY', 'KRW', 'VND'};
+    const threeDigits = {'BHD', 'JOD', 'KWD', 'OMR', 'TND'};
+    final digits = zeroDigits.contains(currency) ? 0 : threeDigits.contains(currency) ? 3 : 2;
+    final factor = digits == 0 ? 1 : digits == 3 ? 1000 : 100;
+    return (amount * factor).round();
+  }
 
 }
 

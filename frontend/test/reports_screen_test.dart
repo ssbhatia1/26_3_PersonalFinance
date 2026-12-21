@@ -12,6 +12,7 @@ import 'package:personal_finance/features/categories/presentation/providers/cate
 import 'package:personal_finance/features/investments/presentation/providers/investment_provider.dart';
 import 'package:personal_finance/features/settings/presentation/providers/settings_provider.dart';
 import 'package:personal_finance/features/transactions/presentation/providers/transaction_provider.dart';
+import 'package:personal_finance/features/authentication/presentation/providers/auth_provider.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -245,11 +246,21 @@ class _FailingTransactionRepository extends TransactionRepository {
   _FailingTransactionRepository(super.db);
 
   @override
+  Future<DateTime?> getFirstTransactionDate({
+    String? userId,
+    String? accountId,
+    String? categoryId,
+    String? type,
+    String? currencyCode,
+  }) async => null;
+
+  @override
   Future<Map<String, double>> getCashFlowSummary(
     DateTime startDate,
     DateTime endDate, {
     String? accountId,
     String? userId,
+    String? currencyCode,
   }) async {
     throw StateError('Test repository failure');
   }
@@ -259,11 +270,21 @@ class _EmptyTransactionRepository extends TransactionRepository {
   _EmptyTransactionRepository(super.db);
 
   @override
+  Future<DateTime?> getFirstTransactionDate({
+    String? userId,
+    String? accountId,
+    String? categoryId,
+    String? type,
+    String? currencyCode,
+  }) async => null;
+
+  @override
   Future<Map<String, double>> getCashFlowSummary(
     DateTime startDate,
     DateTime endDate, {
     String? accountId,
     String? userId,
+    String? currencyCode,
   }) async => {
     'income': 0,
     'expense': 0,
@@ -279,6 +300,7 @@ class _EmptyTransactionRepository extends TransactionRepository {
     DateTime endDate, {
     String? accountId,
     String? userId,
+    String? currencyCode,
   }) async => [];
 
   @override
@@ -287,6 +309,7 @@ class _EmptyTransactionRepository extends TransactionRepository {
     DateTime endDate, {
     String? accountId,
     String? userId,
+    String? currencyCode,
   }) async => [];
 
   @override
@@ -294,6 +317,8 @@ class _EmptyTransactionRepository extends TransactionRepository {
     DateTime startDate,
     DateTime endDate, {
     String? accountId,
+    String? userId,
+    String? currencyCode,
   }) async => [];
 
   @override
@@ -301,18 +326,26 @@ class _EmptyTransactionRepository extends TransactionRepository {
     int monthsCount = 6,
     String? accountId,
     String? userId,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? currencyCode,
   }) async => [];
 
   @override
   Future<List<Map<String, dynamic>>> getMultiMonthCategoryTrends({
     int monthsCount = 6,
     String? accountId,
+    String? userId,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? currencyCode,
   }) async => [];
 
   @override
   Future<List<TransactionModel>> getTransactions({
     String? accountId,
     String? userId,
+    String? currencyCode,
     String? type,
     String? categoryId,
     DateTime? startDate,
@@ -326,6 +359,17 @@ class _EmptyTransactionRepository extends TransactionRepository {
 
 class _SampleTransactionRepository extends TransactionRepository {
   _SampleTransactionRepository() : super(AppDatabase.inMemory());
+
+  @override
+  Future<DateTime?> getFirstTransactionDate({
+    String? userId,
+    String? accountId,
+    String? categoryId,
+    String? type,
+    String? currencyCode,
+  }) async => _transactions
+      .map((transaction) => transaction.date)
+      .reduce((first, next) => first.isBefore(next) ? first : next);
 
   List<TransactionModel> get _transactions {
     final now = DateTime.now();
@@ -359,6 +403,7 @@ class _SampleTransactionRepository extends TransactionRepository {
     DateTime endDate, {
     String? accountId,
     String? userId,
+    String? currencyCode,
   }) async => {
     'income': 50000,
     'expense': 20000,
@@ -374,6 +419,7 @@ class _SampleTransactionRepository extends TransactionRepository {
     DateTime endDate, {
     String? accountId,
     String? userId,
+    String? currencyCode,
   }) async => [
     {
       'categoryId': 'cat_food',
@@ -390,6 +436,7 @@ class _SampleTransactionRepository extends TransactionRepository {
     DateTime endDate, {
     String? accountId,
     String? userId,
+    String? currencyCode,
   }) async => [
     {
       'categoryId': 'cat_salary',
@@ -405,6 +452,8 @@ class _SampleTransactionRepository extends TransactionRepository {
     DateTime startDate,
     DateTime endDate, {
     String? accountId,
+    String? userId,
+    String? currencyCode,
   }) async => [];
 
   @override
@@ -412,6 +461,9 @@ class _SampleTransactionRepository extends TransactionRepository {
     int monthsCount = 6,
     String? accountId,
     String? userId,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? currencyCode,
   }) async {
     final now = DateTime.now();
     return List.generate(monthsCount, (index) {
@@ -435,6 +487,10 @@ class _SampleTransactionRepository extends TransactionRepository {
   Future<List<Map<String, dynamic>>> getMultiMonthCategoryTrends({
     int monthsCount = 6,
     String? accountId,
+    String? userId,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? currencyCode,
   }) async => [
     {
       'type': 'income',
@@ -456,6 +512,7 @@ class _SampleTransactionRepository extends TransactionRepository {
   Future<List<TransactionModel>> getTransactions({
     String? accountId,
     String? userId,
+    String? currencyCode,
     String? type,
     String? categoryId,
     DateTime? startDate,
@@ -484,6 +541,7 @@ Widget _readyReportScope(
       investmentProvider.overrideWith(_ReadyInvestmentNotifier.new),
       settingsProvider.overrideWith(_ReadySettingsNotifier.new),
       transactionProvider.overrideWith(_ReadyTransactionNotifier.new),
+      authProvider.overrideWith(_ReadyAuthNotifier.new),
       transactionRepositoryProvider.overrideWithValue(repository),
     ],
     child: child,
@@ -518,4 +576,9 @@ class _ReadySettingsNotifier extends SettingsNotifier {
 class _ReadyTransactionNotifier extends TransactionNotifier {
   @override
   TransactionState build() => const TransactionState();
+}
+
+class _ReadyAuthNotifier extends AuthNotifier {
+  @override
+  AuthState build() => const AuthState(isInitializing: false);
 }

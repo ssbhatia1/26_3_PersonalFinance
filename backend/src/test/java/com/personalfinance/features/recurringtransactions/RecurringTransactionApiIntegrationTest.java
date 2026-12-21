@@ -1,5 +1,7 @@
 package com.personalfinance.features.recurringtransactions;
 
+import com.personalfinance.database.PostgresTestDatabase;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
@@ -11,9 +13,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -29,24 +28,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest
 @AutoConfigureMockMvc
 class RecurringTransactionApiIntegrationTest {
-    @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("personal_finance_recurring_test")
-            .withUsername("recurring_test")
-            .withPassword("recurring_test_password");
-    private static final String JWT_SECRET = Base64.getEncoder()
+private static final String TEST_JWT_SECRET = Base64.getEncoder()
             .encodeToString("integration-test-secret-key-at-least-32-bytes".getBytes());
 
-    @DynamicPropertySource
-    static void properties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("app.security.jwt-secret-base64", () -> JWT_SECRET);
+        @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        PostgresTestDatabase.configure(registry, "RecurringTransactionApiIntegrationTest");
+        registry.add("app.security.jwt-secret-base64", () -> TEST_JWT_SECRET);
     }
 
     @Autowired private MockMvc mockMvc;

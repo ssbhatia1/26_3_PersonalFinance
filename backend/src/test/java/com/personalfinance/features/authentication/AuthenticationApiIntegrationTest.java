@@ -1,5 +1,7 @@
 package com.personalfinance.features.authentication;
 
+import com.personalfinance.database.PostgresTestDatabase;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -10,9 +12,6 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.Base64;
 
@@ -21,25 +20,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest
 @AutoConfigureMockMvc
 class AuthenticationApiIntegrationTest {
-    @Container
-    private static final PostgreSQLContainer<?> POSTGRES =
-            new PostgreSQLContainer<>("postgres:16-alpine")
-                    .withDatabaseName("personal_finance_api_test")
-                    .withUsername("api_test")
-                    .withPassword("api_test_password");
-
-    private static final String TEST_JWT_SECRET = Base64.getEncoder()
+private static final String TEST_JWT_SECRET = Base64.getEncoder()
             .encodeToString("integration-test-secret-key-at-least-32-bytes".getBytes());
 
-    @DynamicPropertySource
+        @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        PostgresTestDatabase.configure(registry, "AuthenticationApiIntegrationTest");
         registry.add("app.security.jwt-secret-base64", () -> TEST_JWT_SECRET);
     }
 

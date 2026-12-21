@@ -6,6 +6,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -39,6 +41,7 @@ public class AccountEntity {
     @Column(name = "current_balance_minor", nullable = false)
     private long currentBalanceMinor;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "currency_code", nullable = false, length = 3, updatable = false, columnDefinition = "char(3)")
     private String currencyCode;
 
@@ -66,7 +69,7 @@ public class AccountEntity {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
-    @Column(name = "server_revision", nullable = false)
+    @Column(name = "server_revision", nullable = false, insertable = false, updatable = false)
     private long serverRevision;
 
     protected AccountEntity() {

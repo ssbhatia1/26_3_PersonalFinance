@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Optional;
 
 public interface LoanRepaymentRepository extends JpaRepository<LoanRepaymentEntity, String> {
+    boolean existsByOwnerIdAndLoanId(String ownerId, String loanId);
     List<LoanRepaymentEntity> findAllByOwnerIdAndLoanIdOrderByPaymentDateDescCreatedAtDesc(String ownerId, String loanId);
     Optional<LoanRepaymentEntity> findByIdAndOwnerIdAndLoanId(String id, String ownerId, String loanId);
 

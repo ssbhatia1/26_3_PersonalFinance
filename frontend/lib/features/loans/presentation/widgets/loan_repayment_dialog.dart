@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../data/models/loan.dart';
@@ -23,6 +24,8 @@ class _LoanRepaymentDialogState extends ConsumerState<LoanRepaymentDialog> {
   late TextEditingController _noteController;
   String? _paymentAccountId;
   bool _specifyInterest = false;
+  bool _isSubmitting = false;
+  final String _idempotencyKey = const Uuid().v4();
 
   @override
   void initState() {
@@ -56,6 +59,7 @@ class _LoanRepaymentDialogState extends ConsumerState<LoanRepaymentDialog> {
   }
 
   Future<void> _submit() async {
+    if (_isSubmitting) return;
     if (!_formKey.currentState!.validate()) return;
     if (_paymentAccountId == null) return;
 
@@ -70,15 +74,26 @@ class _LoanRepaymentDialogState extends ConsumerState<LoanRepaymentDialog> {
       return;
     }
 
-    await ref.read(loanProvider.notifier).recordRepayment(
-      loan: widget.loan,
-      paymentAmount: totalPayment,
-      paymentAccountId: _paymentAccountId!,
-      interestAmount: interest,
-      note: _noteController.text.trim().isNotEmpty ? _noteController.text.trim() : null,
-    );
-
-    if (mounted) Navigator.pop(context);
+    setState(() => _isSubmitting = true);
+    try {
+      await ref.read(loanProvider.notifier).recordRepayment(
+        loan: widget.loan,
+        paymentAmount: totalPayment,
+        paymentAccountId: _paymentAccountId!,
+        interestAmount: interest,
+        note: _noteController.text.trim().isNotEmpty ? _noteController.text.trim() : null,
+        idempotencyKey: _idempotencyKey,
+      );
+      if (mounted) Navigator.pop(context);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not record repayment: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   @override
@@ -298,7 +313,7 @@ class _LoanRepaymentDialogState extends ConsumerState<LoanRepaymentDialog> {
                       ),
                       const SizedBox(width: 12),
                       ElevatedButton(
-                        onPressed: _submit,
+                        onPressed: _isSubmitting ? null : _submit,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: loan.isBorrowed ? AppColors.liability : AppColors.primary,
                           foregroundColor: Colors.white,

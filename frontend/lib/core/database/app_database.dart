@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 import 'database_tables.dart';
 import 'database_migrations.dart';
 import 'seed_data.dart';
@@ -35,8 +36,9 @@ class AppDatabase {
   }
 
   Future<Database> _initDatabase() async {
-    // Enable FFI for desktop platforms
-    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    if (kIsWeb) {
+      databaseFactory = databaseFactoryFfiWeb;
+    } else if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;
     }
@@ -55,6 +57,8 @@ class AppDatabase {
             await _upgradeSchema(db);
             await DatabaseMigrations.applyV10(db);
             await DatabaseMigrations.applyV11(db);
+            await DatabaseMigrations.applyV12(db);
+            await DatabaseMigrations.applyV13(db);
             if (_seedInMemory) {
               await _seedInitialData(db, includeDemo: true);
             }
@@ -69,6 +73,12 @@ class AppDatabase {
             }
             if (oldVersion < 11 && newVersion >= 11) {
               await DatabaseMigrations.applyV11(db);
+            }
+            if (oldVersion < 12 && newVersion >= 12) {
+              await DatabaseMigrations.applyV12(db);
+            }
+            if (oldVersion < 13 && newVersion >= 13) {
+              await DatabaseMigrations.applyV13(db);
             }
             await _ensureDemoUser(db);
           },
@@ -92,6 +102,8 @@ class AppDatabase {
         await _upgradeSchema(db);
         await DatabaseMigrations.applyV10(db);
         await DatabaseMigrations.applyV11(db);
+        await DatabaseMigrations.applyV12(db);
+        await DatabaseMigrations.applyV13(db);
         await _seedInitialData(db, includeDemo: false);
         await _ensureDemoUser(db);
       },
@@ -105,6 +117,12 @@ class AppDatabase {
         }
         if (oldVersion < 11 && newVersion >= 11) {
           await DatabaseMigrations.applyV11(db);
+        }
+        if (oldVersion < 12 && newVersion >= 12) {
+          await DatabaseMigrations.applyV12(db);
+        }
+        if (oldVersion < 13 && newVersion >= 13) {
+          await DatabaseMigrations.applyV13(db);
         }
         await _ensureDemoUser(db);
       },

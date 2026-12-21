@@ -6,3 +6,7 @@ spring:
     password: ${DB_PASSWORD:}
   jpa:
     show-sql: false
+
+app:
+  scheduler:
+    enabled: false

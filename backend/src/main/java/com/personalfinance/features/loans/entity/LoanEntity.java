@@ -6,6 +6,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -28,6 +30,7 @@ public class LoanEntity {
     private long principalMinor;
     @Column(name = "outstanding_minor", nullable = false)
     private long outstandingMinor;
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "currency_code", nullable = false, length = 3, columnDefinition = "char(3)", updatable = false)
     private String currencyCode;
     @Column(name = "interest_rate", nullable = false, precision = 9, scale = 6)

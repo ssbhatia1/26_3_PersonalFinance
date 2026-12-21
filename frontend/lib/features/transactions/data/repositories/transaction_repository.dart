@@ -20,38 +20,37 @@ class TransactionRepository {
 
   /// Insert a new transaction with atomic balance updates and audit logging
   Future<TransactionModel> createTransaction(TransactionModel tx) async {
-    _validateTransaction(tx);
-
     final db = await _dbManager.database;
     await db.transaction((txn) async {
-      // 1. Update Account Balances
-      await _applyBalanceDelta(txn, tx, isReversal: false);
-
-      // 2. Insert Transaction Record
-      await txn.insert(
-        DatabaseTables.transactions,
-        tx.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.fail,
-      );
-
-      // 3. Record Audit Log
-      await txn.insert(
-        DatabaseTables.auditLogs,
-        {
-          'id': _uuid.v4(),
-          'entity_type': 'TRANSACTION',
-          'entity_id': tx.id,
-          'action': 'CREATE',
-          'previous_value_json': null,
-          'new_value_json': jsonEncode(tx.toMap()),
-          'timestamp': DateTime.now().toIso8601String(),
-        },
-      );
-
-      await _enqueueTransactionMutation(txn, tx, operation: 'create');
+      await createTransactionInTransaction(txn, tx);
     });
 
     return tx;
+  }
+
+  /// Creates a transaction in a caller-owned SQLite transaction. This lets a
+  /// loan, its repayment row, and the account balance effect commit atomically.
+  Future<void> createTransactionInTransaction(
+    DatabaseExecutor txn,
+    TransactionModel tx,
+  ) async {
+    _validateTransaction(tx);
+    await _applyBalanceDelta(txn, tx, isReversal: false);
+    await txn.insert(
+      DatabaseTables.transactions,
+      tx.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.fail,
+    );
+    await txn.insert(DatabaseTables.auditLogs, {
+      'id': _uuid.v4(),
+      'entity_type': 'TRANSACTION',
+      'entity_id': tx.id,
+      'action': 'CREATE',
+      'previous_value_json': null,
+      'new_value_json': jsonEncode(tx.toMap()),
+      'timestamp': DateTime.now().toIso8601String(),
+    });
+    await _enqueueTransactionMutation(txn, tx, operation: 'create');
   }
 
   /// Update an existing transaction with atomic reversal and re-application of balances
@@ -158,7 +157,7 @@ class TransactionRepository {
   }
 
   Future<void> _enqueueTransactionMutation(
-    Transaction txn,
+    DatabaseExecutor txn,
     TransactionModel tx, {
     required String operation,
   }) async {
@@ -196,10 +195,11 @@ class TransactionRepository {
             'sourceAccountId': tx.sourceAccountId,
             'destinationAccountId': tx.destinationAccountId,
             'categoryId': tx.categoryId,
-            'amountDecimal': tx.amount.toString(),
+            'amountDecimal': tx.amount.toStringAsFixed(2),
+            'amountMinor': _toMinorUnits(tx.amount, sourceAccounts.single['currency'] as String),
             'currencyCode': sourceAccounts.single['currency'] as String,
             'localDate': SyncOutboxRepository.localDate(tx.date),
-            if (tx.date.isUtc) 'occurredAtUtc': tx.date.toIso8601String(),
+            'timezoneId': 'UTC',
             'description': tx.description,
             'status': tx.status,
             'payeePayer': tx.payeePayer,
@@ -216,6 +216,14 @@ class TransactionRepository {
       operation: operation,
       payload: payload,
     );
+  }
+
+  int _toMinorUnits(double amount, String currency) {
+    const zeroDigits = {'JPY', 'KRW', 'VND'};
+    const threeDigits = {'BHD', 'JOD', 'KWD', 'OMR', 'TND'};
+    final digits = zeroDigits.contains(currency) ? 0 : threeDigits.contains(currency) ? 3 : 2;
+    final factor = digits == 0 ? 1 : digits == 3 ? 1000 : 100;
+    return (amount * factor).round();
   }
 
   /// Helper to adjust account balances mathematically
@@ -317,6 +325,7 @@ class TransactionRepository {
   Future<List<TransactionModel>> getTransactions({
     String? accountId,
     String? userId,
+    String? currencyCode,
     String? type,
     String? categoryId,
     DateTime? startDate,
@@ -337,7 +346,8 @@ class TransactionRepository {
     if (accountId != null && accountId.isNotEmpty) {
       whereClauses.add('(t.source_account_id = ? OR t.destination_account_id = ?)');
       whereArgs.addAll([accountId, accountId]);
-    } else if (userId != null) {
+    }
+    if (userId != null) {
       if (userId == 'usr_demo_primary') {
         whereClauses.add('(sa.user_id = ? OR sa.user_id IS NULL)');
         whereArgs.add(userId);
@@ -345,6 +355,10 @@ class TransactionRepository {
         whereClauses.add('sa.user_id = ?');
         whereArgs.add(userId);
       }
+    }
+    if (currencyCode != null && currencyCode.isNotEmpty) {
+      whereClauses.add('sa.currency = ?');
+      whereArgs.add(currencyCode);
     }
     if (type != null && type.isNotEmpty && type != 'all') {
       whereClauses.add('t.type = ?');
@@ -395,7 +409,7 @@ class TransactionRepository {
         c.color AS category_color,
         (SELECT COUNT(*) FROM ${DatabaseTables.attachments} a WHERE a.transaction_id = t.id) AS attachment_count
       FROM ${DatabaseTables.transactions} t
-      INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id AND sa.account_token IS NOT NULL AND sa.account_token != ''
+      INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id
       LEFT JOIN ${DatabaseTables.accounts} da ON t.destination_account_id = da.id
       LEFT JOIN ${DatabaseTables.categories} c ON t.category_id = c.id
       WHERE ${whereClauses.join(' AND ')}
@@ -421,7 +435,7 @@ class TransactionRepository {
         c.color AS category_color,
         (SELECT COUNT(*) FROM ${DatabaseTables.attachments} a WHERE a.transaction_id = t.id) AS attachment_count
       FROM ${DatabaseTables.transactions} t
-      INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id AND sa.account_token IS NOT NULL AND sa.account_token != ''
+      INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id
       LEFT JOIN ${DatabaseTables.accounts} da ON t.destination_account_id = da.id
       LEFT JOIN ${DatabaseTables.categories} c ON t.category_id = c.id
       WHERE t.id = ? AND t.is_deleted = 0
@@ -661,10 +675,21 @@ class TransactionRepository {
     DateTime endDate, {
     String? accountId,
     String? userId,
+    String? currencyCode,
   }) async {
     final db = await _dbManager.database;
 
     if (accountId != null && accountId.isNotEmpty) {
+      final ownerGuard = userId == null
+          ? ''
+          : userId == 'usr_demo_primary'
+          ? '''AND EXISTS (SELECT 1 FROM ${DatabaseTables.accounts} owner_account
+              WHERE owner_account.id = ? AND (owner_account.user_id = ? OR owner_account.user_id IS NULL))'''
+          : '''AND EXISTS (SELECT 1 FROM ${DatabaseTables.accounts} owner_account
+              WHERE owner_account.id = ? AND owner_account.user_id = ?)''';
+      final currencyGuard = currencyCode == null
+          ? ''
+          : 'AND EXISTS (SELECT 1 FROM ${DatabaseTables.accounts} currency_account WHERE currency_account.id = ? AND currency_account.currency = ?)';
       final result = await db.rawQuery(
         '''
         SELECT 
@@ -678,6 +703,8 @@ class TransactionRepository {
           AND date <= ?
           AND (source_account_id = ? OR destination_account_id = ?)
           AND source_account_id IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')
+          $ownerGuard
+          $currencyGuard
         ''',
         [
           accountId,
@@ -688,6 +715,8 @@ class TransactionRepository {
           endDate.toIso8601String(),
           accountId,
           accountId,
+          if (userId != null) ...[accountId, userId],
+          if (currencyCode != null) ...[accountId, currencyCode],
         ],
       );
 
@@ -719,7 +748,8 @@ class TransactionRepository {
         args.add(userId);
       }
     }
-
+    final currencyFilter = currencyCode == null ? '' : 'AND sa.currency = ?';
+    if (currencyCode != null) args.add(currencyCode);
     final result = await db.rawQuery(
       '''
       SELECT 
@@ -732,6 +762,7 @@ class TransactionRepository {
         AND t.date >= ? 
         AND t.date <= ?
         $whereUser
+        $currencyFilter
       ''',
       args,
     );
@@ -751,12 +782,58 @@ class TransactionRepository {
     };
   }
 
+  Future<DateTime?> getFirstTransactionDate({
+    String? userId,
+    String? accountId,
+    String? categoryId,
+    String? type,
+    String? currencyCode,
+  }) async {
+    final db = await _dbManager.database;
+    final clauses = <String>[
+      't.is_deleted = 0',
+      "sa.account_token IS NOT NULL AND sa.account_token != ''",
+    ];
+    final args = <dynamic>[];
+    if (accountId != null && accountId.isNotEmpty) {
+      clauses.add('(t.source_account_id = ? OR t.destination_account_id = ?)');
+      args.addAll([accountId, accountId]);
+    }
+    if (categoryId != null && categoryId.isNotEmpty) {
+      clauses.add('t.category_id = ?');
+      args.add(categoryId);
+    }
+    if (type != null && type.isNotEmpty && type != 'all') {
+      clauses.add('t.type = ?');
+      args.add(type);
+    }
+    if (userId != null) {
+      clauses.add(userId == 'usr_demo_primary'
+          ? '(sa.user_id = ? OR sa.user_id IS NULL)'
+          : 'sa.user_id = ?');
+      args.add(userId);
+    }
+    if (currencyCode != null && currencyCode.isNotEmpty) {
+      clauses.add('sa.currency = ?');
+      args.add(currencyCode);
+    }
+    final rows = await db.rawQuery('''
+      SELECT MIN(t.date) AS first_date
+      FROM ${DatabaseTables.transactions} t
+      INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id
+      WHERE ${clauses.join(' AND ')}
+    ''', args);
+    final value = rows.first['first_date'] as String?;
+    return value == null ? null : DateTime.tryParse(value);
+  }
+
   /// Expenses grouped by category for donut / pie charts
   Future<List<Map<String, dynamic>>> getCategorySpendingSummary(
     DateTime startDate,
     DateTime endDate, {
     String? accountId,
     String? userId,
+    String? currencyCode,
   }) async {
     final db = await _dbManager.database;
 
@@ -764,11 +841,20 @@ class TransactionRepository {
     final args = [
       startDate.toIso8601String(),
       endDate.toIso8601String(),
+      if (currencyCode != null && currencyCode.isNotEmpty) currencyCode,
     ];
+    final whereCurrency = currencyCode == null || currencyCode.isEmpty
+        ? ''
+        : 'AND sa.currency = ?';
 
     if (accountId != null && accountId.isNotEmpty) {
-      whereAccount = 'AND t.source_account_id = ?';
+      whereAccount = userId == null
+          ? 'AND t.source_account_id = ?'
+          : userId == 'usr_demo_primary'
+          ? 'AND t.source_account_id = ? AND (sa.user_id = ? OR sa.user_id IS NULL)'
+          : 'AND t.source_account_id = ? AND sa.user_id = ?';
       args.add(accountId);
+      if (userId != null) args.add(userId);
     } else if (userId != null) {
       if (userId == 'usr_demo_primary') {
         whereAccount = 'AND (sa.user_id = ? OR sa.user_id IS NULL)';
@@ -794,6 +880,7 @@ class TransactionRepository {
         AND t.type = 'expense'
         AND t.date >= ? 
         AND t.date <= ?
+        $whereCurrency
         $whereAccount
       GROUP BY category_id, category_name, category_icon, category_color
       ORDER BY total_amount DESC
@@ -816,6 +903,7 @@ class TransactionRepository {
     DateTime endDate, {
     String? accountId,
     String? userId,
+    String? currencyCode,
   }) async {
     final db = await _dbManager.database;
 
@@ -823,11 +911,20 @@ class TransactionRepository {
     final args = [
       startDate.toIso8601String(),
       endDate.toIso8601String(),
+      if (currencyCode != null && currencyCode.isNotEmpty) currencyCode,
     ];
+    final whereCurrency = currencyCode == null || currencyCode.isEmpty
+        ? ''
+        : 'AND sa.currency = ?';
 
     if (accountId != null && accountId.isNotEmpty) {
-      whereAccount = 'AND (t.source_account_id = ? OR t.destination_account_id = ?)';
+      whereAccount = userId == null
+          ? 'AND (t.source_account_id = ? OR t.destination_account_id = ?)'
+          : userId == 'usr_demo_primary'
+          ? 'AND (t.source_account_id = ? OR t.destination_account_id = ?) AND (sa.user_id = ? OR sa.user_id IS NULL)'
+          : 'AND (t.source_account_id = ? OR t.destination_account_id = ?) AND sa.user_id = ?';
       args.addAll([accountId, accountId]);
+      if (userId != null) args.add(userId);
     } else if (userId != null) {
       if (userId == 'usr_demo_primary') {
         whereAccount = 'AND (sa.user_id = ? OR sa.user_id IS NULL)';
@@ -853,6 +950,7 @@ class TransactionRepository {
         AND t.type = 'income'
         AND t.date >= ? 
         AND t.date <= ?
+        $whereCurrency
         $whereAccount
       GROUP BY category_id, category_name, category_icon, category_color
       ORDER BY total_amount DESC
@@ -874,10 +972,12 @@ class TransactionRepository {
     DateTime startDate,
     DateTime endDate, {
     String? accountId,
+    String? userId,
+    String? currencyCode,
   }) async {
     final db = await _dbManager.database;
 
-    final whereClause = (accountId != null && accountId.isNotEmpty)
+    var whereClause = (accountId != null && accountId.isNotEmpty)
         ? "WHERE a.is_deleted = 0 AND a.account_token IS NOT NULL AND a.account_token != '' AND a.id = ?"
         : "WHERE a.is_deleted = 0 AND a.account_token IS NOT NULL AND a.account_token != ''";
     final args = <dynamic>[
@@ -885,6 +985,16 @@ class TransactionRepository {
       endDate.toIso8601String(),
       if (accountId != null && accountId.isNotEmpty) accountId,
     ];
+    if (userId != null) {
+      whereClause += userId == 'usr_demo_primary'
+          ? ' AND (a.user_id = ? OR a.user_id IS NULL)'
+          : ' AND a.user_id = ?';
+      args.add(userId);
+    }
+    if (currencyCode != null && currencyCode.isNotEmpty) {
+      whereClause += ' AND a.currency = ?';
+      args.add(currencyCode);
+    }
 
     final rows = await db.rawQuery(
       '''
@@ -972,27 +1082,43 @@ class TransactionRepository {
     int monthsCount = 6,
     String? accountId,
     String? userId,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? currencyCode,
   }) async {
     final db = await _dbManager.database;
     final now = DateTime.now();
-    final start = DateTime(now.year, now.month - monthsCount + 1, 1);
+    final start = startDate == null
+        ? DateTime(now.year, now.month - monthsCount + 1, 1)
+        : DateTime(startDate.year, startDate.month, 1);
+    final end = endDate ?? now;
+    if (end.isBefore(start)) {
+      throw ArgumentError.value(endDate, 'endDate', 'Must not precede startDate.');
+    }
+    final effectiveMonths = (end.year - start.year) * 12 + end.month - start.month + 1;
 
     String whereAccount = '';
     final args = <dynamic>[
       start.toIso8601String(),
+      end.toIso8601String(),
     ];
 
     if (accountId != null && accountId.isNotEmpty) {
       whereAccount = 'AND (t.source_account_id = ? OR t.destination_account_id = ?)';
       args.addAll([accountId, accountId]);
-    } else if (userId != null) {
+    }
+    if (userId != null) {
       if (userId == 'usr_demo_primary') {
-        whereAccount = 'AND (sa.user_id = ? OR sa.user_id IS NULL)';
+        whereAccount += ' AND (sa.user_id = ? OR sa.user_id IS NULL)';
         args.add(userId);
       } else {
-        whereAccount = 'AND sa.user_id = ?';
+        whereAccount += ' AND sa.user_id = ?';
         args.add(userId);
       }
+    }
+    if (currencyCode != null && currencyCode.isNotEmpty) {
+      whereAccount += ' AND sa.currency = ?';
+      args.add(currencyCode);
     }
 
     final rows = await db.rawQuery(
@@ -1004,7 +1130,7 @@ class TransactionRepository {
         SUM(CASE WHEN t.type = 'transfer' THEN t.amount ELSE 0 END) AS total_transfers
       FROM ${DatabaseTables.transactions} t
       INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id AND sa.account_token IS NOT NULL AND sa.account_token != ''
-      WHERE t.is_deleted = 0 AND t.date >= ?
+      WHERE t.is_deleted = 0 AND t.date >= ? AND t.date <= ?
         $whereAccount
       GROUP BY month_str
       ORDER BY month_str ASC
@@ -1030,8 +1156,8 @@ class TransactionRepository {
     final List<Map<String, dynamic>> trends = [];
     double? prevSavings;
 
-    for (int i = monthsCount - 1; i >= 0; i--) {
-      final dt = DateTime(now.year, now.month - i, 1);
+    for (int i = 0; i < effectiveMonths; i++) {
+      final dt = DateTime(start.year, start.month + i, 1);
       final monthStr = "${dt.year}-${dt.month.toString().padLeft(2, '0')}";
       final label = "${monthNames[dt.month]} '${dt.year.toString().substring(2)}";
       final data = resultMap[monthStr];
@@ -1072,18 +1198,40 @@ class TransactionRepository {
   Future<List<Map<String, dynamic>>> getMultiMonthCategoryTrends({
     int monthsCount = 6,
     String? accountId,
+    String? userId,
+    DateTime? startDate,
+    DateTime? endDate,
+    String? currencyCode,
   }) async {
     final db = await _dbManager.database;
     final now = DateTime.now();
-    final start = DateTime(now.year, now.month - monthsCount + 1, 1);
+    final start = startDate == null
+        ? DateTime(now.year, now.month - monthsCount + 1, 1)
+        : DateTime(startDate.year, startDate.month, 1);
+    final end = endDate ?? now;
+    if (end.isBefore(start)) {
+      throw ArgumentError.value(endDate, 'endDate', 'Must not precede startDate.');
+    }
 
     final whereAccount = (accountId != null && accountId.isNotEmpty)
         ? 'AND (t.source_account_id = ? OR t.destination_account_id = ?)'
         : '';
+    var userClause = '';
     final args = <dynamic>[
       start.toIso8601String(),
+      end.toIso8601String(),
       if (accountId != null && accountId.isNotEmpty) ...[accountId, accountId],
     ];
+    if (userId != null) {
+      userClause = userId == 'usr_demo_primary'
+          ? 'AND (sa.user_id = ? OR sa.user_id IS NULL)'
+          : 'AND sa.user_id = ?';
+      args.add(userId);
+    }
+    if (currencyCode != null && currencyCode.isNotEmpty) {
+      userClause += ' AND sa.currency = ?';
+      args.add(currencyCode);
+    }
 
     final rows = await db.rawQuery(
       '''
@@ -1100,8 +1248,9 @@ class TransactionRepository {
       LEFT JOIN ${DatabaseTables.categories} c ON t.category_id = c.id
       WHERE t.is_deleted = 0 
         AND (t.type = 'income' OR t.type = 'expense')
-        AND t.date >= ?
+        AND t.date >= ? AND t.date <= ?
         $whereAccount
+        $userClause
       GROUP BY month_str, t.type, category_id, category_name, category_color, category_icon
       ORDER BY month_str ASC, total_amount DESC
       ''',

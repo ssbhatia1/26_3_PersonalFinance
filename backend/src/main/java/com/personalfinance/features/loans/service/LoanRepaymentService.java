@@ -65,20 +65,13 @@ public class LoanRepaymentService {
                                         CreateLoanRepaymentRequest request) {
         validateIdempotencyKey(idempotencyKey);
         byte[] payloadHash = payloadHash(loanId, request);
-        var prior = idempotencyRepository.find(ownerId, idempotencyKey);
-        if (prior.isPresent()) {
-            var receipt = prior.get();
-            if (!"loan_repayment_create".equals(receipt.operation())
-                    || !MessageDigest.isEqual(payloadHash, receipt.payloadHash())) {
-                throw new ConflictException("Idempotency key was already used with a different request");
-            }
-            try {
-                return objectMapper.readValue(receipt.responseJson(), LoanRepaymentResponse.class);
-            } catch (JsonProcessingException ex) {
-                throw new IllegalStateException("Stored repayment idempotency response is invalid", ex);
-            }
-        }
+        var prior = existingResponse(ownerId, idempotencyKey, payloadHash);
+        if (prior != null) return prior;
         LoanEntity loan = lockLoan(ownerId, loanId);
+        // A concurrent duplicate can pass the optimistic receipt lookup while the first
+        // request is still running. Recheck after taking the per-loan write lock.
+        prior = existingResponse(ownerId, idempotencyKey, payloadHash);
+        if (prior != null) return prior;
         long payment = paymentTotal(request.principalMinor(), request.interestMinor());
         if (request.principalMinor() > loan.getOutstandingMinor()) {
             throw new ConflictException("Repayment principal exceeds the loan's outstanding principal");
@@ -104,6 +97,21 @@ public class LoanRepaymentService {
             throw new IllegalStateException("Could not store repayment idempotency response", ex);
         }
         return response;
+    }
+
+    private LoanRepaymentResponse existingResponse(String ownerId, String idempotencyKey, byte[] payloadHash) {
+        var prior = idempotencyRepository.find(ownerId, idempotencyKey);
+        if (prior.isEmpty()) return null;
+        var receipt = prior.get();
+        if (!"loan_repayment_create".equals(receipt.operation())
+                || !MessageDigest.isEqual(payloadHash, receipt.payloadHash())) {
+            throw new ConflictException("Idempotency key was already used with a different request");
+        }
+        try {
+            return objectMapper.readValue(receipt.responseJson(), LoanRepaymentResponse.class);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Stored repayment idempotency response is invalid", ex);
+        }
     }
 
     @Transactional(readOnly = true)

@@ -64,69 +64,104 @@ class GoalRepository {
     String? fundingAccountId,
     String? goalAccountId,
   }) async {
-    final db = await _dbManager.database;
-    final maps = await db.query(
-      DatabaseTables.financialGoals,
-      where: 'id = ?',
-      whereArgs: [goalId],
-      limit: 1,
-    );
-    if (maps.isEmpty) return;
-
-    final goal = FinancialGoal.fromMap(maps.first);
-    final newCurrent = goal.currentAmount + addAmount;
-    final isDone = newCurrent >= goal.targetAmount;
-
-    await db.update(
-      DatabaseTables.financialGoals,
-      {
-        'current_amount': newCurrent,
-        'is_completed': isDone ? 1 : 0,
-      },
-      where: 'id = ?',
-      whereArgs: [goalId],
-    );
-
-    // If funding account is provided, record accounting transaction and debit account
-    if (fundingAccountId != null && fundingAccountId.isNotEmpty && addAmount > 0) {
-      final now = DateTime.now();
-      final targetGoalAccount = goalAccountId ?? goal.linkedAccountId;
-
-      if (targetGoalAccount != null &&
-          targetGoalAccount.isNotEmpty &&
-          targetGoalAccount != fundingAccountId) {
-        // Inter-account transfer from funding account to goal's dedicated account
-        await _txRepo.createTransaction(TransactionModel(
-          id: _uuid.v4(),
-          sourceAccountId: fundingAccountId,
-          destinationAccountId: targetGoalAccount,
-          type: 'transfer',
-          amount: addAmount,
-          date: now,
-          description: 'Goal Transfer: ${goal.name}',
-          payeePayer: goal.name,
-          paymentMethod: 'Account Transfer',
-          notes: 'Goal savings contribution to ${goal.name}',
-          createdAt: now,
-          updatedAt: now,
-        ));
-      } else {
-        // Expense from funding account toward goal
-        await _txRepo.createTransaction(TransactionModel(
-          id: _uuid.v4(),
-          sourceAccountId: fundingAccountId,
-          type: 'expense',
-          amount: addAmount,
-          date: now,
-          description: 'Goal Contribution: ${goal.name}',
-          payeePayer: goal.name,
-          paymentMethod: 'Bank / Wallet',
-          notes: 'Contribution towards goal ${goal.name}',
-          createdAt: now,
-          updatedAt: now,
-        ));
-      }
+    if (addAmount < 0 || !addAmount.isFinite) {
+      throw ArgumentError('Contribution amount must be non-negative.');
     }
+    final db = await _dbManager.database;
+    await db.transaction((txn) async {
+      final maps = await txn.query(
+        DatabaseTables.financialGoals,
+        where: 'id = ?',
+        whereArgs: [goalId],
+        limit: 1,
+      );
+      if (maps.isEmpty) return;
+
+      final goal = FinancialGoal.fromMap(maps.first);
+      final newCurrent = goal.currentAmount + addAmount;
+      final isDone = newCurrent >= goal.targetAmount;
+
+      // Record funding ledger transaction inside the same SQLite transaction
+      // before/alongside the goal update so any account or validation error
+      // rolls back the entire contribution atomically.
+      if (fundingAccountId != null &&
+          fundingAccountId.isNotEmpty &&
+          addAmount > 0) {
+        final accRows = await txn.query(
+          DatabaseTables.accounts,
+          columns: ['id'],
+          where: 'id = ? AND is_deleted = 0',
+          whereArgs: [fundingAccountId],
+          limit: 1,
+        );
+        if (accRows.isEmpty) {
+          throw StateError('Funding account $fundingAccountId was not found.');
+        }
+
+        final now = DateTime.now();
+        final targetGoalAccount = goalAccountId ?? goal.linkedAccountId;
+        if (targetGoalAccount != null &&
+            targetGoalAccount.isNotEmpty &&
+            targetGoalAccount != fundingAccountId) {
+          final targetRows = await txn.query(
+            DatabaseTables.accounts,
+            columns: ['id'],
+            where: 'id = ? AND is_deleted = 0',
+            whereArgs: [targetGoalAccount],
+            limit: 1,
+          );
+          if (targetRows.isEmpty) {
+            throw StateError(
+              'Destination goal account $targetGoalAccount was not found.',
+            );
+          }
+          await _txRepo.createTransactionInTransaction(
+            txn,
+            TransactionModel(
+              id: _uuid.v4(),
+              sourceAccountId: fundingAccountId,
+              destinationAccountId: targetGoalAccount,
+              type: 'transfer',
+              amount: addAmount,
+              date: now,
+              description: 'Goal Transfer: ${goal.name}',
+              payeePayer: goal.name,
+              paymentMethod: 'Account Transfer',
+              notes: 'Goal savings contribution to ${goal.name}',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+        } else {
+          await _txRepo.createTransactionInTransaction(
+            txn,
+            TransactionModel(
+              id: _uuid.v4(),
+              sourceAccountId: fundingAccountId,
+              type: 'expense',
+              amount: addAmount,
+              date: now,
+              description: 'Goal Contribution: ${goal.name}',
+              payeePayer: goal.name,
+              paymentMethod: 'Bank / Wallet',
+              notes: 'Contribution towards goal ${goal.name}',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+        }
+      }
+
+      await txn.update(
+        DatabaseTables.financialGoals,
+        {
+          'current_amount': newCurrent,
+          'is_completed': isDone ? 1 : 0,
+        },
+        where: 'id = ?',
+        whereArgs: [goalId],
+      );
+    });
   }
 
   Future<void> withdrawFromGoal(
@@ -134,69 +169,104 @@ class GoalRepository {
     double withdrawAmount, {
     String? receivingAccountId,
   }) async {
-    final db = await _dbManager.database;
-    final maps = await db.query(
-      DatabaseTables.financialGoals,
-      where: 'id = ?',
-      whereArgs: [goalId],
-      limit: 1,
-    );
-    if (maps.isEmpty) return;
-
-    final goal = FinancialGoal.fromMap(maps.first);
-    final newCurrent = (goal.currentAmount - withdrawAmount).clamp(0.0, double.infinity);
-    final isDone = newCurrent >= goal.targetAmount;
-
-    await db.update(
-      DatabaseTables.financialGoals,
-      {
-        'current_amount': newCurrent,
-        'is_completed': isDone ? 1 : 0,
-      },
-      where: 'id = ?',
-      whereArgs: [goalId],
-    );
-
-    // If receiving account is provided, record income transaction into account
-    if (receivingAccountId != null && receivingAccountId.isNotEmpty && withdrawAmount > 0) {
-      final now = DateTime.now();
-      final targetGoalAccount = goal.linkedAccountId;
-
-      if (targetGoalAccount != null &&
-          targetGoalAccount.isNotEmpty &&
-          targetGoalAccount != receivingAccountId) {
-        // Inter-account transfer from goal's account back to receiving account
-        await _txRepo.createTransaction(TransactionModel(
-          id: _uuid.v4(),
-          sourceAccountId: targetGoalAccount,
-          destinationAccountId: receivingAccountId,
-          type: 'transfer',
-          amount: withdrawAmount,
-          date: now,
-          description: 'Goal Withdrawal: ${goal.name}',
-          payeePayer: goal.name,
-          paymentMethod: 'Account Transfer',
-          notes: 'Withdrawal from goal ${goal.name}',
-          createdAt: now,
-          updatedAt: now,
-        ));
-      } else {
-        // Income to receiving account from goal withdrawal
-        await _txRepo.createTransaction(TransactionModel(
-          id: _uuid.v4(),
-          sourceAccountId: receivingAccountId,
-          type: 'income',
-          amount: withdrawAmount,
-          date: now,
-          description: 'Goal Withdrawal: ${goal.name}',
-          payeePayer: goal.name,
-          paymentMethod: 'Bank / Wallet',
-          notes: 'Withdrawal from goal ${goal.name}',
-          createdAt: now,
-          updatedAt: now,
-        ));
-      }
+    if (withdrawAmount < 0 || !withdrawAmount.isFinite) {
+      throw ArgumentError('Withdrawal amount must be non-negative.');
     }
+    final db = await _dbManager.database;
+    await db.transaction((txn) async {
+      final maps = await txn.query(
+        DatabaseTables.financialGoals,
+        where: 'id = ?',
+        whereArgs: [goalId],
+        limit: 1,
+      );
+      if (maps.isEmpty) return;
+
+      final goal = FinancialGoal.fromMap(maps.first);
+      final newCurrent =
+          (goal.currentAmount - withdrawAmount).clamp(0.0, double.infinity);
+      final isDone = newCurrent >= goal.targetAmount;
+
+      if (receivingAccountId != null &&
+          receivingAccountId.isNotEmpty &&
+          withdrawAmount > 0) {
+        final accRows = await txn.query(
+          DatabaseTables.accounts,
+          columns: ['id'],
+          where: 'id = ? AND is_deleted = 0',
+          whereArgs: [receivingAccountId],
+          limit: 1,
+        );
+        if (accRows.isEmpty) {
+          throw StateError(
+            'Receiving account $receivingAccountId was not found.',
+          );
+        }
+
+        final now = DateTime.now();
+        final targetGoalAccount = goal.linkedAccountId;
+        if (targetGoalAccount != null &&
+            targetGoalAccount.isNotEmpty &&
+            targetGoalAccount != receivingAccountId) {
+          final targetRows = await txn.query(
+            DatabaseTables.accounts,
+            columns: ['id'],
+            where: 'id = ? AND is_deleted = 0',
+            whereArgs: [targetGoalAccount],
+            limit: 1,
+          );
+          if (targetRows.isEmpty) {
+            throw StateError(
+              'Source goal account $targetGoalAccount was not found.',
+            );
+          }
+          await _txRepo.createTransactionInTransaction(
+            txn,
+            TransactionModel(
+              id: _uuid.v4(),
+              sourceAccountId: targetGoalAccount,
+              destinationAccountId: receivingAccountId,
+              type: 'transfer',
+              amount: withdrawAmount,
+              date: now,
+              description: 'Goal Withdrawal: ${goal.name}',
+              payeePayer: goal.name,
+              paymentMethod: 'Account Transfer',
+              notes: 'Withdrawal from goal ${goal.name}',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+        } else {
+          await _txRepo.createTransactionInTransaction(
+            txn,
+            TransactionModel(
+              id: _uuid.v4(),
+              sourceAccountId: receivingAccountId,
+              type: 'income',
+              amount: withdrawAmount,
+              date: now,
+              description: 'Goal Withdrawal: ${goal.name}',
+              payeePayer: goal.name,
+              paymentMethod: 'Bank / Wallet',
+              notes: 'Withdrawal from goal ${goal.name}',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+        }
+      }
+
+      await txn.update(
+        DatabaseTables.financialGoals,
+        {
+          'current_amount': newCurrent,
+          'is_completed': isDone ? 1 : 0,
+        },
+        where: 'id = ?',
+        whereArgs: [goalId],
+      );
+    });
   }
 
   Future<void> deleteGoal(String id) async {

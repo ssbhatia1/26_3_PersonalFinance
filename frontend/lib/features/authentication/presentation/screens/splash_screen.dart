@@ -68,7 +68,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   void _startSplashLifecycle() {
     if (widget.minDuration == Duration.zero) {
       _minTimerDone = true;
-      _checkAndNavigate();
+      // With a zero-duration splash, initState runs before ref.listen has been
+      // registered by build. Defer the first check until after the first frame
+      // so initialized providers cannot be missed and the app-entry gate can
+      // transition deterministically in tests and fast local launches.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _checkAndNavigate();
+      });
       return;
     }
 

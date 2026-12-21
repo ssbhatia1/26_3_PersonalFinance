@@ -6,6 +6,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -29,6 +31,7 @@ public class TransactionEntity {
     private String type;
     @Column(name = "amount_minor", nullable = false)
     private long amountMinor;
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "currency_code", nullable = false, length = 3, columnDefinition = "char(3)")
     private String currencyCode;
     @Column(name = "occurred_at_utc", nullable = false)
@@ -57,7 +60,7 @@ public class TransactionEntity {
     private Instant updatedAt;
     @Column(name = "deleted_at")
     private Instant deletedAt;
-    @Column(name = "server_revision", nullable = false)
+    @Column(name = "server_revision", nullable = false, insertable = false, updatable = false)
     private long serverRevision;
 
     protected TransactionEntity() { }

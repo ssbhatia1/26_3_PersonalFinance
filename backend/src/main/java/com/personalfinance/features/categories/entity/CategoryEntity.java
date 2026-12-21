@@ -33,7 +33,7 @@ public class CategoryEntity {
     private Instant updatedAt;
     @Column(name = "deleted_at")
     private Instant deletedAt;
-    @Column(name = "server_revision", nullable = false)
+    @Column(name = "server_revision", nullable = false, insertable = false, updatable = false)
     private long serverRevision;
 
     protected CategoryEntity() { }

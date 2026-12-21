@@ -32,6 +32,7 @@ void main() {
       // Create two real test accounts
       await accountRepo.createAccount(const Account(
         id: 'acc_bank',
+        userId: 'usr_demo_primary',
         name: 'HDFC Savings',
         type: 'bank',
         openingBalance: 50000.0,
@@ -40,6 +41,7 @@ void main() {
 
       await accountRepo.createAccount(const Account(
         id: 'acc_wallet',
+        userId: 'usr_demo_primary',
         name: 'PayTM Wallet',
         type: 'wallet',
         openingBalance: 5000.0,
@@ -146,6 +148,47 @@ void main() {
       expect(walletSummary['expense'], 0.0);
       expect(walletSummary['transfersIn'], 7000.0);
       expect(walletSummary['transfersOut'], 0.0);
+    });
+
+    test('Currency-filtered reports keep account currencies separate', () async {
+      final now = DateTime.now();
+      final startDate = DateTime(now.year, now.month, 1);
+      final endDate = DateTime(now.year, now.month + 1, 0, 23, 59, 59);
+      await accountRepo.createAccount(const Account(
+        id: 'acc_usd',
+        userId: 'usr_demo_primary',
+        name: 'USD Account',
+        type: 'bank',
+        openingBalance: 100.0,
+        currentBalance: 100.0,
+        currency: 'USD',
+      ));
+      await txRepo.createTransaction(TransactionModel(
+        id: 'tx_inr_currency',
+        sourceAccountId: 'acc_bank',
+        type: 'income',
+        amount: 1000.0,
+        date: now,
+        createdAt: now,
+        updatedAt: now,
+      ));
+      await txRepo.createTransaction(TransactionModel(
+        id: 'tx_usd_currency',
+        sourceAccountId: 'acc_usd',
+        type: 'income',
+        amount: 100.0,
+        date: now,
+        createdAt: now,
+        updatedAt: now,
+      ));
+
+      final inr = await txRepo.getCashFlowSummary(startDate, endDate,
+          userId: 'usr_demo_primary', currencyCode: 'INR');
+      final usd = await txRepo.getCashFlowSummary(startDate, endDate,
+          userId: 'usr_demo_primary', currencyCode: 'USD');
+
+      expect(inr['income'], 1000.0);
+      expect(usd['income'], 100.0);
     });
   });
 
@@ -258,6 +301,7 @@ void main() {
 
       await accountRepo.createAccount(const Account(
         id: 'acc_salary',
+        userId: 'usr_demo_primary',
         name: 'Salary Account',
         type: 'bank',
         openingBalance: 20000.0,
@@ -266,6 +310,7 @@ void main() {
 
       await accountRepo.createAccount(const Account(
         id: 'acc_credit',
+        userId: 'usr_demo_primary',
         name: 'Credit Card',
         type: 'credit card',
         openingBalance: 0.0,
@@ -469,7 +514,7 @@ void main() {
       final twoMonthsAgo = DateTime(now.year, now.month - 2, 15);
       await txRepo.createTransaction(TransactionModel(
         id: 'tx_m1_inc',
-        sourceAccountId: 'acc_bank',
+        sourceAccountId: 'acc_salary',
         type: 'income',
         amount: 50000.0,
         date: twoMonthsAgo,
@@ -478,7 +523,7 @@ void main() {
       ));
       await txRepo.createTransaction(TransactionModel(
         id: 'tx_m1_exp',
-        sourceAccountId: 'acc_bank',
+        sourceAccountId: 'acc_salary',
         type: 'expense',
         amount: 20000.0,
         date: twoMonthsAgo,
@@ -492,7 +537,7 @@ void main() {
       final thisMonth = DateTime(now.year, now.month, 5);
       await txRepo.createTransaction(TransactionModel(
         id: 'tx_m3_inc',
-        sourceAccountId: 'acc_bank',
+        sourceAccountId: 'acc_salary',
         type: 'income',
         amount: 60000.0,
         date: thisMonth,
@@ -501,7 +546,7 @@ void main() {
       ));
       await txRepo.createTransaction(TransactionModel(
         id: 'tx_m3_exp',
-        sourceAccountId: 'acc_bank',
+        sourceAccountId: 'acc_salary',
         type: 'expense',
         amount: 15000.0,
         date: thisMonth,
@@ -554,7 +599,7 @@ void main() {
       final now = DateTime.now();
       await txRepo.createTransaction(TransactionModel(
         id: 'tx_cat_inc_1',
-        sourceAccountId: 'acc_bank',
+        sourceAccountId: 'acc_salary',
         categoryId: 'cat_salary',
         type: 'income',
         amount: 80000.0,
@@ -564,7 +609,7 @@ void main() {
       ));
       await txRepo.createTransaction(TransactionModel(
         id: 'tx_cat_exp_1',
-        sourceAccountId: 'acc_bank',
+        sourceAccountId: 'acc_salary',
         categoryId: 'cat_groceries',
         type: 'expense',
         amount: 12000.0,

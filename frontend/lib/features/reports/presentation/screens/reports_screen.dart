@@ -14,6 +14,7 @@ import '../../../categories/presentation/providers/category_provider.dart';
 import '../../../../shared/providers/database_provider.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 import '../../../transactions/presentation/providers/transaction_provider.dart';
+import '../../../authentication/presentation/providers/auth_provider.dart';
 import '../../../dashboard/presentation/widgets/cash_flow_line_chart.dart';
 import '../../../dashboard/presentation/widgets/category_comparison_bar_chart.dart';
 import '../../../dashboard/presentation/widgets/category_donut_chart.dart';
@@ -45,6 +46,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
   DateTime? _customEndDate;
   String? _selectedAccountId;
   String? _selectedCategoryId;
+  String? _selectedCurrencyCode;
   String _selectedType =
       'all'; // 'all', 'expense', 'income', 'transfer', 'adjustment'
 
@@ -67,6 +69,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
   List<TransactionModel> _filteredTransactions = [];
   List<TransactionModel> _allTransactions = [];
   DateTime? _firstTransactionDate;
+  Future<void>? _reportLoadInFlight;
+  bool _reportReloadRequested = false;
 
   @override
   void initState() {
@@ -93,6 +97,10 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
         break;
       case 'last_3_months':
         start = DateTime(now.year, now.month - 2, 1);
+        break;
+      case 'this_quarter':
+        final quarterStartMonth = ((now.month - 1) ~/ 3) * 3 + 1;
+        start = DateTime(now.year, quarterStartMonth, 1);
         break;
       case 'last_6_months':
         start = DateTime(now.year, now.month - 5, 1);
@@ -123,7 +131,31 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
     return (start, end);
   }
 
-  Future<void> _loadReportData() async {
+  Future<void> _loadReportData() {
+    if (!mounted) return Future<void>.value();
+    final inFlight = _reportLoadInFlight;
+    if (inFlight != null) {
+      _reportReloadRequested = true;
+      return inFlight;
+    }
+
+    final operation = Future<void>.microtask(_loadReportsUntilCurrent);
+    _reportLoadInFlight = operation;
+    return operation.whenComplete(() {
+      if (identical(_reportLoadInFlight, operation)) {
+        _reportLoadInFlight = null;
+      }
+    });
+  }
+
+  Future<void> _loadReportsUntilCurrent() async {
+    do {
+      _reportReloadRequested = false;
+      await _loadReportDataOnce();
+    } while (_reportReloadRequested && mounted);
+  }
+
+  Future<void> _loadReportDataOnce() async {
     setState(() {
       _isLoading = true;
       _loadError = null;
@@ -131,26 +163,46 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
 
     try {
       final txRepo = ref.read(transactionRepositoryProvider);
+      final userId = ref.read(authProvider).user?.id;
+      final currencyCode = _selectedCurrencyCode ??
+          _currencyCodeForSymbol(ref.read(settingsProvider).currency);
+      final earliest = await txRepo.getFirstTransactionDate(
+        userId: userId,
+        accountId: _selectedAccountId,
+        categoryId: _selectedCategoryId,
+        type: _selectedType == 'all' ? null : _selectedType,
+        currencyCode: currencyCode,
+      );
+      if (!mounted) return;
+      _firstTransactionDate = earliest;
       final (start, end) = _resolveDateRange();
       final cashFlow = await txRepo.getCashFlowSummary(
         start,
         end,
         accountId: _selectedAccountId,
+        userId: userId,
+        currencyCode: currencyCode,
       );
       final catExp = await txRepo.getCategorySpendingSummary(
         start,
         end,
         accountId: _selectedAccountId,
+        userId: userId,
+        currencyCode: currencyCode,
       );
       final catInc = await txRepo.getCategoryIncomeSummary(
         start,
         end,
         accountId: _selectedAccountId,
+        userId: userId,
+        currencyCode: currencyCode,
       );
       final accFlows = await txRepo.getAccountFlowSummary(
         start,
         end,
         accountId: _selectedAccountId,
+        userId: userId,
+        currencyCode: currencyCode,
       );
       final monthsInPeriod = max(
         1,
@@ -159,32 +211,29 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
       final monthlyTrends = await txRepo.getMonthlyTrends(
         monthsCount: monthsInPeriod,
         accountId: _selectedAccountId,
+        startDate: start,
+        endDate: end,
+        userId: userId,
+        currencyCode: currencyCode,
       );
       final multiMonthCategoryTrends = await txRepo.getMultiMonthCategoryTrends(
         monthsCount: monthsInPeriod,
         accountId: _selectedAccountId,
-      );
-
-      final allTxs = await txRepo.getTransactions(
-        accountId: _selectedAccountId,
-        categoryId: _selectedCategoryId,
-        type: _selectedType == 'all' ? null : _selectedType,
+        startDate: start,
+        endDate: end,
+        userId: userId,
+        currencyCode: currencyCode,
       );
 
       final txs = await txRepo.getTransactions(
         accountId: _selectedAccountId,
+        userId: userId,
+        currencyCode: currencyCode,
         categoryId: _selectedCategoryId,
         type: _selectedType == 'all' ? null : _selectedType,
         startDate: start,
         endDate: end,
       );
-
-      DateTime? earliest;
-      if (allTxs.isNotEmpty) {
-        earliest = allTxs
-            .map((t) => t.date)
-            .reduce((a, b) => a.isBefore(b) ? a : b);
-      }
 
       if (!mounted) return;
 
@@ -195,7 +244,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
         _accountFlows = accFlows;
         _monthlyTrends = monthlyTrends;
         _multiMonthCategoryTrends = multiMonthCategoryTrends;
-        _allTransactions = allTxs;
+        _allTransactions = txs;
         _filteredTransactions = txs;
         _firstTransactionDate = earliest;
         _hasLoaded = true;
@@ -243,17 +292,50 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
     }
   }
 
+  String _currencyCodeForSymbol(String symbol) => switch (symbol) {
+    '\$' => 'USD',
+    '€' => 'EUR',
+    '£' => 'GBP',
+    '¥' => 'JPY',
+    _ => 'INR',
+  };
+
+  String _currencySymbolForCode(String code, String fallback) => switch (code) {
+    'USD' => '\$',
+    'EUR' => '€',
+    'GBP' => '£',
+    'JPY' => '¥',
+    'INR' => '₹',
+    _ => code.isEmpty ? fallback : '$code ',
+  };
+
   @override
   Widget build(BuildContext context) {
     // Listen to transactionProvider changes so reports automatically update
     ref.listen(transactionProvider, (_, __) => _loadReportData());
+    ref.listen(authProvider, (_, __) => _loadReportData());
+    ref.listen(accountProvider, (_, next) {
+      if (!next.isLoading) _loadReportData();
+    });
 
     final settings = ref.watch(settingsProvider);
     final accountState = ref.watch(accountProvider);
     final categoryState = ref.watch(categoryManagementProvider);
     final budgetState = ref.watch(budgetProvider);
     final investmentState = ref.watch(investmentProvider);
-    final curr = settings.currency;
+    final selectedCurrency = _selectedCurrencyCode ??
+        _currencyCodeForSymbol(settings.currency);
+    final currencyCodes = accountState.accounts
+        .map((account) => account.currency)
+        .where((code) => code.trim().isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (!currencyCodes.contains(selectedCurrency)) {
+      currencyCodes.add(selectedCurrency);
+      currencyCodes.sort();
+    }
+    final curr = _currencySymbolForCode(selectedCurrency, settings.currency);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final sourceLoading =
         accountState.isLoading ||
@@ -368,6 +450,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
                   isDark,
                   start,
                   end,
+                  selectedCurrency,
+                  currencyCodes,
                 ),
 
                 // Tab Content
@@ -488,6 +572,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
     bool isDark,
     DateTime start,
     DateTime end,
+    String selectedCurrency,
+    List<String> currencyCodes,
   ) {
     return Container(
       decoration: BoxDecoration(
@@ -512,6 +598,8 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
                 _periodChip('last_month', 'Last Month'),
                 const SizedBox(width: 8),
                 _periodChip('last_3_months', 'Last 3 Months'),
+                const SizedBox(width: 8),
+                _periodChip('this_quarter', 'This Quarter'),
                 const SizedBox(width: 8),
                 _periodChip('last_6_months', 'Last 6 Months'),
                 const SizedBox(width: 8),
@@ -593,6 +681,24 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
+                // Currency filter keeps values in unlike currencies separate.
+                DropdownButton<String>(
+                  value: selectedCurrency,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  items: currencyCodes
+                      .map((code) => DropdownMenuItem<String>(
+                            value: code,
+                            child: Text(code, style: const TextStyle(fontSize: 12)),
+                          ))
+                      .toList(),
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() => _selectedCurrencyCode = value);
+                    _loadReportData();
+                  },
+                ),
+                const SizedBox(width: 12),
                 // Account Filter
                 DropdownButton<String?>(
                   value: _selectedAccountId,
@@ -621,7 +727,17 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
                     ),
                   ],
                   onChanged: (val) {
-                    setState(() => _selectedAccountId = val);
+                    final selectedAccount = val == null
+                        ? null
+                        : accounts
+                            .where((account) => account.id == val)
+                            .firstOrNull;
+                    setState(() {
+                      _selectedAccountId = val;
+                      if (selectedAccount != null) {
+                        _selectedCurrencyCode = selectedAccount.currency;
+                      }
+                    });
                     _loadReportData();
                   },
                 ),

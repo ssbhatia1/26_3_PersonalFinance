@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Optional;
 
 public interface TransactionRepository extends JpaRepository<TransactionEntity, String> {
+
+    boolean existsByOwnerIdAndReferenceNumberAndDeletedAtIsNull(String ownerId, String referenceNumber);
     List<TransactionEntity> findAllByOwnerIdAndDeletedAtIsNullOrderByOccurredAtUtcDescIdDesc(String ownerId);
     Optional<TransactionEntity> findByIdAndOwnerIdAndDeletedAtIsNull(String id, String ownerId);
 

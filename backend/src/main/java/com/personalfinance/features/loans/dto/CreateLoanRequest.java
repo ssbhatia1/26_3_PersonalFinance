@@ -23,5 +23,6 @@ public record CreateLoanRequest(
         @NotNull @Positive Integer termMonths,
         @PositiveOrZero Long emiAmountMinor,
         @NotNull LocalDate startDate,
-        LoanStatus status
+        LoanStatus status,
+        Boolean disburseToAccount
 ) { }

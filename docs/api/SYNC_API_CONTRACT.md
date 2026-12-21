@@ -4,7 +4,7 @@
 |---|---|
 | **API base** | `/api/v1` |
 | **Scope** | First vertical slice: categories, accounts, and transactions |
-| **Status** | Draft for implementation review; endpoints are not implemented yet |
+| **Status** | First-slice endpoints are implemented; PostgreSQL and end-to-end verification remain required |
 | **Selected behavior** | Local-first writes, explicit backend-account linking, sync when authenticated and online |
 
 This contract builds on the existing SQLite v11 outbox/state and account-link tables, backend authentication APIs, PostgreSQL Flyway schema, and standard response envelopes in [API v1](API_V1.md). It is a proposal for the first working sync slice, not evidence that sync currently works.
@@ -120,7 +120,9 @@ Response `data` contains a result for each submitted operation:
 }
 ```
 
-Per-operation statuses are `applied`, `duplicate`, or `conflict`. Replaying an idempotency key with the same payload returns the original result; reusing it with a different payload returns `409 IDEMPOTENCY_KEY_REUSE`. A stale `baseRevision` returns `conflict` with the current revision; the client then pulls and resolves that entity before retrying. Each operation must apply its entity mutation, balance effects, receipt, audit record, and change-log entry atomically.
+Per-operation statuses are `applied`, `duplicate`, `conflict`, or `rejected`. The response contains one result for each submitted operation. Each operation is processed in its own database transaction: a rejected operation does not roll back successful neighboring operations. A `rejected` result includes a stable `errorCode` and a non-sensitive `errorMessage`; only `applied` and `duplicate` are acknowledged by the client. Replaying an idempotency key with the same payload returns the original result; reusing it with a different payload returns `409 IDEMPOTENCY_KEY_REUSE`. A stale `baseRevision` returns `conflict` with the current revision; the client then pulls and resolves that entity before retrying. Each operation applies its entity mutation, balance effects, receipt, and change-log entry atomically.
+
+The server locks an existing entity row while checking and advancing its revision. Concurrent creates are additionally protected by the existing database uniqueness constraints. Clients must retain and safely retry operations whose response was lost; the receipt makes an already-persisted operation return `duplicate`.
 
 ## 4. Pull remote changes
 

@@ -255,27 +255,12 @@ class AuthNotifier extends Notifier<AuthState> {
       _resetFinancialData();
       return;
     }
-    try {
-      ref.read(accountProvider.notifier).loadAccounts(userId: user.id);
-    } catch (_) {}
-    try {
-      ref.read(transactionProvider.notifier).loadTransactions(userId: user.id);
-    } catch (_) {}
-    try {
-      ref.read(recurringProvider.notifier).loadRecurring(userId: user.id);
-    } catch (_) {}
-    try {
-      ref.read(budgetProvider.notifier).loadBudgets();
-    } catch (_) {}
-    try {
-      ref.read(loanProvider.notifier).loadLoans(userId: user.id);
-    } catch (_) {}
-    try {
-      ref.read(goalProvider.notifier).loadGoals(userId: user.id);
-    } catch (_) {}
-    try {
-      ref.read(investmentProvider.notifier).loadInvestments(userId: user.id);
-    } catch (_) {}
+    // Feature providers load lazily when their screens are mounted and read
+    // the authenticated user from authProvider. Starting every repository
+    // load here duplicated provider build() work during app startup, causing
+    // concurrent SQLite operations and unnecessary database contention.
+    // Keep this method as the single user/non-user transition hook; the
+    // providers now own their lifecycle and user scoping.
   }
 
   void _resetFinancialData() {

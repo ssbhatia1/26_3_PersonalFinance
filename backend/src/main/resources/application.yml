@@ -30,6 +30,15 @@ server:
     include-stacktrace: never
 
 app:
+  scheduler:
+    # Development overrides this to false. Production may use interval or cron.
+    enabled: true
+    interval: PT5M
+    initial-delay: PT30S
+    cron: ""
+    batch-size: 100
+    max-occurrences-per-schedule: 100
+    retry-limit: 1
   security:
     jwt-secret-base64: ${JWT_SECRET_BASE64:}
     access-token-ttl: PT15M

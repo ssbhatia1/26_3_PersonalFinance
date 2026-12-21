@@ -47,6 +47,11 @@ public class TransactionService {
 
     @Transactional
     public TransactionResponse create(String ownerId, CreateTransactionRequest request) {
+        return createWithId(ownerId, UUID.randomUUID().toString(), request);
+    }
+
+    @Transactional
+    public TransactionResponse createWithId(String ownerId, String transactionId, CreateTransactionRequest request) {
         validateRequest(request.type(), request.sourceAccountId(), request.destinationAccountId(),
                 request.amountMinor(), request.currencyCode(), request.occurredAtUtc(),
                 request.localDate(), request.timezoneId());
@@ -56,7 +61,7 @@ public class TransactionService {
         validateCategory(ownerId, request.categoryId());
 
         TransactionStatus status = request.status() == null ? TransactionStatus.COMPLETED : request.status();
-        TransactionEntity transaction = new TransactionEntity(UUID.randomUUID().toString(), ownerId,
+        TransactionEntity transaction = new TransactionEntity(transactionId, ownerId,
                 request.sourceAccountId(), request.destinationAccountId(), normalize(request.categoryId()),
                 request.type(), request.amountMinor(), request.currencyCode(), request.occurredAtUtc(),
                 request.localDate(), request.timezoneId(), request.description(), trimToNull(request.payeePayer()),

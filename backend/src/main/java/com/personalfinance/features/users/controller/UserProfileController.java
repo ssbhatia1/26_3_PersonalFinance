@@ -5,6 +5,9 @@ import com.personalfinance.common.security.CurrentUserContext;
 import com.personalfinance.features.users.dto.UpdateProfileRequest;
 import com.personalfinance.features.users.dto.UserProfileResponse;
 import com.personalfinance.features.users.service.UserProfileService;
+import com.personalfinance.features.users.service.UserSettingsService;
+import com.personalfinance.features.users.dto.UpdateUserSettingsRequest;
+import com.personalfinance.features.users.dto.UserSettingsResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
@@ -20,10 +23,10 @@ import org.springframework.web.bind.annotation.RestController;
 public class UserProfileController {
     private final UserProfileService profileService;
     private final CurrentUserContext currentUserContext;
+    private final UserSettingsService settingsService;
 
-    public UserProfileController(UserProfileService profileService, CurrentUserContext currentUserContext) {
-        this.profileService = profileService;
-        this.currentUserContext = currentUserContext;
+    public UserProfileController(UserProfileService profileService, CurrentUserContext currentUserContext, UserSettingsService settingsService) {
+        this.profileService = profileService; this.currentUserContext = currentUserContext; this.settingsService = settingsService;
     }
 
     @GetMapping
@@ -37,5 +40,13 @@ public class UserProfileController {
     public ApiResponse<UserProfileResponse> update(@Valid @RequestBody UpdateProfileRequest request) {
         return ApiResponse.ok("Profile updated",
                 profileService.update(currentUserContext.requireCurrentPrincipalName(), request));
+    }
+
+    @GetMapping("/settings")
+    public ApiResponse<UserSettingsResponse> settings() { return ApiResponse.ok("Settings loaded", settingsService.get(currentUserContext.requireCurrentPrincipalName())); }
+
+    @PutMapping("/settings")
+    public ApiResponse<UserSettingsResponse> updateSettings(@Valid @RequestBody UpdateUserSettingsRequest request) {
+        return ApiResponse.ok("Settings updated", settingsService.update(currentUserContext.requireCurrentPrincipalName(), request));
     }
 }

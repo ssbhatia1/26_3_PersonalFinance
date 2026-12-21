@@ -12,6 +12,12 @@ import com.personalfinance.features.loans.dto.UpdateLoanRequest;
 import com.personalfinance.features.loans.entity.LoanEntity;
 import com.personalfinance.features.loans.entity.LoanStatus;
 import com.personalfinance.features.loans.repository.LoanRepository;
+import com.personalfinance.features.loans.repository.LoanRepaymentRepository;
+import com.personalfinance.features.transactions.dto.CreateTransactionRequest;
+import com.personalfinance.features.transactions.entity.TransactionStatus;
+import com.personalfinance.features.transactions.entity.TransactionType;
+import com.personalfinance.features.transactions.repository.TransactionRepository;
+import com.personalfinance.features.transactions.service.TransactionService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,12 +39,19 @@ public class LoanService {
     private final LoanRepository loanRepository;
     private final AccountRepository accountRepository;
     private final AuditLogService auditLogService;
+    private final LoanRepaymentRepository repaymentRepository;
+    private final TransactionRepository transactionRepository;
+    private final TransactionService transactionService;
 
     public LoanService(LoanRepository loanRepository, AccountRepository accountRepository,
-                       AuditLogService auditLogService) {
+                       AuditLogService auditLogService, LoanRepaymentRepository repaymentRepository,
+                       TransactionRepository transactionRepository, TransactionService transactionService) {
         this.loanRepository = loanRepository;
         this.accountRepository = accountRepository;
         this.auditLogService = auditLogService;
+        this.repaymentRepository = repaymentRepository;
+        this.transactionRepository = transactionRepository;
+        this.transactionService = transactionService;
     }
 
     @Transactional
@@ -56,6 +69,18 @@ public class LoanService {
                 Boolean.TRUE.equals(request.flexibleInterest()), request.termMonths(),
                 request.emiAmountMinor() == null ? 0 : request.emiAmountMinor(), request.startDate(), status);
         LoanEntity saved = loanRepository.save(loan);
+        if (Boolean.TRUE.equals(request.disburseToAccount())) {
+            TransactionType type = request.loanType() == com.personalfinance.features.loans.entity.LoanType.BORROWED
+                    ? TransactionType.INCOME : TransactionType.EXPENSE;
+            transactionService.create(ownerId, new CreateTransactionRequest(
+                    type, account.getId(), null, null, request.principalMinor(), account.getCurrencyCode(),
+                    request.startDate().atStartOfDay().toInstant(java.time.ZoneOffset.UTC), request.startDate(), "UTC",
+                    request.loanType() == com.personalfinance.features.loans.entity.LoanType.BORROWED
+                            ? "Loan Disbursement: " + request.borrowerLenderName().trim()
+                            : "Money Lent: " + request.borrowerLenderName().trim(),
+                    request.borrowerLenderName().trim(), "Bank Transfer", "loan-disbursement:" + saved.getId(),
+                    TransactionStatus.COMPLETED, "Loan principal disbursement"));
+        }
         auditLogService.record(ownerId, null, "loan", saved.getId(), "create");
         return response(saved);
     }
@@ -75,6 +100,15 @@ public class LoanService {
                 .orElseThrow(() -> new ResourceNotFoundException("Loan not found"));
         validateTerms(request.borrowerLenderName(), loan.getPrincipalMinor(), request.interestRate(),
                 request.termMonths(), request.emiAmountMinor(), request.startDate());
+        if (request.loanType() != loan.getLoanType()
+                && (repaymentRepository.existsByOwnerIdAndLoanId(ownerId, id)
+                || transactionRepository.existsByOwnerIdAndReferenceNumberAndDeletedAtIsNull(
+                        ownerId, "loan-disbursement:" + id))) {
+            throw new ConflictException("Loan type cannot change after financial transactions are recorded");
+        }
+        if (loan.getStatus() == LoanStatus.CLOSED && request.status() == LoanStatus.ACTIVE) {
+            throw new ConflictException("A closed loan cannot be reopened");
+        }
         if (request.status() == LoanStatus.CLOSED && loan.getOutstandingMinor() > 0) {
             throw new ConflictException("A loan cannot be closed while principal remains outstanding");
         }
@@ -90,8 +124,10 @@ public class LoanService {
     public void delete(String ownerId, String id) {
         LoanEntity loan = loanRepository.findForUpdate(id, ownerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Loan not found"));
-        if (loanRepository.hasRepayments(ownerId, id)) {
-            throw new ConflictException("Loan has repayment history and cannot be deleted");
+        if (loanRepository.hasRepayments(ownerId, id)
+                || transactionRepository.existsByOwnerIdAndReferenceNumberAndDeletedAtIsNull(
+                        ownerId, "loan-disbursement:" + id)) {
+            throw new ConflictException("Loan has financial history and cannot be deleted");
         }
         loan.softDelete(Instant.now());
         loanRepository.save(loan);
@@ -147,7 +183,10 @@ public class LoanService {
         if (termMonths == null || termMonths <= 0) throw new IllegalArgumentException("Term must be greater than zero");
         if (emi != null && emi < 0) throw new IllegalArgumentException("EMI amount cannot be negative");
         try {
-            startDate.plusMonths(termMonths);
+            LocalDate maturity = startDate.plusMonths(termMonths);
+            if (maturity.getYear() > 9999) {
+                throw new IllegalArgumentException("Loan maturity date is outside supported date range");
+            }
         } catch (DateTimeException ex) {
             throw new IllegalArgumentException("Loan maturity date is outside supported date range", ex);
         }

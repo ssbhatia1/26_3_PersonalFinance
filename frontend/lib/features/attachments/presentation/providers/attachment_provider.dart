@@ -11,6 +11,10 @@ final transactionAttachmentsProvider =
   return await repo.getAttachmentsByTransaction(transactionId);
 });
 
+final allAttachmentsProvider = FutureProvider<List<AttachmentModel>>((ref) async {
+  return ref.watch(attachmentRepositoryProvider).getAllAttachments();
+});
+
 /// Controller for mutating attachments (adding, deleting, refreshing)
 class AttachmentController {
   final Ref _ref;
@@ -21,6 +25,7 @@ class AttachmentController {
     final repo = _ref.read(attachmentRepositoryProvider);
     await repo.deleteAttachment(attachmentId);
     _ref.invalidate(transactionAttachmentsProvider(transactionId));
+    _ref.invalidate(allAttachmentsProvider);
     // Also reload transaction list to update attachment count
     await _ref.read(transactionProvider.notifier).loadTransactions();
   }
@@ -41,6 +46,7 @@ class AttachmentController {
       fileType: fileType,
     );
     _ref.invalidate(transactionAttachmentsProvider(transactionId));
+    _ref.invalidate(allAttachmentsProvider);
     await _ref.read(transactionProvider.notifier).loadTransactions();
     return att;
   }

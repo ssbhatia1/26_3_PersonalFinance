@@ -29,7 +29,7 @@ class SyncOutboxRepository {
       '${value.day.toString().padLeft(2, '0')}';
 
   Future<String?> enqueueLinkedMutation({
-    required Transaction transaction,
+    required DatabaseExecutor transaction,
     required String? localOwnerId,
     required String entityType,
     required String entityId,
@@ -72,7 +72,7 @@ class SyncOutboxRepository {
   }
 
   Future<String> enqueueMutation({
-    required Transaction transaction,
+    required DatabaseExecutor transaction,
     required String ownerId,
     required String deviceId,
     required String entityType,
@@ -150,5 +150,84 @@ class SyncOutboxRepository {
     }
 
     return mutationId;
+  }
+
+  /// Recovers operations left in `in_flight` state after an unexpected crash or restart.
+  Future<int> recoverInFlightMutations(
+    DatabaseExecutor db, {
+    String? ownerId,
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final where = ownerId == null
+        ? "status = 'in_flight'"
+        : "status = 'in_flight' AND owner_id = ?";
+    final whereArgs = ownerId == null ? null : [ownerId];
+    return db.update(
+      'sync_outbox',
+      {
+        'status': 'retry',
+        'next_attempt_at': now,
+        'updated_at': now,
+      },
+      where: where,
+      whereArgs: whereArgs,
+    );
+  }
+
+  /// Re-queues blocked operations safely while preserving their idempotency keys.
+  Future<int> retryBlockedOperations(
+    DatabaseExecutor db, {
+    String? ownerId,
+    bool includeUnsupported = false,
+    List<String>? errorCodes,
+  }) async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final clauses = <String>["status = 'blocked'"];
+    final args = <Object?>[];
+    if (ownerId != null) {
+      clauses.add('owner_id = ?');
+      args.add(ownerId);
+    }
+    if (!includeUnsupported) {
+      clauses.add(
+        "(last_error_code IS NULL OR last_error_code NOT IN ('UNSUPPORTED_ENTITY', 'CONFLICT'))",
+      );
+    } else {
+      clauses.add("(last_error_code IS NULL OR last_error_code != 'CONFLICT')");
+    }
+    if (errorCodes != null && errorCodes.isNotEmpty) {
+      final placeholders = List.filled(errorCodes.length, '?').join(', ');
+      clauses.add('last_error_code IN ($placeholders)');
+      args.addAll(errorCodes);
+    }
+    return db.update(
+      'sync_outbox',
+      {
+        'status': 'retry',
+        'attempt_count': 0,
+        'next_attempt_at': null,
+        'last_error_code': null,
+        'updated_at': now,
+      },
+      where: clauses.join(' AND '),
+      whereArgs: args,
+    );
+  }
+
+  Future<bool> hasUnacknowledgedMutations(
+    DatabaseExecutor db, {
+    required String ownerId,
+    required String entityType,
+    required String entityId,
+  }) async {
+    final rows = await db.query(
+      'sync_outbox',
+      columns: ['id'],
+      where:
+          "owner_id = ? AND entity_type = ? AND entity_id = ? AND status != 'acknowledged'",
+      whereArgs: [ownerId, entityType, entityId],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
   }
 }
