@@ -8,7 +8,6 @@ import '../providers/account_provider.dart';
 import '../../../investments/presentation/providers/investment_provider.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 import '../../../investments/presentation/screens/investments_screen.dart';
-import '../widgets/account_adjustment_dialog.dart';
 import 'account_detail_screen.dart';
 import '../widgets/account_form_dialog.dart';
 import '../widgets/delete_account_dialog.dart';

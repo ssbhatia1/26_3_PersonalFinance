@@ -13,6 +13,11 @@ import '../../../authentication/presentation/screens/tutorial_screen.dart';
 import '../../../categories/presentation/screens/categories_screen.dart';
 import '../../../backup_restore/presentation/widgets/export_data_dialog.dart';
 import '../../../profile/presentation/screens/profile_settings_screen.dart';
+import '../../../notifications/presentation/screens/notification_center_screen.dart';
+import '../../../backup_restore/presentation/screens/backup_restore_screen.dart';
+import '../../../attachments/presentation/screens/attachments_screen.dart';
+import '../../../synchronization/presentation/screens/sync_status_screen.dart';
+import 'preferences_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -453,6 +458,19 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 14),
 
+          Card(child: Column(children: [
+            ListTile(leading: const Icon(Icons.notifications_outlined), title: const Text('Notifications & Alerts'), subtitle: const Text('Manage local reminders and notification preferences'), trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationCenterScreen()))),
+            const Divider(height: 1),
+            ListTile(leading: const Icon(Icons.backup_outlined), title: const Text('Backup & Restore Center'), subtitle: const Text('Create or restore a complete local backup'), trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupRestoreScreen()))),
+            const Divider(height: 1),
+            ListTile(leading: const Icon(Icons.attach_file_outlined), title: const Text('Attachments & Receipts'), subtitle: const Text('Review and remove stored receipt files'), trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AttachmentsScreen()))),
+            const Divider(height: 1),
+            ListTile(leading: const Icon(Icons.sync_outlined), title: const Text('Synchronization Status'), subtitle: const Text('Review queued local changes'), trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SyncStatusScreen()))),
+            const Divider(height: 1),
+            ListTile(leading: const Icon(Icons.tune_outlined), title: const Text('Preferences'), subtitle: const Text('General, financial, privacy and backup preferences'), trailing: const Icon(Icons.chevron_right), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PreferencesScreen()))),
+          ])),
+          const SizedBox(height: 14),
+
           // Currency Preference
           Card(
             child: Padding(
@@ -571,6 +589,31 @@ class SettingsScreen extends ConsumerWidget {
                 Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => const CategoriesManagementScreen(),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Synchronization Status & Account Linking Tile
+          Card(
+            child: ListTile(
+              leading: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.info.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.sync_rounded, color: AppColors.info, size: 20),
+              ),
+              title: const Text('Cloud Sync & Devices', style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('Queue status, conflict resolution, and optional backend sync'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const SyncStatusScreen(),
                   ),
                 );
               },

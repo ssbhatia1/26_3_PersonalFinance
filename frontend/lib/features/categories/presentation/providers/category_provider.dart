@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/models/category.dart';
 import '../../data/repositories/category_repository.dart';
+import '../../../authentication/presentation/providers/auth_provider.dart';
 import '../../../../shared/providers/database_provider.dart';
 
 class CategoryManagementState {
@@ -60,7 +61,8 @@ class CategoryManagementNotifier extends Notifier<CategoryManagementState> {
 
   Future<bool> createCategory(Category category) async {
     try {
-      await _repository.createCategory(category);
+      final ownerId = ref.read(authProvider).user?.id;
+      await _repository.createCategory(category, ownerId: ownerId);
       await loadCategories();
       ref.invalidate(categoriesProvider);
       return true;
@@ -72,7 +74,8 @@ class CategoryManagementNotifier extends Notifier<CategoryManagementState> {
 
   Future<bool> updateCategory(Category category) async {
     try {
-      await _repository.updateCategory(category);
+      final ownerId = ref.read(authProvider).user?.id;
+      await _repository.updateCategory(category, ownerId: ownerId);
       await loadCategories();
       ref.invalidate(categoriesProvider);
       return true;
@@ -84,7 +87,8 @@ class CategoryManagementNotifier extends Notifier<CategoryManagementState> {
 
   Future<bool> deleteCategory(String id) async {
     try {
-      await _repository.deleteCategory(id);
+      final ownerId = ref.read(authProvider).user?.id;
+      await _repository.deleteCategory(id, ownerId: ownerId);
       await loadCategories();
       ref.invalidate(categoriesProvider);
       return true;

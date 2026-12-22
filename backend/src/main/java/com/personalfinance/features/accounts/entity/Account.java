@@ -5,8 +5,6 @@ import lombok.*;
 
 import java.math.BigDecimal;
 
-@Entity
-@Table(name = "accounts")
 @Getter
 @Setter
 @Builder

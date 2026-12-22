@@ -1,8 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/database/app_database.dart';
+import '../../core/sync/backend_session_storage.dart';
+import '../../core/sync/sync_outbox_repository.dart';
 import '../../features/accounts/data/repositories/account_repository.dart';
 import '../../features/attachments/data/repositories/attachment_repository.dart';
 import '../../features/authentication/data/repositories/auth_repository.dart';
+import '../../features/authentication/data/session_token_storage.dart';
 import '../../features/budgets/data/repositories/budget_repository.dart';
 import '../../features/categories/data/repositories/category_repository.dart';
 import '../../features/financial_goals/data/repositories/goal_repository.dart';
@@ -16,19 +19,26 @@ final appDatabaseProvider = Provider<AppDatabase>((ref) {
   return AppDatabase.instance;
 });
 
+final syncOutboxRepositoryProvider = Provider<SyncOutboxRepository>((ref) {
+  return const SyncOutboxRepository();
+});
+
 final accountRepositoryProvider = Provider<AccountRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  return AccountRepository(db);
+  final syncOutbox = ref.watch(syncOutboxRepositoryProvider);
+  return AccountRepository(db, syncOutbox);
 });
 
 final transactionRepositoryProvider = Provider<TransactionRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  return TransactionRepository(db);
+  final syncOutbox = ref.watch(syncOutboxRepositoryProvider);
+  return TransactionRepository(db, syncOutbox);
 });
 
 final categoryRepositoryProvider = Provider<CategoryRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  return CategoryRepository(db);
+  final syncOutbox = ref.watch(syncOutboxRepositoryProvider);
+  return CategoryRepository(db, syncOutbox);
 });
 
 final budgetRepositoryProvider = Provider<BudgetRepository>((ref) {
@@ -50,7 +60,8 @@ final loanRepositoryProvider = Provider<LoanRepository>((ref) {
 
 final goalRepositoryProvider = Provider<GoalRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  return GoalRepository(db);
+  final txRepo = ref.watch(transactionRepositoryProvider);
+  return GoalRepository(db, txRepo);
 });
 
 final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
@@ -61,7 +72,16 @@ final settingsRepositoryProvider = Provider<SettingsRepository>((ref) {
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
-  return AuthRepository(db);
+  final sessionTokens = ref.watch(sessionTokenStorageProvider);
+  return AuthRepository(db, sessionTokenStorage: sessionTokens);
+});
+
+final sessionTokenStorageProvider = Provider<SessionTokenStorage>((ref) {
+  return const SecureSessionTokenStorage();
+});
+
+final backendSessionStorageProvider = Provider<BackendSessionStorage>((ref) {
+  return const SecureBackendSessionStorage();
 });
 
 final attachmentRepositoryProvider = Provider<AttachmentRepository>((ref) {
@@ -73,4 +93,3 @@ final investmentRepositoryProvider = Provider<InvestmentRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
   return InvestmentRepository(db);
 });
-

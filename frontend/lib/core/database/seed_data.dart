@@ -1,10 +1,5 @@
-import 'package:uuid/uuid.dart';
-import '../services/crypto_utils.dart';
-
 class SeedData {
   SeedData._();
-
-  static const _uuid = Uuid();
 
   static final List<Map<String, dynamic>> defaultCategories = [
     // Income Categories
@@ -172,7 +167,8 @@ class SeedData {
 
   static Map<String, dynamic> getDefaultDemoUser() {
     const salt = 's4lt_d3m0_2026';
-    final hash = CryptoUtils.hashPassword('demo123', salt);
+    const hash =
+        'pbkdf2_sha256\$600000\$bc8f9c6277843451e542466451977aa025544c8a2ff3c9ad7e9148107fdbcc49';
     final now = DateTime.now().toIso8601String();
     return {
       'id': 'usr_demo_primary',

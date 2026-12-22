@@ -72,12 +72,18 @@ class LoanNotifier extends Notifier<LoanState> {
     }
   }
 
+  Future<void> updateLoan(Loan loan) async {
+    await _repository.updateLoan(loan);
+    await loadLoans();
+  }
+
   Future<void> recordRepayment({
     required Loan loan,
     required double paymentAmount,
     required String paymentAccountId,
     double interestAmount = 0.0,
     String? note,
+    String? idempotencyKey,
   }) async {
     await _repository.recordLoanRepayment(
       loan: loan,
@@ -85,6 +91,7 @@ class LoanNotifier extends Notifier<LoanState> {
       paymentAccountId: paymentAccountId,
       interestAmount: interestAmount,
       note: note,
+      idempotencyKey: idempotencyKey,
     );
     await loadLoans();
     await ref.read(accountProvider.notifier).loadAccounts();

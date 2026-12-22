@@ -1,17 +1,11 @@
 package com.personalfinance.features.users.repository;
 
-import com.personalfinance.features.users.entity.User;
-
+import com.personalfinance.features.users.entity.UserEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.stereotype.Repository;
-
 import java.util.Optional;
 
-@Repository
-public interface UserRepository
-        extends JpaRepository<User, Long> {
-
-    Optional<User> findByEmail(String email);
-
-    boolean existsByEmail(String email);
+public interface UserRepository extends JpaRepository<UserEntity, String> {
+    Optional<UserEntity> findByEmailIgnoreCaseAndDeletedAtIsNull(String email);
+    boolean existsByEmailIgnoreCase(String email);
+    Optional<UserEntity> findByIdAndDeletedAtIsNull(String id);
 }

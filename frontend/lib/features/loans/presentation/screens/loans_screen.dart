@@ -118,7 +118,29 @@ class LoansScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 8),
 
-          if (loans.isEmpty)
+          if (loanState.isLoading && loans.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(32),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (loanState.error != null && loans.isEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  children: [
+                    Text('Could not load loans: ${loanState.error}'),
+                    const SizedBox(height: 12),
+                    ElevatedButton.icon(
+                      onPressed: () => ref.read(loanProvider.notifier).loadLoans(),
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (loans.isEmpty)
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(32),
@@ -345,8 +367,34 @@ class LoansScreen extends ConsumerWidget {
                 IconButton(
                   icon: const Icon(Icons.delete_outline, size: 18, color: Colors.grey),
                   tooltip: 'Delete Record',
-                  onPressed: () {
-                    ref.read(loanProvider.notifier).deleteLoan(loan.id);
+                  onPressed: () async {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (dialogContext) => AlertDialog(
+                        title: const Text('Delete loan record?'),
+                        content: const Text('Records with repayment or disbursement history cannot be deleted.'),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialogContext, false),
+                            child: const Text('Cancel'),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialogContext, true),
+                            child: const Text('Delete'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed != true || !context.mounted) return;
+                    try {
+                      await ref.read(loanProvider.notifier).deleteLoan(loan.id);
+                    } catch (error) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Could not delete loan: $error')),
+                        );
+                      }
+                    }
                   },
                 ),
               ],

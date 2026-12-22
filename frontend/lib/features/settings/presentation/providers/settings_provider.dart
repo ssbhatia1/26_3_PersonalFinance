@@ -14,6 +14,20 @@ import '../../../transactions/presentation/providers/transaction_provider.dart';
 class SettingsState {
   final String currency;
   final ThemeMode themeMode;
+  final String dateFormat;
+  final String numberFormat;
+  final String language;
+  final int firstDayOfWeek;
+  final int financialYearStartMonth;
+  final String dashboardView;
+  final String transactionView;
+  final String transactionSort;
+  final int decimalPrecision;
+  final bool hideAmounts;
+  final bool confirmDestructiveActions;
+  final bool autoBackupEnabled;
+  final String backupFrequency;
+  final int backupRetentionDays;
   final bool isExporting;
   final String? lastExportPath;
   final String? exportMessage;
@@ -21,6 +35,20 @@ class SettingsState {
   const SettingsState({
     this.currency = '₹',
     this.themeMode = ThemeMode.light,
+    this.dateFormat = 'dd/MM/yyyy',
+    this.numberFormat = 'decimal',
+    this.language = 'en',
+    this.firstDayOfWeek = 1,
+    this.financialYearStartMonth = 1,
+    this.dashboardView = 'overview',
+    this.transactionView = 'list',
+    this.transactionSort = 'date_desc',
+    this.decimalPrecision = 2,
+    this.hideAmounts = false,
+    this.confirmDestructiveActions = true,
+    this.autoBackupEnabled = false,
+    this.backupFrequency = 'manual',
+    this.backupRetentionDays = 5,
     this.isExporting = false,
     this.lastExportPath,
     this.exportMessage,
@@ -29,6 +57,20 @@ class SettingsState {
   SettingsState copyWith({
     String? currency,
     ThemeMode? themeMode,
+    String? dateFormat,
+    String? numberFormat,
+    String? language,
+    int? firstDayOfWeek,
+    int? financialYearStartMonth,
+    String? dashboardView,
+    String? transactionView,
+    String? transactionSort,
+    int? decimalPrecision,
+    bool? hideAmounts,
+    bool? confirmDestructiveActions,
+    bool? autoBackupEnabled,
+    String? backupFrequency,
+    int? backupRetentionDays,
     bool? isExporting,
     String? lastExportPath,
     String? exportMessage,
@@ -37,6 +79,20 @@ class SettingsState {
     return SettingsState(
       currency: currency ?? this.currency,
       themeMode: themeMode ?? this.themeMode,
+      dateFormat: dateFormat ?? this.dateFormat,
+      numberFormat: numberFormat ?? this.numberFormat,
+      language: language ?? this.language,
+      firstDayOfWeek: firstDayOfWeek ?? this.firstDayOfWeek,
+      financialYearStartMonth: financialYearStartMonth ?? this.financialYearStartMonth,
+      dashboardView: dashboardView ?? this.dashboardView,
+      transactionView: transactionView ?? this.transactionView,
+      transactionSort: transactionSort ?? this.transactionSort,
+      decimalPrecision: decimalPrecision ?? this.decimalPrecision,
+      hideAmounts: hideAmounts ?? this.hideAmounts,
+      confirmDestructiveActions: confirmDestructiveActions ?? this.confirmDestructiveActions,
+      autoBackupEnabled: autoBackupEnabled ?? this.autoBackupEnabled,
+      backupFrequency: backupFrequency ?? this.backupFrequency,
+      backupRetentionDays: backupRetentionDays ?? this.backupRetentionDays,
       isExporting: isExporting ?? this.isExporting,
       lastExportPath: clearLastExportPath ? null : (lastExportPath ?? this.lastExportPath),
       exportMessage: exportMessage ?? this.exportMessage,
@@ -75,6 +131,20 @@ class SettingsNotifier extends Notifier<SettingsState> {
       state = state.copyWith(
         currency: curr,
         themeMode: tm,
+        dateFormat: await repo.getSetting('date_format', defaultValue: 'dd/MM/yyyy'),
+        numberFormat: await repo.getSetting('number_format', defaultValue: 'decimal'),
+        language: await repo.getSetting('language', defaultValue: 'en'),
+        firstDayOfWeek: int.tryParse(await repo.getSetting('first_day_of_week', defaultValue: '1')) ?? 1,
+        financialYearStartMonth: int.tryParse(await repo.getSetting('financial_year_start_month', defaultValue: '1')) ?? 1,
+        dashboardView: await repo.getSetting('dashboard_view', defaultValue: 'overview'),
+        transactionView: await repo.getSetting('transaction_view', defaultValue: 'list'),
+        transactionSort: await repo.getSetting('transaction_sort', defaultValue: 'date_desc'),
+        decimalPrecision: int.tryParse(await repo.getSetting('decimal_precision', defaultValue: '2')) ?? 2,
+        hideAmounts: (await repo.getSetting('hide_amounts', defaultValue: 'false')) == 'true',
+        confirmDestructiveActions: (await repo.getSetting('confirm_destructive_actions', defaultValue: 'true')) != 'false',
+        autoBackupEnabled: (await repo.getSetting('auto_backup_enabled', defaultValue: 'false')) == 'true',
+        backupFrequency: await repo.getSetting('backup_frequency', defaultValue: 'manual'),
+        backupRetentionDays: int.tryParse(await repo.getSetting('backup_retention_days', defaultValue: '5')) ?? 5,
       );
     } catch (_) {
       // Ignored if provider is disposed during test lifecycle
@@ -82,6 +152,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> setCurrency(String symbol) async {
+    if (!{'₹', r'$', '€', '£', '¥'}.contains(symbol)) {
+      throw ArgumentError('Unsupported display currency');
+    }
     await _repo.setSetting('currency', symbol);
     state = state.copyWith(currency: symbol);
   }
@@ -90,6 +163,27 @@ class SettingsNotifier extends Notifier<SettingsState> {
     final val = mode == ThemeMode.dark ? 'dark' : (mode == ThemeMode.light ? 'light' : 'system');
     await _repo.setSetting('theme_mode', val);
     state = state.copyWith(themeMode: mode);
+  }
+
+  Future<void> setDateFormat(String value) => _setValidated('date_format', value, {'dd/MM/yyyy', 'MM/dd/yyyy', 'yyyy-MM-dd'}, (v) => state.copyWith(dateFormat: v));
+  Future<void> setNumberFormat(String value) => _setValidated('number_format', value, {'decimal', 'grouped'}, (v) => state.copyWith(numberFormat: v));
+  Future<void> setLanguage(String value) => _setValidated('language', value, {'en'}, (v) => state.copyWith(language: v));
+  Future<void> setFirstDayOfWeek(int value) async { if (value < 1 || value > 7) throw ArgumentError('First day must be between 1 and 7'); await _repo.setSetting('first_day_of_week', '$value'); state = state.copyWith(firstDayOfWeek: value); }
+  Future<void> setFinancialYearStartMonth(int value) async { if (value < 1 || value > 12) throw ArgumentError('Month must be between 1 and 12'); await _repo.setSetting('financial_year_start_month', '$value'); state = state.copyWith(financialYearStartMonth: value); }
+  Future<void> setDashboardView(String value) => _setValidated('dashboard_view', value, {'overview', 'cash_flow'}, (v) => state.copyWith(dashboardView: v));
+  Future<void> setTransactionView(String value) => _setValidated('transaction_view', value, {'list', 'calendar'}, (v) => state.copyWith(transactionView: v));
+  Future<void> setTransactionSort(String value) => _setValidated('transaction_sort', value, {'date_desc', 'date_asc', 'amount_desc', 'amount_asc'}, (v) => state.copyWith(transactionSort: v));
+  Future<void> setDecimalPrecision(int value) async { if (value < 0 || value > 6) throw ArgumentError('Precision must be between 0 and 6'); await _repo.setSetting('decimal_precision', '$value'); state = state.copyWith(decimalPrecision: value); }
+  Future<void> setHideAmounts(bool value) async { await _repo.setSetting('hide_amounts', '$value'); state = state.copyWith(hideAmounts: value); }
+  Future<void> setConfirmDestructiveActions(bool value) async { await _repo.setSetting('confirm_destructive_actions', '$value'); state = state.copyWith(confirmDestructiveActions: value); }
+  Future<void> setAutoBackupEnabled(bool value) async { await _repo.setSetting('auto_backup_enabled', '$value'); state = state.copyWith(autoBackupEnabled: value); }
+  Future<void> setBackupFrequency(String value) => _setValidated('backup_frequency', value, {'manual', 'daily', 'weekly'}, (v) => state.copyWith(backupFrequency: v));
+  Future<void> setBackupRetentionDays(int value) async { if (value < 1 || value > 100) throw ArgumentError('Retention must be between 1 and 100'); await _repo.setSetting('backup_retention_days', '$value'); state = state.copyWith(backupRetentionDays: value); }
+
+  Future<void> _setValidated(String key, String value, Set<String> allowed, SettingsState Function(String) update) async {
+    if (!allowed.contains(value)) throw ArgumentError('Unsupported value for $key');
+    await _repo.setSetting(key, value);
+    state = update(value);
   }
 
   /// Exports transactions to CSV string
@@ -150,7 +244,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
     state = state.copyWith(isExporting: true, exportMessage: null);
     try {
       final jsonContent = await _repo.exportFullBackupJson();
-      final dateStr = DateFormat('yyyyMMdd_HHmm').format(DateTime.now());
+      final dateStr = DateFormat('yyyyMMdd_HHmmss_SSS').format(DateTime.now());
       final fileName = 'personal_finance_backup_$dateStr.json';
 
       final savedPath = await _repo.saveToFile(

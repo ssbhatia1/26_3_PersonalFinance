@@ -132,6 +132,20 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       final bytes = await picked.readAsBytes();
       final content = utf8.decode(bytes);
 
+      if (!context.mounted) return;
+      final shouldProceed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Restore local backup?'),
+          content: Text('The selected backup will merge into this device and update records with matching IDs.\n\nFile: ${picked.name}'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Restore')),
+          ],
+        ),
+      );
+      if (shouldProceed != true) return;
+
       final counts = await ref.read(settingsProvider.notifier).importBackupJson(content);
 
       // If the backup contains a restored user, populate username

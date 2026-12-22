@@ -5,18 +5,18 @@
 | **Document ID** | ARC-002 |
 | **Project** | Personal Finance Management System (`personal_finance`) |
 | **Repository** | `26_3_PersonalFinance` (Branch: `trupti`) |
-| **Architecture Style** | Local-First Layered Flutter Architecture (Riverpod + SQLite) |
-| **Remote Backend** | **Not Implemented** (Zero HTTP clients or backend services in codebase) |
+| **Architecture Style** | Local-First Flutter + Spring Boot/PostgreSQL Sync |
+| **Remote Backend** | Partially Implemented (auth/profile/device/audit APIs and PostgreSQL schema; financial sync handlers/client coordinator are missing) |
 | **Visual Diagrams** | [APPLICATION_ARCHITECTURE.mmd](diagrams/APPLICATION_ARCHITECTURE.mmd) · [APPLICATION_ARCHITECTURE.svg](diagrams/APPLICATION_ARCHITECTURE.svg) |
 
 ---
 
 ## 1. Architecture Overview
 
-`personal_finance` (`1.0.0+1`) is an offline-first personal finance application built in **Flutter/Dart** using **Riverpod v3** (`flutter_riverpod`) for state management and **SQLite** (`sqflite` / `sqflite_common_ffi`) for on-device relational persistence.
+`personal_finance` (`1.0.0+1`) is an offline-first personal finance application built in **Flutter/Dart** using **Riverpod v3** (`flutter_riverpod`) for state management and **SQLite** (`sqflite` / `sqflite_common_ffi`) for on-device relational persistence. The required connected mode synchronizes local data with a **Spring Boot** backend and **PostgreSQL**; sync is not yet functional end to end.
 
 - All financial workflows—accounts, transactions, transfers, budgets, recurring payments, loans, investments, goals, reports, and CSV/JSON/PDF exports—execute locally without internet connectivity.
-- **No Spring Boot backend, REST API, cloud database, or bank aggregation integration exists** in the repository. Optional multi-device cloud synchronization is documented strictly as a planned future extension.
+- The repository includes backend authentication/profile/device/audit APIs and PostgreSQL schemas. Financial sync APIs and the Flutter sync client remain unimplemented; see [Offline Synchronization](06_Offline_Synchronization_Documentation.md) for the required integration work.
 
 ### Color Legend Used Across Visuals
 
@@ -52,10 +52,10 @@ flowchart TD
     State --> Repos["Repository Layer (lib/data/repositories/ - 11 Files)"]:::db
     Repos --> Models["Domain Models (lib/data/models/ - 17 Files)"]:::app
     Repos --> AppDB["AppDatabase & DatabaseTables (lib/core/database/)"]:::db
-    AppDB --> SQLite[("SQLite v9 (17 Tables)")]:::db
+    AppDB --> SQLite[("SQLite v11 (21 Tables, including sync account links and outbox/state)")]:::db
     Repos --> Prefs[("SharedPreferences (Session Token)")]:::db
     Repos --> FS[("Local File System (Attachments, CSV, JSON, PDF)")]:::db
-    Repos -.->|"PLANNED"| FutureSync["Optional Cloud Sync API (NOT IMPLEMENTED)"]:::planned
+    Repos -.->|"REQUIRED, NOT IMPLEMENTED"| FutureSync["Sync Coordinator → Backend API → PostgreSQL"]:::planned
 ```
 
 ---
@@ -75,14 +75,15 @@ flowchart LR
     FFI --> PathRes["_getDatabasePath(): Portable (.portable / data/) or Documents"]:::db
     Native --> PathRes
     PathRes --> Config["onConfigure: PRAGMA foreign_keys = ON"]:::cfg
-    Config --> Schema["17 Tables + 20 Indexes + SeedData"]:::db
+    Config --> Schema["21 Tables + Indexes + SeedData"]:::db
 
-    subgraph Domains["17 SQLite Tables by Functional Domain"]
+    subgraph Domains["SQLite Tables by Functional Domain"]
         ID["Identity: users, user_sessions, sensitive_tokens"]:::db
         CoreLedg["Ledger: accounts, categories, transactions, account_adjustments, attachments"]:::db
         Planning["Planning: budgets, recurring_transactions, payment_records, financial_goals"]:::db
         Portfolio["Obligations & Assets: loans, loan_repayments, investments"]:::db
         Sys["System: audit_logs, settings"]:::db
+        Sync["Synchronization: devices, sync_outbox, sync_state"]:::db
     end
 
     Schema --> Domains

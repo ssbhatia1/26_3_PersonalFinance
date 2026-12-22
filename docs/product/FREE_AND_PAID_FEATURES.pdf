@@ -1,0 +1,244 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 2 /Kids [6 0 R 8 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Length 5796 >>
+stream
+0.10 0.28 0.40 rg
+BT /F2 20 Tf 48 732 Td (Personal Finance Free and Paid Features) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 703 Td (Document type: Product proposal) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 689 Td (Status: Proposed tiers; no subscription or entitlement system is implemented) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 675 Td (Product principle: Keep essential money management local-first and usable offline) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 657 Td (This checklist proposes a free plan and a paid plan for the Personal Finance project. It reflects the) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 645 Td (repository's current product direction and separates features already present in the app from future) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 633 Td (premium ideas. It does not claim that planned features are available today.) Tj ET
+0.10 0.28 0.40 rg
+BT /F2 14 Tf 48 610 Td (Free version - Personal Finance Essentials) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 587 Td (The free version should remain useful without a cloud subscription. Core records stay on the user's) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 575 Td (device and everyday finance workflows continue offline.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 557 Td (-  [x] 1. Dashboard and net worth - View account totals, liabilities, income and expense) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 545 Td (summaries, and current financial overview cards. Available locally.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 531 Td (-  [x] 2. Accounts and balances - Track cash, bank, card, loan, and investment accounts; adjust) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 519 Td (and review balances. Available locally.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 505 Td (-  [x] 3. Transactions - Record income, expenses, transfers, and adjustments; search and filter) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 493 Td (transaction history. Available locally.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 479 Td (-  [x] 4. Categories - Use built-in income, expense, and transfer categories and create custom) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 467 Td (categories. Available locally.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 453 Td (-  [x] 5. Budgets - Set category and overall spending limits and review progress. Available) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 441 Td (locally; user isolation needs correction before a production release.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 427 Td (-  [x] 6. Recurring transactions - Set repeating income and expenses, review due items, and record) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 415 Td (payment activity. Available locally; background execution and some data-isolation controls are) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 403 Td (  incomplete.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 389 Td (-  [x] 7. Loans and repayments - Track borrowed and lent balances, repayment dates, and) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 377 Td (principal/interest splits. Available locally; repayment atomicity needs improvement.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 363 Td (-  [x] 8. Savings goals - Set targets, follow milestones, and connect contributions to account) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 351 Td (activity. Available locally; isolation and backup issues need correction.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 337 Td (-  [x] 9. Investment tracking - Track supported investment types, value changes, returns, and) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 325 Td (maturity information. Available locally.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 311 Td (-  [x] 10. Attachments - Attach and preview local files with transaction records. Available) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 299 Td (locally; attachments are not included in current JSON backups.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 285 Td (-  [x] 11. Standard reports - Review existing charts and summaries for spending, cash flow,) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 273 Td (budgets, goals, and investments. Available locally; report isolation and pagination need) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 261 Td (  correction.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 247 Td (-  [x] 12. Export and personal backup tools - Use existing PDF statements, CSV tools, and JSON) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 235 Td (backup/restore. Available locally; backup security and restore correctness need work before) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 223 Td (production use.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 209 Td (-  [x] 13. Offline use - Continue using core finance workflows from the local database without a) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 197 Td (network connection. Available locally.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 183 Td (-  [x] 14. Appearance and profile settings - Use the existing themes, profile, and preferences.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 171 Td (Available locally; local authentication has security work remaining.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 153 Td (The checked items above indicate that related functionality exists in the current codebase. They do not) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 141 Td (indicate that each feature has passed a production readiness review.) Tj ET
+0.10 0.28 0.40 rg
+BT /F2 14 Tf 48 118 Td (Paid version - Personal Finance Plus) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 95 Td (The paid version should add convenience, automation, and optional connected services. These are proposed) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 83 Td (premium features and are not implemented today.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 65 Td (-  [ ] 15. Optional multi-device sync - Securely sync selected records across a user's devices,) Tj ET
+0.55 0.62 0.68 RG 48 43 m 564 43 l S
+0.35 0.40 0.45 rg BT /F1 8 Tf 48 29 Td (Product proposal  |  Page 1 of 2) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 6339 >>
+stream
+0.12 0.16 0.21 rg
+BT /F2 8 Tf 48 758 Td (PERSONAL FINANCE  |  FREE AND PAID FEATURES) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 730 Td (with conflict handling and a clear sync status. Keep local-only mode available.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 716 Td (-  [ ] 16. Encrypted cloud backup and restore - Schedule backups, retain restore points, and let) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 704 Td (the user choose what is backed up. Never include credentials or private keys in exports.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 690 Td (-  [ ] 17. Advanced reports - Build custom date, account, category, and comparison reports; save) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 678 Td (report views and export them on a schedule.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 664 Td (-  [ ] 18. Bank statement import and reconciliation - Import supported statement formats, preview) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 652 Td (matches, identify duplicates, and let the user confirm changes before posting.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 638 Td (-  [ ] 19. Receipt capture and extraction - Capture a receipt and suggest merchant, date, and) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 626 Td (amount for user review before saving.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 612 Td (-  [ ] 20. Categorization rules and spending alerts - Create user-defined rules, recurring-bill) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 600 Td (reminders, and configurable threshold alerts.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 586 Td (-  [ ] 21. Multi-currency conversion - Show account currencies consistently and provide) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 574 Td (conversions using a disclosed exchange-rate source and timestamp.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 560 Td (-  [ ] 22. Scheduled device notifications - Deliver recurring payment, bill, and budget alerts) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 548 Td (when the app is not open, subject to device permissions.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 534 Td (-  [ ] 23. Household sharing - Share selected accounts, budgets, or goals with named household) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 522 Td (members and explicit role-based access.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 508 Td (-  [ ] 24. Advanced planning tools - Add scenario comparisons for cash flow, savings goals, loan) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 496 Td (payoff, and investment performance without changing recorded balances.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 482 Td (-  [ ] 25. Connected financial services - Offer supported bank data connections or integrations) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 470 Td (only where available, with explicit consent and an easy disconnect path.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 456 Td (-  [ ] 26. Premium support - Provide a defined support channel and response expectations for) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 444 Td (subscription customers.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 426 Td (Premium features should enhance workflows rather than unlock basic access to a user's own records.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 414 Td (Prices, storage limits, supported institutions, and service regions are undecided and should be set only) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 402 Td (after implementation and operating costs are known.) Tj ET
+0.10 0.28 0.40 rg
+BT /F2 14 Tf 48 379 Td (Rules for both plans) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 356 Td (-  Privacy and safety are not paid upgrades. Authentication, authorization, tenant isolation,) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 344 Td (secure storage, and essential audit records must protect every user on every plan.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 330 Td (-  Keep the core local-first. Users must be able to record and review their finances offline. Paid) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 318 Td (online features remain optional.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 304 Td (-  Do not hold a user's data hostage. Keep basic export and access to existing records available) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 292 Td (if a subscription expires or is cancelled.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 278 Td (-  Do not remove or hide financial history on downgrade. Existing data remains readable and) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 266 Td (exportable; explain any premium-only create or automation limits before downgrade.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 252 Td (-  Make sharing opt-in. Household access must have explicit grants, revocation, and clear) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 240 Td (visibility into what is shared.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 226 Td (-  Be transparent about automation. Imported, extracted, categorized, or converted values require) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 214 Td (a clear source and user review where they can affect the ledger.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 200 Td (-  Avoid unapproved limits. Account, transaction, attachment, sync, or retention limits need) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 188 Td (product approval and must not interrupt access to historical records.) Tj ET
+0.10 0.28 0.40 rg
+BT /F2 14 Tf 48 165 Td (Readiness before offering paid services) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 142 Td (The repository's audit documents unresolved concerns in user-data isolation, local authentication, backup) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 130 Td (contents, restore behavior, and some financial mutation workflows. These concerns affect the product as a) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 118 Td (whole and must be addressed before cloud sync, household sharing, or paid backup is offered. The) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 106 Td (subscription UI, payment processing, entitlements, cloud sync service, encrypted backup service, and) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 94 Td (premium feature gates are not currently implemented.) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 76 Td (No prices or launch commitments are made by this proposal. The free and paid split should be revisited) Tj ET
+0.12 0.16 0.21 rg
+BT /F1 9 Tf 48 64 Td (after security remediation, feature implementation, and product review.) Tj ET
+0.55 0.62 0.68 RG 48 43 m 564 43 l S
+0.35 0.40 0.45 rg BT /F1 8 Tf 48 29 Td (Product proposal  |  Page 2 of 2) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000224 00000 n 
+0000000326 00000 n 
+0000006174 00000 n 
+0000006310 00000 n 
+0000012701 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+12837
+%%EOF

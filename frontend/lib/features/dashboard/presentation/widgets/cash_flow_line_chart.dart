@@ -77,8 +77,8 @@ class CashFlowLineChart extends StatelessWidget {
         }).toList();
       }
 
-      final inc = ptTxs.where((t) => t.isIncome).fold(0.0, (s, t) => s + t.amount);
-      final exp = ptTxs.where((t) => t.isExpense).fold(0.0, (s, t) => s + t.amount);
+      final inc = ptTxs.where((t) => t.isIncome || t.isRefund).fold(0.0, (s, t) => s + t.amount);
+      final exp = ptTxs.where((t) => t.isExpense || t.isReversal).fold(0.0, (s, t) => s + t.amount);
 
       incomeSpots.add(FlSpot(i.toDouble(), inc));
       expenseSpots.add(FlSpot(i.toDouble(), exp));
@@ -106,7 +106,7 @@ class CashFlowLineChart extends StatelessWidget {
               Icon(Icons.timeline_rounded, size: 40, color: Colors.grey),
               SizedBox(height: 10),
               Text(
-                'No cash flow activity in selected timeframe',
+                'No cash flow activity in past 7 active days',
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.grey),
               ),
               SizedBox(height: 4),

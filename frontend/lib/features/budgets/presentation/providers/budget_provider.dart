@@ -174,6 +174,8 @@ class BudgetState {
 class BudgetNotifier extends Notifier<BudgetState> {
   BudgetRepository get _repository => ref.read(budgetRepositoryProvider);
   final _uuid = const Uuid();
+  Future<void>? _loadInFlight;
+  bool _reloadRequested = false;
 
   @override
   BudgetState build() {
@@ -185,25 +187,50 @@ class BudgetNotifier extends Notifier<BudgetState> {
     });
 
     Future.microtask(loadBudgets);
-    return BudgetState(selectedMonth: DateTime.now());
+    return BudgetState(selectedMonth: DateTime.now(), isLoading: true);
   }
 
   void reset() {
     state = BudgetState(selectedMonth: DateTime.now());
   }
 
-  Future<void> loadBudgets() async {
-    state = state.copyWith(isLoading: true, error: null);
-    try {
-      // Auto-renew recurring budgets if any exist for this period
-      await _repository.checkAndRenewRecurringBudgets(state.selectedMonth);
-      final list = await _repository.getBudgetsForMonth(state.selectedMonth);
-      if (!ref.mounted) return;
-      state = state.copyWith(budgets: list, isLoading: false);
-    } catch (e) {
-      if (!ref.mounted) return;
-      state = state.copyWith(isLoading: false, error: e.toString());
+  Future<void> loadBudgets() {
+    final inFlight = _loadInFlight;
+    if (inFlight != null) {
+      // The transaction listener can request a refresh while the initial
+      // dashboard refresh is running. Coalesce those requests into one
+      // follow-up read instead of querying SQLite concurrently.
+      _reloadRequested = true;
+      return inFlight;
     }
+
+    final operation = Future<void>.microtask(_loadBudgetsUntilCurrent);
+    _loadInFlight = operation;
+    return operation.whenComplete(() {
+      if (identical(_loadInFlight, operation)) {
+        _loadInFlight = null;
+      }
+    });
+  }
+
+  Future<void> _loadBudgetsUntilCurrent() async {
+    do {
+      _reloadRequested = false;
+      final month = state.selectedMonth;
+      state = state.copyWith(isLoading: true, error: null);
+      try {
+        // Auto-renew recurring budgets if any exist for this period.
+        await _repository.checkAndRenewRecurringBudgets(month);
+        final list = await _repository.getBudgetsForMonth(month);
+        if (!ref.mounted) return;
+        if (state.selectedMonth == month) {
+          state = state.copyWith(budgets: list, isLoading: false);
+        }
+      } catch (e) {
+        if (!ref.mounted) return;
+        state = state.copyWith(isLoading: false, error: e.toString());
+      }
+    } while (_reloadRequested && ref.mounted);
   }
 
   void changeMonth(DateTime month) {

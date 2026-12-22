@@ -20,6 +20,7 @@ class LoanFormDialog extends ConsumerStatefulWidget {
 class _LoanFormDialogState extends ConsumerState<LoanFormDialog> {
   final _formKey = GlobalKey<FormState>();
   final _uuid = const Uuid();
+  late final String _newLoanId = _uuid.v4();
 
   late TextEditingController _nameController;
   late TextEditingController _principalController;
@@ -32,6 +33,7 @@ class _LoanFormDialogState extends ConsumerState<LoanFormDialog> {
   bool _isFlexibleInterest = false;
   bool _createRecurringSchedule = false;
   bool _disburseToAccount = true;
+  bool _isSaving = false;
 
   @override
   void initState() {
@@ -73,54 +75,85 @@ class _LoanFormDialogState extends ConsumerState<LoanFormDialog> {
     final emi = double.tryParse(_emiController.text.trim()) ?? 0.0;
 
     if (principal <= 0) return;
+    if (_isSaving) return;
+    setState(() => _isSaving = true);
 
-    if (widget.loanToEdit != null) {
-      final updated = widget.loanToEdit!.copyWith(
-        accountId: _accountId!,
-        borrowerLenderName: name,
-        loanType: _loanType,
-        principal: principal,
-        interestRate: interest,
-        isFlexibleInterest: _isFlexibleInterest,
-        termMonths: term,
-        emiAmount: emi,
-      );
-      await ref.read(loanProvider.notifier).createLoan(updated);
-    } else {
-      final newLoan = Loan(
-        id: _uuid.v4(),
-        accountId: _accountId!,
-        borrowerLenderName: name,
-        loanType: _loanType,
-        principal: principal,
-        interestRate: interest,
-        isFlexibleInterest: _isFlexibleInterest,
-        termMonths: term,
-        outstandingBalance: principal,
-        startDate: DateTime.now(),
-        emiAmount: emi,
-      );
-      await ref.read(loanProvider.notifier).createLoan(newLoan, disburseToAccount: _disburseToAccount);
+    var loanSaved = false;
+    try {
+      if (widget.loanToEdit != null) {
+        final updated = widget.loanToEdit!.copyWith(
+          borrowerLenderName: name,
+          interestRate: interest,
+          isFlexibleInterest: _isFlexibleInterest,
+          termMonths: term,
+          emiAmount: emi,
+        );
+        await ref.read(loanProvider.notifier).updateLoan(updated);
+      } else {
+        final newLoan = Loan(
+          id: _newLoanId,
+          accountId: _accountId!,
+          borrowerLenderName: name,
+          loanType: _loanType,
+          principal: principal,
+          interestRate: interest,
+          isFlexibleInterest: _isFlexibleInterest,
+          termMonths: term,
+          outstandingBalance: principal,
+          startDate: DateTime.now(),
+          emiAmount: emi,
+        );
+        await ref.read(loanProvider.notifier).createLoan(newLoan, disburseToAccount: _disburseToAccount);
+      }
+      loanSaved = true;
+
+      if (_createRecurringSchedule && emi > 0) {
+        final now = DateTime.now();
+        final recurring = RecurringTransaction(
+          id: _uuid.v4(),
+          title: 'EMI: $name',
+          sourceAccountId: _accountId!,
+          type: _loanType == 'borrowed' ? 'expense' : 'income',
+          categoryId: _loanType == 'borrowed' ? 'cat_exp_emi' : 'cat_inc_other',
+          amount: emi,
+          frequency: 'monthly',
+          startDate: now,
+          nextExecutionDate: _nextMonthlyDate(now),
+          isActive: true,
+        );
+        await ref.read(recurringProvider.notifier).createRecurring(recurring);
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(loanSaved
+              ? 'Loan saved, but the recurring schedule failed: $error'
+              : 'Could not save loan: $error'),
+        ));
+        setState(() => _isSaving = false);
+      }
+      return;
     }
 
-    if (_createRecurringSchedule && emi > 0) {
-      final now = DateTime.now();
-      final recurring = RecurringTransaction(
-        id: _uuid.v4(),
-        title: 'EMI: $name',
-        sourceAccountId: _accountId!,
-        type: _loanType == 'borrowed' ? 'expense' : 'income',
-        categoryId: _loanType == 'borrowed' ? 'cat_exp_emi' : 'cat_inc_other',
-        amount: emi,
-        frequency: 'monthly',
-        startDate: now,
-        nextExecutionDate: now.add(const Duration(days: 30)),
-        isActive: true,
-      );
-      await ref.read(recurringProvider.notifier).createRecurring(recurring);
+    if (mounted) {
+      setState(() => _isSaving = false);
+      Navigator.pop(context);
     }
+  }
 
-    if (mounted) Navigator.pop(context);
+  DateTime _nextMonthlyDate(DateTime date) {
+    final nextMonth = DateTime(date.year, date.month + 1, 1);
+    final day = date.day
+        .clamp(1, DateUtils.getDaysInMonth(nextMonth.year, nextMonth.month))
+        .toInt();
+    return DateTime(
+      nextMonth.year,
+      nextMonth.month,
+      day,
+      date.hour,
+      date.minute,
+      date.second,
+    );
   }
 
   @override
@@ -156,7 +189,7 @@ class _LoanFormDialogState extends ConsumerState<LoanFormDialog> {
                       DropdownMenuItem(value: 'borrowed', child: Text('Borrowed Money (Liability / Debt)')),
                       DropdownMenuItem(value: 'lent', child: Text('Lent to Others (Receivable / Asset)')),
                     ],
-                    onChanged: (v) {
+                    onChanged: isEditing ? null : (v) {
                       if (v != null) setState(() => _loanType = v);
                     },
                   ),
@@ -167,7 +200,11 @@ class _LoanFormDialogState extends ConsumerState<LoanFormDialog> {
                       labelText: _loanType == 'borrowed' ? 'Lender / Bank Name *' : 'Borrower / Friend Name *',
                       hintText: _loanType == 'borrowed' ? 'e.g. HDFC Home Loan' : 'e.g. Alex',
                     ),
-                    validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                    validator: (v) => (v == null || v.trim().isEmpty)
+                        ? 'Required'
+                        : v.trim().length > 200
+                            ? 'Must be 200 characters or fewer'
+                            : null,
                   ),
                   const SizedBox(height: 14),
                   DropdownButtonFormField<String>(
@@ -176,7 +213,7 @@ class _LoanFormDialogState extends ConsumerState<LoanFormDialog> {
                         : (accounts.isNotEmpty ? accounts.first.id : null),
                     decoration: const InputDecoration(labelText: 'Linked Bank Account *'),
                     items: accounts.map((a) => DropdownMenuItem(value: a.id, child: Text(a.name))).toList(),
-                    onChanged: (v) => setState(() => _accountId = v),
+                    onChanged: isEditing ? null : (v) => setState(() => _accountId = v),
                   ),
                   const SizedBox(height: 10),
                   SwitchListTile(
@@ -196,9 +233,16 @@ class _LoanFormDialogState extends ConsumerState<LoanFormDialog> {
                       Expanded(
                         child: TextFormField(
                           controller: _principalController,
+                          readOnly: isEditing,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           decoration: const InputDecoration(labelText: 'Principal Amount *', hintText: '0.00'),
-                          validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                          validator: (v) {
+                            final amount = double.tryParse(v?.trim() ?? '');
+                            if (amount == null || !amount.isFinite || amount <= 0) {
+                              return 'Enter a valid amount greater than zero';
+                            }
+                            return null;
+                          },
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -211,6 +255,13 @@ class _LoanFormDialogState extends ConsumerState<LoanFormDialog> {
                             hintText: '8.5',
                             helperText: _isFlexibleInterest ? 'Variable benchmark rate' : null,
                           ),
+                          validator: (v) {
+                            final rate = double.tryParse(v?.trim() ?? '0');
+                            if (rate == null || !rate.isFinite || rate < 0 || rate > 999.999999) {
+                              return 'Enter a valid non-negative rate';
+                            }
+                            return null;
+                          },
                         ),
                       ),
                     ],
@@ -223,6 +274,10 @@ class _LoanFormDialogState extends ConsumerState<LoanFormDialog> {
                           controller: _termController,
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(labelText: 'Tenure (Months)', hintText: '12'),
+                          validator: (v) {
+                            final months = int.tryParse(v?.trim() ?? '');
+                            return months == null || months <= 0 ? 'Enter months greater than zero' : null;
+                          },
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -231,6 +286,12 @@ class _LoanFormDialogState extends ConsumerState<LoanFormDialog> {
                           controller: _emiController,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           decoration: const InputDecoration(labelText: 'Monthly EMI Amount', hintText: '0.00'),
+                          validator: (v) {
+                            final amount = double.tryParse(v?.trim() ?? '0');
+                            return amount == null || !amount.isFinite || amount < 0
+                                ? 'Enter zero or a positive EMI amount'
+                                : null;
+                          },
                         ),
                       ),
                     ],
@@ -277,7 +338,7 @@ class _LoanFormDialogState extends ConsumerState<LoanFormDialog> {
                       ),
                       const SizedBox(width: 12),
                       ElevatedButton(
-                        onPressed: _save,
+                        onPressed: _isSaving ? null : _save,
                         child: Text(isEditing ? 'Save' : 'Record Loan'),
                       ),
                     ],

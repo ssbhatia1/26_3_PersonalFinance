@@ -63,6 +63,17 @@ class AttachmentRepository {
     }).toList();
   }
 
+  /// Gets all locally stored attachments for the attachment-management screen.
+  Future<List<AttachmentModel>> getAllAttachments() async {
+    final db = await _dbManager.database;
+    final rows = await db.query(DatabaseTables.attachments, orderBy: 'uploaded_at DESC');
+    final attachmentsDir = await getAttachmentsDirectory();
+    return rows.map((r) {
+      final model = AttachmentModel.fromMap(r);
+      return model.copyWith(filePath: _resolveFullPath(model.filePath, attachmentsDir.path));
+    }).toList();
+  }
+
   /// Get attachment by ID
   Future<AttachmentModel?> getAttachmentById(String id) async {
     final db = await _dbManager.database;

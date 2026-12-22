@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme/app_colors.dart';
@@ -13,7 +16,14 @@ import '../../features/loans/presentation/screens/loans_screen.dart';
 import '../../features/recurring_transactions/presentation/screens/recurring_screen.dart';
 import '../../features/reports/presentation/screens/reports_screen.dart';
 import '../../features/settings/presentation/screens/settings_screen.dart';
+import '../../features/categories/presentation/screens/categories_screen.dart';
+import '../../features/notifications/presentation/screens/notification_center_screen.dart';
+import '../../features/backup_restore/presentation/screens/backup_restore_screen.dart';
+import '../../features/attachments/presentation/screens/attachments_screen.dart';
+import '../../features/synchronization/presentation/providers/sync_provider.dart';
+import '../../features/synchronization/presentation/screens/sync_status_screen.dart';
 import '../../features/authentication/presentation/providers/auth_provider.dart';
+import '../sync/sync_connectivity_monitor.dart';
 
 class ResponsiveScaffold extends ConsumerStatefulWidget {
   const ResponsiveScaffold({super.key});
@@ -24,6 +34,37 @@ class ResponsiveScaffold extends ConsumerStatefulWidget {
 
 class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
   int _selectedIndex = 0;
+  AppLifecycleListener? _lifecycleListener;
+  SyncConnectivityMonitor? _connectivityMonitor;
+
+  @override
+  void initState() {
+    super.initState();
+    final connectivity = Connectivity();
+    _connectivityMonitor = SyncConnectivityMonitor(
+      checkConnectivity: connectivity.checkConnectivity,
+      connectivityChanges: connectivity.onConnectivityChanged,
+      onAvailable: () async {
+        if (!mounted) return;
+        await ref.read(syncOverviewProvider.notifier).syncIfLinkedAndOnline();
+      },
+    )..start();
+    _lifecycleListener = AppLifecycleListener(
+      onResume: () {
+        if (!mounted) return;
+        unawaited(
+          ref.read(syncOverviewProvider.notifier).syncIfLinkedAndOnline(),
+        );
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener?.dispose();
+    unawaited(_connectivityMonitor?.dispose());
+    super.dispose();
+  }
 
   final List<Widget> _screens = const [
     DashboardScreen(),
@@ -36,6 +77,11 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
     GoalsScreen(),
     ReportsScreen(),
     SettingsScreen(),
+    CategoriesManagementScreen(),
+    NotificationCenterScreen(),
+    BackupRestoreScreen(),
+    AttachmentsScreen(),
+    SyncStatusScreen(),
   ];
 
   final List<NavigationDestination> _navDestinations = const [
@@ -108,6 +154,7 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
       NavigationRailDestination(icon: Icon(Icons.flag_outlined), selectedIcon: Icon(Icons.flag), label: Text('Goals')),
       NavigationRailDestination(icon: Icon(Icons.insights_outlined), selectedIcon: Icon(Icons.insights), label: Text('Reports')),
       NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Settings')),
+      NavigationRailDestination(icon: Icon(Icons.category_outlined), selectedIcon: Icon(Icons.category), label: Text('Categories')),
     ];
 
     final authState = ref.watch(authProvider);
@@ -307,6 +354,34 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
                   Navigator.pop(ctx);
                   setState(() => _selectedIndex = 9);
                 },
+              ),
+              ListTile(
+                leading: const Icon(Icons.category_outlined),
+                title: const Text('Categories'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 10);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.notifications_outlined),
+                title: const Text('Notifications & Alerts'),
+                onTap: () { Navigator.pop(ctx); setState(() => _selectedIndex = 11); },
+              ),
+              ListTile(
+                leading: const Icon(Icons.backup_outlined),
+                title: const Text('Backup & Restore'),
+                onTap: () { Navigator.pop(ctx); setState(() => _selectedIndex = 12); },
+              ),
+              ListTile(
+                leading: const Icon(Icons.attach_file_outlined),
+                title: const Text('Attachments & Receipts'),
+                onTap: () { Navigator.pop(ctx); setState(() => _selectedIndex = 13); },
+              ),
+              ListTile(
+                leading: const Icon(Icons.sync_outlined),
+                title: const Text('Synchronization Status'),
+                onTap: () { Navigator.pop(ctx); setState(() => _selectedIndex = 14); },
               ),
               const Divider(),
               ListTile(

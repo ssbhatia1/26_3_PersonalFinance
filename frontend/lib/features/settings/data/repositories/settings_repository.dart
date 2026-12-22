@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
@@ -9,6 +10,8 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/database_tables.dart';
+import '../../../../core/database/database_migrations.dart';
+import '../../../backup_restore/data/services/backup_validation_service.dart';
 import '../../../transactions/data/models/transaction.dart';
 import '../../../transactions/data/repositories/transaction_repository.dart';
 
@@ -16,6 +19,7 @@ class SettingsRepository {
   final AppDatabase _dbManager;
   final TransactionRepository _txRepo;
   final _uuid = const Uuid();
+  final BackupValidationService _backupValidator = BackupValidationService();
 
   SettingsRepository([AppDatabase? dbManager, TransactionRepository? txRepo])
       : _dbManager = dbManager ?? AppDatabase.instance,
@@ -40,6 +44,20 @@ class SettingsRepository {
       {'key': key, 'value': value},
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  Future<void> setSettings(Map<String, String> values) async {
+    if (values.isEmpty) return;
+    final db = await _dbManager.database;
+    await db.transaction((txn) async {
+      for (final entry in values.entries) {
+        await txn.insert(
+          DatabaseTables.settings,
+          {'key': entry.key, 'value': entry.value},
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
   }
 
   /// Exports transactions into CSV format with optional account and date range filters
@@ -103,42 +121,42 @@ class SettingsRepository {
   Future<String> exportFullBackupJson() async {
     final db = await _dbManager.database;
 
-    final accounts = await db.query(DatabaseTables.accounts, where: 'is_deleted = 0');
+    final accountRows = await db.query(DatabaseTables.accounts);
+    final accounts = accountRows.map((row) {
+      final backupRow = Map<String, Object?>.from(row)..remove('account_token');
+      return backupRow;
+    }).toList();
     final categories = await db.query(DatabaseTables.categories);
-    final transactions = await db.query(DatabaseTables.transactions, where: 'is_deleted = 0');
-    final budgets = await db.query(DatabaseTables.budgets, where: 'is_deleted = 0');
+    final transactions = await db.query(DatabaseTables.transactions);
+    final budgets = await db.query(DatabaseTables.budgets);
     final recurring = await db.query(DatabaseTables.recurringTransactions);
     final paymentRecords = await db.query(DatabaseTables.paymentRecords);
     final loans = await db.query(DatabaseTables.loans);
     final loanRepayments = await db.query(DatabaseTables.loanRepayments);
-    final investments = await db.query(DatabaseTables.investments, where: 'is_deleted = 0');
+    final investments = await db.query(DatabaseTables.investments);
     final goals = await db.query(DatabaseTables.financialGoals);
     final settings = await db.query(DatabaseTables.settings);
-    final users = await db.query(DatabaseTables.users);
     final accountAdjustments = await db.query(DatabaseTables.accountAdjustments);
-    final attachments = await db.query(DatabaseTables.attachments);
+    final attachmentRows = await db.query(DatabaseTables.attachments);
+    final attachmentDir = Directory(p.join(p.dirname(await _dbManager.databasePath), 'attachments'));
+    final attachments = <Map<String, dynamic>>[];
+    for (final row in attachmentRows) {
+      final attachment = Map<String, dynamic>.from(row);
+      final storedPath = attachment['file_path']?.toString() ?? '';
+      final file = File(p.isAbsolute(storedPath) ? storedPath : p.join(attachmentDir.path, storedPath));
+      if (await file.exists()) {
+        final bytes = await file.readAsBytes();
+        attachment['backupContentBase64'] = base64Encode(bytes);
+        attachment['backupContentSha256'] = sha256.convert(bytes).toString();
+      } else {
+        attachment['backupContentBase64'] = null;
+        attachment['backupContentSha256'] = null;
+      }
+      attachment['file_path'] = 'attachments/${attachment['id']}/${p.basename(storedPath)}';
+      attachments.add(attachment);
+    }
 
-    final backupData = {
-      'metadata': {
-        'appName': 'Personal Finance Ledger',
-        'version': 1,
-        'exportedAt': DateTime.now().toIso8601String(),
-        'counts': {
-          'accounts': accounts.length,
-          'categories': categories.length,
-          'transactions': transactions.length,
-          'budgets': budgets.length,
-          'recurringTransactions': recurring.length,
-          'paymentRecords': paymentRecords.length,
-          'loans': loans.length,
-          'loanRepayments': loanRepayments.length,
-          'investments': investments.length,
-          'financialGoals': goals.length,
-          'users': users.length,
-          'accountAdjustments': accountAdjustments.length,
-          'attachments': attachments.length,
-        },
-      },
+    final payload = <String, dynamic>{
       'accounts': accounts,
       'categories': categories,
       'transactions': transactions,
@@ -149,10 +167,27 @@ class SettingsRepository {
       'loanRepayments': loanRepayments,
       'investments': investments,
       'financialGoals': goals,
-      'settings': settings,
-      'users': users,
+      'settings': settings.where((row) => !_isSensitiveSetting(row['key']?.toString() ?? '')).toList(),
       'accountAdjustments': accountAdjustments,
       'attachments': attachments,
+    };
+    final checksum = sha256.convert(utf8.encode(jsonEncode(payload))).toString();
+    final counts = {
+      for (final entry in payload.entries)
+        if (entry.value is List) entry.key: (entry.value as List).length,
+    };
+    final backupData = {
+      'metadata': {
+        'appName': 'Personal Finance Ledger',
+        'version': BackupValidationService.currentFormatVersion,
+        'format': BackupValidationService.formatName,
+        'schemaVersion': DatabaseMigrations.currentVersion,
+        'applicationVersion': '1.0.0',
+        'exportedAt': DateTime.now().toIso8601String(),
+        'counts': counts,
+        'sha256': checksum,
+      },
+      ...payload,
     };
 
     return const JsonEncoder.withIndent('  ').convert(backupData);
@@ -177,11 +212,7 @@ class SettingsRepository {
 
       if (uri != null) {
         final path = uri.scheme == 'file' ? uri.toFilePath() : uri.toString();
-        // Ensure file exists and has the content written
-        final file = File(path);
-        if (!await file.exists()) {
-          await file.writeAsBytes(bytes);
-        }
+        // Native save dialogs handle overwrite confirmation; generated names are unique.
         return path;
       }
       // If user canceled the picker dialog, return null
@@ -195,13 +226,32 @@ class SettingsRepository {
       Directory? targetDir = await getDownloadsDirectory();
       targetDir ??= await getApplicationDocumentsDirectory();
 
-      final targetPath = p.join(targetDir.path, defaultFileName);
-      final file = File(targetPath);
-      await file.writeAsBytes(bytes);
-      return file.path;
+      return await _writeWithoutOverwrite(p.join(targetDir.path, defaultFileName), bytes);
     } catch (_) {
       return null;
     }
+  }
+
+  Future<String> _writeWithoutOverwrite(String preferredPath, List<int> bytes) async {
+    final parent = Directory(p.dirname(preferredPath));
+    if (!await parent.exists()) await parent.create(recursive: true);
+    final extension = p.extension(preferredPath);
+    final stem = p.basenameWithoutExtension(preferredPath);
+    for (var attempt = 0; attempt < 100; attempt++) {
+      final candidate = attempt == 0
+          ? preferredPath
+          : p.join(parent.path, '${stem}_${DateTime.now().microsecondsSinceEpoch}_$attempt$extension');
+      final file = File(candidate);
+      try {
+        await file.create(exclusive: true);
+        await file.writeAsBytes(bytes, flush: true);
+        return candidate;
+      } on FileSystemException {
+        if (await file.exists()) continue;
+        rethrow;
+      }
+    }
+    throw FileSystemException('Could not create a unique backup file.', preferredPath);
   }
 
   /// Reads string content from a local file path
@@ -322,17 +372,25 @@ class SettingsRepository {
 
   /// Imports complete backup JSON into database
   Future<Map<String, int>> importBackupJson(String jsonContent) async {
-    final dynamic parsed = jsonDecode(jsonContent);
-    if (parsed is! Map<String, dynamic>) {
-      throw const FormatException('Invalid JSON backup file structure.');
-    }
-    final data = parsed;
+    final data = _backupValidator.validate(
+      jsonContent,
+      supportedSchemaVersion: DatabaseMigrations.currentVersion,
+    );
     final db = await _dbManager.database;
+    // Persist a logical recovery snapshot before updating any existing rows.
+    if (db.path != inMemoryDatabasePath && db.path != ':memory:') {
+      final backupDirectory = Directory(p.join(p.dirname(db.path), 'backups'));
+      final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '').replaceAll('.', '');
+      await _writeWithoutOverwrite(
+        p.join(backupDirectory.path, 'pre_restore_$stamp.json'),
+        utf8.encode(await exportFullBackupJson()),
+      );
+    }
 
     int importedAccounts = 0;
     int importedTransactions = 0;
     int importedBudgets = 0;
-    await db.execute('PRAGMA foreign_keys = OFF;');
+    final createdAttachmentFiles = <File>[];
     try {
       await db.transaction((txn) async {
         final userCols = await _getTableColumns(txn, DatabaseTables.users);
@@ -354,11 +412,8 @@ class SettingsRepository {
         if (data['users'] is List) {
           for (final u in data['users']) {
             final uMap = Map<String, dynamic>.from(u as Map);
-            await txn.insert(
-              DatabaseTables.users,
-              _filterValidColumns(uMap, userCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            if (uMap['password_hash'] == null || uMap['salt'] == null) continue;
+            await _restoreRow(txn, DatabaseTables.users, _filterValidColumns(uMap, userCols));
           }
         }
 
@@ -372,11 +427,7 @@ class SettingsRepository {
             final map = Map<String, dynamic>.from(c as Map);
             map.remove('created_at');
             map.remove('updated_at');
-            await txn.insert(
-              DatabaseTables.categories,
-              _filterValidColumns(map, categoryCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.categories, _filterValidColumns(map, categoryCols));
           }
         }
 
@@ -388,11 +439,7 @@ class SettingsRepository {
         if (data['settings'] is List) {
           for (final s in data['settings']) {
             final sMap = Map<String, dynamic>.from(s as Map);
-            await txn.insert(
-              DatabaseTables.settings,
-              _filterValidColumns(sMap, settingsCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.settings, _filterValidColumns(sMap, settingsCols), keyColumn: 'key');
           }
         }
 
@@ -407,11 +454,7 @@ class SettingsRepository {
             if (accMap['user_id'] != null && !validUserIds.contains(accMap['user_id'].toString())) {
               accMap['user_id'] = validUserIds.isNotEmpty ? validUserIds.first : null;
             }
-            await txn.insert(
-              DatabaseTables.accounts,
-              _filterValidColumns(accMap, accountCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.accounts, _filterValidColumns(accMap, accountCols));
             importedAccounts++;
           }
         }
@@ -421,6 +464,7 @@ class SettingsRepository {
         final validAccountIds = accountRows.map((r) => r['id'].toString()).toSet();
 
         // 5. Import transactions (depends on accounts & categories)
+        final inlineAttachments = <Map<String, dynamic>>[];
         if (data['transactions'] is List) {
           for (final t in data['transactions']) {
             final txMap = Map<String, dynamic>.from(t as Map);
@@ -441,20 +485,15 @@ class SettingsRepository {
                 'file_size': (txMap['attachment_size'] is num) ? (txMap['attachment_size'] as num).toInt() : 0,
                 'uploaded_at': txMap['created_at']?.toString() ?? DateTime.now().toIso8601String(),
               };
-              await txn.insert(
-                DatabaseTables.attachments,
-                _filterValidColumns(attMap, attachmentCols),
-                conflictAlgorithm: ConflictAlgorithm.replace,
-              );
+              inlineAttachments.add(attMap);
             }
 
-            await txn.insert(
-              DatabaseTables.transactions,
-              _filterValidColumns(txMap, transactionCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.transactions, _filterValidColumns(txMap, transactionCols));
             importedTransactions++;
           }
+        }
+        for (final attMap in inlineAttachments) {
+          await _restoreRow(txn, DatabaseTables.attachments, _filterValidColumns(attMap, attachmentCols));
         }
 
         // Get set of all valid transaction IDs in database
@@ -468,11 +507,7 @@ class SettingsRepository {
             if (bMap['category_id'] != null && !validCategoryIds.contains(bMap['category_id'].toString())) {
               bMap['category_id'] = null;
             }
-            await txn.insert(
-              DatabaseTables.budgets,
-              _filterValidColumns(bMap, budgetCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.budgets, _filterValidColumns(bMap, budgetCols));
             importedBudgets++;
           }
         }
@@ -484,11 +519,7 @@ class SettingsRepository {
             if (rMap['category_id'] != null && !validCategoryIds.contains(rMap['category_id'].toString())) {
               rMap['category_id'] = null;
             }
-            await txn.insert(
-              DatabaseTables.recurringTransactions,
-              _filterValidColumns(rMap, recurringCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.recurringTransactions, _filterValidColumns(rMap, recurringCols));
           }
         }
 
@@ -499,11 +530,7 @@ class SettingsRepository {
             if (lMap['account_id'] != null && !validAccountIds.contains(lMap['account_id'].toString())) {
               lMap['account_id'] = null;
             }
-            await txn.insert(
-              DatabaseTables.loans,
-              _filterValidColumns(lMap, loanCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.loans, _filterValidColumns(lMap, loanCols));
           }
         }
 
@@ -514,11 +541,7 @@ class SettingsRepository {
             if (lrMap['account_id'] != null && !validAccountIds.contains(lrMap['account_id'].toString())) {
               lrMap['account_id'] = null;
             }
-            await txn.insert(
-              DatabaseTables.loanRepayments,
-              _filterValidColumns(lrMap, loanRepaymentCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.loanRepayments, _filterValidColumns(lrMap, loanRepaymentCols));
           }
         }
 
@@ -526,14 +549,10 @@ class SettingsRepository {
         if (data['investments'] is List) {
           for (final inv in data['investments']) {
             final invMap = Map<String, dynamic>.from(inv as Map);
-            if (invMap['linked_account_id'] != null && !validAccountIds.contains(invMap['linked_account_id'].toString())) {
-              invMap['linked_account_id'] = null;
+            if (invMap['account_id'] != null && !validAccountIds.contains(invMap['account_id'].toString())) {
+              invMap['account_id'] = null;
             }
-            await txn.insert(
-              DatabaseTables.investments,
-              _filterValidColumns(invMap, investmentCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.investments, _filterValidColumns(invMap, investmentCols));
           }
         }
 
@@ -544,14 +563,10 @@ class SettingsRepository {
             if (gMap['user_id'] != null && !validUserIds.contains(gMap['user_id'].toString())) {
               gMap['user_id'] = validUserIds.isNotEmpty ? validUserIds.first : null;
             }
-            if (gMap['account_id'] != null && !validAccountIds.contains(gMap['account_id'].toString())) {
-              gMap['account_id'] = null;
+            if (gMap['linked_account_id'] != null && !validAccountIds.contains(gMap['linked_account_id'].toString())) {
+              gMap['linked_account_id'] = null;
             }
-            await txn.insert(
-              DatabaseTables.financialGoals,
-              _filterValidColumns(gMap, goalCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.financialGoals, _filterValidColumns(gMap, goalCols));
           }
         }
 
@@ -565,11 +580,7 @@ class SettingsRepository {
             if (adjMap['transaction_id'] != null && !validTxIds.contains(adjMap['transaction_id'].toString())) {
               adjMap['transaction_id'] = null;
             }
-            await txn.insert(
-              DatabaseTables.accountAdjustments,
-              _filterValidColumns(adjMap, adjustmentCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.accountAdjustments, _filterValidColumns(adjMap, adjustmentCols));
           }
         }
 
@@ -580,11 +591,7 @@ class SettingsRepository {
             if (pMap['category_id'] != null && !validCategoryIds.contains(pMap['category_id'].toString())) {
               pMap['category_id'] = null;
             }
-            await txn.insert(
-              DatabaseTables.paymentRecords,
-              _filterValidColumns(pMap, paymentRecordCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await _restoreRow(txn, DatabaseTables.paymentRecords, _filterValidColumns(pMap, paymentRecordCols));
           }
         }
 
@@ -598,16 +605,29 @@ class SettingsRepository {
             if (attMap['account_id'] != null && !validAccountIds.contains(attMap['account_id'].toString())) {
               attMap['account_id'] = null;
             }
-            await txn.insert(
-              DatabaseTables.attachments,
-              _filterValidColumns(attMap, attachmentCols),
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            final encoded = attMap.remove('backupContentBase64');
+            final expectedHash = attMap.remove('backupContentSha256');
+            if (encoded is String && encoded.isNotEmpty) {
+              final bytes = base64Decode(encoded);
+              if (expectedHash is! String || sha256.convert(bytes).toString() != expectedHash) {
+                throw const FormatException('An attachment failed its integrity check.');
+              }
+              final safeName = p.basename(attMap['file_name']?.toString() ?? 'attachment.bin');
+              final target = File(p.join(p.dirname(await _dbManager.databasePath), 'attachments', 'restored', _uuid.v4(), safeName));
+              await target.parent.create(recursive: true);
+              await target.writeAsBytes(bytes, flush: true);
+              createdAttachmentFiles.add(target);
+              attMap['file_path'] = target.path;
+            }
+            await _restoreRow(txn, DatabaseTables.attachments, _filterValidColumns(attMap, attachmentCols));
           }
         }
       });
-    } finally {
-      await db.execute('PRAGMA foreign_keys = ON;');
+    } catch (_) {
+      for (final file in createdAttachmentFiles) {
+        try { if (await file.exists()) await file.delete(); } catch (_) { /* best effort */ }
+      }
+      rethrow;
     }
 
     return {
@@ -615,5 +635,24 @@ class SettingsRepository {
       'transactions': importedTransactions,
       'budgets': importedBudgets,
     };
+  }
+
+  bool _isSensitiveSetting(String key) {
+    final normalized = key.toLowerCase();
+    return normalized.contains('token') || normalized.contains('password') ||
+        normalized.contains('secret') || normalized.contains('credential') ||
+        normalized.contains('private_key');
+  }
+
+  Future<void> _restoreRow(
+    DatabaseExecutor executor,
+    String table,
+    Map<String, Object?> values, {
+    String keyColumn = 'id',
+  }) async {
+    final key = values[keyColumn];
+    if (key == null) throw FormatException('Backup row in "$table" is missing "$keyColumn".');
+    final updated = await executor.update(table, values, where: '$keyColumn = ?', whereArgs: [key]);
+    if (updated == 0) await executor.insert(table, values, conflictAlgorithm: ConflictAlgorithm.abort);
   }
 }

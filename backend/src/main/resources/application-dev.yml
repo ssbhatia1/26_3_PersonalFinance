@@ -5,4 +5,8 @@ spring:
     username: ${DB_USERNAME:}
     password: ${DB_PASSWORD:}
   jpa:
-    show-sql: true
+    show-sql: false
+
+app:
+  scheduler:
+    enabled: false

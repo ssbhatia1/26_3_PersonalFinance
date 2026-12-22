@@ -53,61 +53,99 @@ class LoanRepository {
   }
 
   Future<void> createLoan(Loan loan, {bool disburseToAccount = false}) async {
+    _validateLoan(loan);
     final db = await _dbManager.database;
-    await db.insert(
-      DatabaseTables.loans,
-      loan.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.transaction((txn) async {
+      final accountRows = await txn.query(
+        DatabaseTables.accounts,
+        columns: ['currency'],
+        where: 'id = ?',
+        whereArgs: [loan.accountId],
+        limit: 1,
+      );
+      if (accountRows.isEmpty) throw StateError('Loan account does not exist.');
+      final currency = accountRows.single['currency'] as String? ?? 'USD';
+      final principalMinor = _toMinorUnits(loan.principal, currency);
+      if (principalMinor <= 0) throw ArgumentError('Principal is below the currency precision.');
+      final principal = _minorToMajor(principalMinor, currency);
+      final loanValues = loan.toMap()
+        ..['principal'] = principal
+        ..['outstanding_balance'] = principal;
+      await txn.insert(
+        DatabaseTables.loans,
+        loanValues,
+        conflictAlgorithm: ConflictAlgorithm.fail,
+      );
 
-    if (disburseToAccount && loan.principal > 0) {
+      if (!disburseToAccount) return;
       final now = DateTime.now();
-      if (loan.isBorrowed) {
-        // Borrowed loan disbursement: income deposited into loan.accountId
-        final incCatId = await _resolveCategoryId('cat_inc_other', 'income');
-        await _txRepo.createTransaction(TransactionModel(
+      final income = loan.isBorrowed;
+      final categoryId = await _resolveCategoryId(
+        txn,
+        income ? 'cat_inc_other' : 'cat_exp_other',
+        income ? 'income' : 'expense',
+      );
+      await _txRepo.createTransactionInTransaction(
+        txn,
+        TransactionModel(
           id: _uuid.v4(),
           sourceAccountId: loan.accountId,
-          type: 'income',
-          categoryId: incCatId,
-          amount: loan.principal,
+          type: income ? 'income' : 'expense',
+          categoryId: categoryId,
+          amount: principal,
           date: now,
-          description: 'Loan Disbursement: ${loan.borrowerLenderName}',
+          description: income
+              ? 'Loan Disbursement: ${loan.borrowerLenderName}'
+              : 'Money Lent: ${loan.borrowerLenderName}',
           payeePayer: loan.borrowerLenderName,
           paymentMethod: 'Bank Transfer',
-          notes: 'Loan disbursed to account',
+          referenceNumber: 'loan-disbursement:${loan.id}',
+          notes: income
+              ? 'Loan disbursed to account'
+              : 'Loan principal given to borrower',
           createdAt: now,
           updatedAt: now,
-        ));
-      } else {
-        // Lent loan disbursement: expense paid out from loan.accountId
-        final expCatId = await _resolveCategoryId('cat_exp_other', 'expense');
-        await _txRepo.createTransaction(TransactionModel(
-          id: _uuid.v4(),
-          sourceAccountId: loan.accountId,
-          type: 'expense',
-          categoryId: expCatId,
-          amount: loan.principal,
-          date: now,
-          description: 'Money Lent: ${loan.borrowerLenderName}',
-          payeePayer: loan.borrowerLenderName,
-          paymentMethod: 'Bank Transfer / Cash',
-          notes: 'Loan principal given to borrower',
-          createdAt: now,
-          updatedAt: now,
-        ));
-      }
-    }
+        ),
+      );
+    });
   }
 
   Future<void> updateLoan(Loan loan) async {
+    _validateLoan(loan);
     final db = await _dbManager.database;
-    await db.update(
-      DatabaseTables.loans,
-      loan.toMap(),
-      where: 'id = ?',
-      whereArgs: [loan.id],
-    );
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        DatabaseTables.loans,
+        where: 'id = ?',
+        whereArgs: [loan.id],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw StateError('Loan not found.');
+      final previous = Loan.fromMap(rows.single);
+      if (previous.accountId != loan.accountId ||
+          previous.loanType != loan.loanType ||
+          previous.principal != loan.principal ||
+          previous.outstandingBalance != loan.outstandingBalance) {
+        throw StateError('Account, loan type, principal, and outstanding balance are ledger-managed and cannot be edited.');
+      }
+      if (loan.status == 'closed' && loan.outstandingBalance > 0) {
+        throw StateError('A loan cannot be closed while principal remains outstanding.');
+      }
+      await txn.update(
+        DatabaseTables.loans,
+        {
+          'borrower_lender_name': loan.borrowerLenderName.trim(),
+          'interest_rate': loan.interestRate,
+          'is_flexible_interest': loan.isFlexibleInterest ? 1 : 0,
+          'term_months': loan.termMonths,
+          'emi_amount': loan.emiAmount,
+          'start_date': loan.startDate.toIso8601String(),
+          'status': loan.status,
+        },
+        where: 'id = ?',
+        whereArgs: [loan.id],
+      );
+    });
   }
 
   Future<void> recordLoanRepayment({
@@ -116,152 +154,121 @@ class LoanRepository {
     required String paymentAccountId,
     double interestAmount = 0.0,
     String? note,
+    String? idempotencyKey,
   }) async {
     final db = await _dbManager.database;
-
-    final principalPortion = (paymentAmount - interestAmount).clamp(0.0, paymentAmount);
-    final newOutstanding = (loan.outstandingBalance - principalPortion).clamp(0.0, double.infinity);
-    final isClosed = newOutstanding <= 0.0;
-
     await db.transaction((txn) async {
-      // 1. Update loan outstanding balance by principal portion
+      if (!paymentAmount.isFinite || !interestAmount.isFinite || paymentAmount <= 0 || interestAmount < 0) {
+        throw ArgumentError('Payment must be positive and interest cannot be negative.');
+      }
+      final loanRows = await txn.rawQuery('''
+        SELECT l.*, a.currency AS loan_currency, a.user_id AS loan_owner
+        FROM ${DatabaseTables.loans} l
+        JOIN ${DatabaseTables.accounts} a ON a.id = l.account_id
+        WHERE l.id = ?
+      ''', [loan.id]);
+      if (loanRows.isEmpty) throw StateError('Loan not found.');
+      final persistedLoan = Loan.fromMap(loanRows.single);
+      final currency = (loanRows.single['loan_currency'] as String?) ?? 'USD';
+      final accountRows = await txn.query(
+        DatabaseTables.accounts,
+        columns: ['currency', 'user_id'],
+        where: 'id = ?',
+        whereArgs: [paymentAccountId],
+        limit: 1,
+      );
+      if (accountRows.isEmpty) throw StateError('Payment account not found.');
+      final paymentAccount = accountRows.single;
+      if (paymentAccount['currency'] != currency || paymentAccount['user_id'] != loanRows.single['loan_owner']) {
+        throw ArgumentError('Payment account must belong to the same owner and use the loan currency.');
+      }
+
+      final totalMinor = _toMinorUnits(paymentAmount, currency);
+      final interestMinor = _toMinorUnits(interestAmount, currency);
+      if (interestMinor > totalMinor) throw ArgumentError('Interest cannot exceed the total payment.');
+      final principalMinor = totalMinor - interestMinor;
+
+      final key = idempotencyKey ?? _uuid.v4();
+      final existing = await txn.query(
+        DatabaseTables.loanRepayments,
+        where: 'idempotency_key = ?',
+        whereArgs: [key],
+        limit: 1,
+      );
+      if (existing.isNotEmpty) {
+        final row = existing.single;
+        final sameRequest = row['loan_id'] == loan.id &&
+            row['account_id'] == paymentAccountId &&
+            _toMinorUnits((row['payment_amount'] as num).toDouble(), currency) == totalMinor &&
+            _toMinorUnits((row['principal_amount'] as num).toDouble(), currency) == principalMinor &&
+            _toMinorUnits((row['interest_amount'] as num).toDouble(), currency) == interestMinor &&
+            row['notes'] == note;
+        if (!sameRequest) throw StateError('Repayment idempotency key was reused with different details.');
+        return;
+      }
+
+      if (persistedLoan.status != 'active') throw StateError('Closed loans cannot be repaid.');
+      final outstandingMinor = _toMinorUnits(persistedLoan.outstandingBalance, currency);
+      if (principalMinor > outstandingMinor) {
+        throw StateError('Principal repayment exceeds outstanding principal.');
+      }
+
+      final principalValue = _minorToMajor(principalMinor, currency);
+      final totalValue = _minorToMajor(totalMinor, currency);
+      final interestValue = _minorToMajor(interestMinor, currency);
+      final nextOutstandingMinor = outstandingMinor - principalMinor;
+      final nextOutstanding = _minorToMajor(nextOutstandingMinor, currency);
+      final now = DateTime.now();
+      final transactionId = _uuid.v4();
+      final income = persistedLoan.isLent;
+      final categoryId = await _resolveCategoryId(
+        txn,
+        income ? 'cat_inc_other' : 'cat_exp_emi',
+        income ? 'income' : 'expense',
+      );
+      await _txRepo.createTransactionInTransaction(
+        txn,
+        TransactionModel(
+          id: transactionId,
+          sourceAccountId: paymentAccountId,
+          type: income ? 'income' : 'expense',
+          categoryId: categoryId,
+          amount: totalValue,
+          date: now,
+          description: income
+              ? 'Loan Repayment Received: ${persistedLoan.borrowerLenderName}'
+              : 'Loan Repayment: ${persistedLoan.borrowerLenderName}',
+          payeePayer: persistedLoan.borrowerLenderName,
+          paymentMethod: 'Bank Transfer',
+          referenceNumber: 'loan-repayment:$key',
+          notes: 'Principal: $principalValue; interest: $interestValue${note == null ? '' : '; $note'}',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
       await txn.update(
         DatabaseTables.loans,
         {
-          'outstanding_balance': newOutstanding,
-          'status': isClosed ? 'closed' : 'active',
+          'outstanding_balance': nextOutstanding,
+          'status': nextOutstandingMinor == 0 ? 'closed' : 'active',
         },
         where: 'id = ?',
         whereArgs: [loan.id],
       );
-    });
-
-    // 2. Record transaction in accounting engine
-    final now = DateTime.now();
-    final primaryTxId = _uuid.v4();
-    if (loan.isBorrowed) {
-      final emiCategoryId = await _resolveCategoryId('cat_exp_emi', 'expense');
-      // Paying back a borrowed loan: Expense from payment account
-      if (interestAmount > 0 && principalPortion > 0) {
-        // Principal component
-        await _txRepo.createTransaction(TransactionModel(
-          id: primaryTxId,
-          sourceAccountId: paymentAccountId,
-          type: 'expense',
-          categoryId: emiCategoryId,
-          amount: principalPortion,
-          date: now,
-          description: 'Loan Principal Repayment: ${loan.borrowerLenderName}',
-          payeePayer: loan.borrowerLenderName,
-          paymentMethod: 'Bank Transfer',
-          notes: note != null ? '$note (Principal: $principalPortion)' : 'Principal Repayment',
-          createdAt: now,
-          updatedAt: now,
-        ));
-        // Interest component
-        await _txRepo.createTransaction(TransactionModel(
-          id: _uuid.v4(),
-          sourceAccountId: paymentAccountId,
-          type: 'expense',
-          categoryId: emiCategoryId,
-          amount: interestAmount,
-          date: now,
-          description: 'Loan Interest Expense: ${loan.borrowerLenderName}',
-          payeePayer: loan.borrowerLenderName,
-          paymentMethod: 'Bank Transfer',
-          notes: note != null ? '$note (Interest: $interestAmount)' : 'Interest Payment',
-          createdAt: now,
-          updatedAt: now,
-        ));
-      } else {
-        final tx = TransactionModel(
-          id: primaryTxId,
-          sourceAccountId: paymentAccountId,
-          type: 'expense',
-          categoryId: emiCategoryId,
-          amount: paymentAmount,
-          date: now,
-          description: 'Loan Repayment: ${loan.borrowerLenderName}',
-          payeePayer: loan.borrowerLenderName,
-          paymentMethod: 'Bank Transfer',
-          notes: note ?? (interestAmount > 0 ? 'Loan Interest Payment' : 'EMI / Loan Payment'),
-          createdAt: now,
-          updatedAt: now,
-        );
-        await _txRepo.createTransaction(tx);
-      }
-    } else {
-      final incCategoryId = await _resolveCategoryId('cat_inc_other', 'income');
-      // Receiving back money we lent: Income to payment account
-      if (interestAmount > 0 && principalPortion > 0) {
-        // Principal recovered
-        await _txRepo.createTransaction(TransactionModel(
-          id: primaryTxId,
-          sourceAccountId: paymentAccountId,
-          type: 'income',
-          categoryId: incCategoryId,
-          amount: principalPortion,
-          date: now,
-          description: 'Loan Principal Recovered: ${loan.borrowerLenderName}',
-          payeePayer: loan.borrowerLenderName,
-          paymentMethod: 'Bank Transfer / UPI',
-          notes: note != null ? '$note (Principal: $principalPortion)' : 'Principal Received',
-          createdAt: now,
-          updatedAt: now,
-        ));
-        // Interest income
-        await _txRepo.createTransaction(TransactionModel(
-          id: _uuid.v4(),
-          sourceAccountId: paymentAccountId,
-          type: 'income',
-          categoryId: incCategoryId,
-          amount: interestAmount,
-          date: now,
-          description: 'Loan Interest Received: ${loan.borrowerLenderName}',
-          payeePayer: loan.borrowerLenderName,
-          paymentMethod: 'Bank Transfer / UPI',
-          notes: note != null ? '$note (Interest: $interestAmount)' : 'Interest Received',
-          createdAt: now,
-          updatedAt: now,
-        ));
-      } else {
-        final tx = TransactionModel(
-          id: primaryTxId,
-          sourceAccountId: paymentAccountId,
-          type: 'income',
-          categoryId: incCategoryId,
-          amount: paymentAmount,
-          date: now,
-          description: interestAmount > 0
-              ? 'Loan Interest Received: ${loan.borrowerLenderName}'
-              : 'Money Received Back: ${loan.borrowerLenderName}',
-          payeePayer: loan.borrowerLenderName,
-          paymentMethod: 'Bank Transfer / UPI',
-          notes: note ?? (interestAmount > 0 ? 'Interest Received' : 'Debt recovered'),
-          createdAt: now,
-          updatedAt: now,
-        );
-        await _txRepo.createTransaction(tx);
-      }
-    }
-
-    // 3. Log to loan_repayments history table
-    await db.insert(
-      DatabaseTables.loanRepayments,
-      {
+      await txn.insert(DatabaseTables.loanRepayments, {
         'id': _uuid.v4(),
         'loan_id': loan.id,
-        'payment_amount': paymentAmount,
-        'principal_amount': principalPortion,
-        'interest_amount': interestAmount,
+        'payment_amount': totalValue,
+        'principal_amount': principalValue,
+        'interest_amount': interestValue,
         'payment_date': now.toIso8601String(),
         'account_id': paymentAccountId,
-        'transaction_id': primaryTxId,
+        'transaction_id': transactionId,
+        'idempotency_key': key,
         'notes': note,
         'created_at': now.toIso8601String(),
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+      }, conflictAlgorithm: ConflictAlgorithm.fail);
+    });
   }
 
   Future<List<LoanRepayment>> getLoanRepayments(String loanId) async {
@@ -279,16 +286,15 @@ class LoanRepository {
     return rows.map((r) => LoanRepayment.fromMap(r)).toList();
   }
 
-  Future<String?> _resolveCategoryId(String preferredId, String type) async {
-    final db = await _dbManager.database;
-    final rows = await db.query(
+  Future<String?> _resolveCategoryId(DatabaseExecutor executor, String preferredId, String type) async {
+    final rows = await executor.query(
       DatabaseTables.categories,
       where: 'id = ?',
       whereArgs: [preferredId],
       limit: 1,
     );
     if (rows.isNotEmpty) return preferredId;
-    final fallback = await db.query(
+    final fallback = await executor.query(
       DatabaseTables.categories,
       where: 'type = ?',
       whereArgs: [type],
@@ -300,10 +306,74 @@ class LoanRepository {
 
   Future<void> deleteLoan(String id) async {
     final db = await _dbManager.database;
-    await db.delete(
-      DatabaseTables.loans,
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    await db.transaction((txn) async {
+      final history = await txn.query(
+        DatabaseTables.loanRepayments,
+        columns: ['id'],
+        where: 'loan_id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      final disbursement = await txn.query(
+        DatabaseTables.transactions,
+        columns: ['id'],
+        where: 'reference_number = ?',
+        whereArgs: ['loan-disbursement:$id'],
+        limit: 1,
+      );
+      if (history.isNotEmpty || disbursement.isNotEmpty) {
+        throw StateError('A loan with financial history cannot be deleted.');
+      }
+      await txn.delete(DatabaseTables.loans, where: 'id = ?', whereArgs: [id]);
+    });
+  }
+
+  int _minorDigits(String currency) {
+    const zeroDigits = {'JPY', 'KRW', 'VND'};
+    const threeDigits = {'BHD', 'JOD', 'KWD', 'OMR', 'TND'};
+    if (zeroDigits.contains(currency)) return 0;
+    if (threeDigits.contains(currency)) return 3;
+    return 2;
+  }
+
+  int _toMinorUnits(double amount, String currency) {
+    if (!amount.isFinite) throw ArgumentError('Amount must be finite.');
+    final digits = _minorDigits(currency);
+    final factor = digits == 0 ? 1 : digits == 3 ? 1000 : 100;
+    return (amount * factor).round();
+  }
+
+  double _minorToMajor(int amount, String currency) {
+    final digits = _minorDigits(currency);
+    final factor = digits == 0 ? 1 : digits == 3 ? 1000 : 100;
+    return amount / factor;
+  }
+
+  void _validateLoan(Loan loan) {
+    if (loan.borrowerLenderName.trim().isEmpty || loan.borrowerLenderName.trim().length > 200) {
+      throw ArgumentError('Borrower or lender name must contain 1 to 200 characters.');
+    }
+    if (loan.loanType != 'borrowed' && loan.loanType != 'lent') {
+      throw ArgumentError('Loan type must be borrowed or lent.');
+    }
+    if (!loan.principal.isFinite || loan.principal <= 0 ||
+        !loan.interestRate.isFinite || loan.interestRate < 0 || loan.interestRate > 999.999999 ||
+        loan.termMonths <= 0 || !loan.emiAmount.isFinite || loan.emiAmount < 0) {
+      throw ArgumentError('Loan principal, interest rate, tenure, or EMI is invalid.');
+    }
+    if (loan.status != 'active' && loan.status != 'closed') {
+      throw ArgumentError('Loan status must be active or closed.');
+    }
+    if (loan.status == 'closed' && loan.outstandingBalance > 0) {
+      throw ArgumentError('A loan with outstanding principal cannot be closed.');
+    }
+    try {
+      final maturityDate = loan.maturityDate;
+      if (maturityDate.isBefore(loan.startDate)) {
+        throw ArgumentError('Loan maturity date is outside the supported range.');
+      }
+    } on RangeError {
+      throw ArgumentError('Loan maturity date is outside the supported range.');
+    }
   }
 }

@@ -26,7 +26,7 @@ flowchart TD
     Features --> Shared["shared/ (database_provider.dart DI, AuditLog)"]:::app
     Features --> Core["core/ (database/, services/, utils/, widgets/)"]:::db
     Shared --> Core
-    Core --> SQLite[("personal_finance_app.db (SQLite v9, 17 Tables)")]:::db
+    Core --> SQLite[("personal_finance_app.db (SQLite v11, 21 Tables)")]:::db
 ```
 
 ---

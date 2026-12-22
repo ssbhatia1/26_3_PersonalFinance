@@ -1,11 +1,16 @@
 package com.personalfinance.features.accounts.controller;
 
 import com.personalfinance.common.response.ApiResponse;
-import com.personalfinance.features.accounts.dto.AccountRequestDto;
-import com.personalfinance.features.accounts.dto.AccountResponseDto;
+import com.personalfinance.common.security.CurrentUserContext;
+import com.personalfinance.features.accounts.dto.AccountResponse;
+import com.personalfinance.features.accounts.dto.CreateAccountRequest;
+import com.personalfinance.features.accounts.dto.UpdateAccountRequest;
 import com.personalfinance.features.accounts.service.AccountService;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -14,39 +19,76 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/accounts")
-@RequiredArgsConstructor
+@SecurityRequirement(name = "bearerAuth")
 public class AccountController {
 
     private final AccountService accountService;
+    private final CurrentUserContext currentUserContext;
 
-    @PostMapping
-    public ResponseEntity<ApiResponse<AccountResponseDto>> create(
-            @Valid @RequestBody AccountRequestDto request) {
-        AccountResponseDto created = accountService.create(request);
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.ok("Account created", created));
+    public AccountController(
+            AccountService accountService,
+            CurrentUserContext currentUserContext) {
+
+        this.accountService = accountService;
+        this.currentUserContext = currentUserContext;
     }
 
-    @GetMapping("/{id}")
-    public ApiResponse<AccountResponseDto> getById(@PathVariable Long id) {
-        return ApiResponse.ok("Account retrieved", accountService.getById(id));
+    @PostMapping
+    @Operation(summary = "Create an account for the authenticated user")
+    public ResponseEntity<ApiResponse<AccountResponse>> create(
+            @Valid @RequestBody CreateAccountRequest request) {
+
+        AccountResponse account = accountService.create(
+                currentUserContext.requireCurrentPrincipalName(),
+                request);
+
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Account created", account));
     }
 
     @GetMapping
-    public ApiResponse<List<AccountResponseDto>> getAll() {
-        return ApiResponse.ok("Accounts retrieved", accountService.getAll());
+    @Operation(summary = "List the authenticated user's active accounts")
+    public ApiResponse<List<AccountResponse>> list() {
+
+        return ApiResponse.ok(
+                "Accounts loaded",
+                accountService.list(
+                        currentUserContext.requireCurrentPrincipalName()));
+    }
+
+    @GetMapping("/{id}")
+    @Operation(summary = "Get an active account owned by the authenticated user")
+    public ApiResponse<AccountResponse> get(@PathVariable String id) {
+
+        return ApiResponse.ok(
+                "Account loaded",
+                accountService.get(
+                        currentUserContext.requireCurrentPrincipalName(),
+                        id));
     }
 
     @PutMapping("/{id}")
-    public ApiResponse<AccountResponseDto> update(
-            @PathVariable Long id,
-            @Valid @RequestBody AccountRequestDto request) {
-        return ApiResponse.ok("Account updated", accountService.update(id, request));
+    @Operation(summary = "Update account metadata without changing balances or currency")
+    public ApiResponse<AccountResponse> update(
+            @PathVariable String id,
+            @Valid @RequestBody UpdateAccountRequest request) {
+
+        return ApiResponse.ok(
+                "Account updated",
+                accountService.update(
+                        currentUserContext.requireCurrentPrincipalName(),
+                        id,
+                        request));
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<ApiResponse<Void>> delete(@PathVariable Long id) {
-        accountService.delete(id);
-        return ResponseEntity.ok(ApiResponse.ok("Account deleted", null));
+    @Operation(summary = "Soft-delete an account owned by the authenticated user")
+    public ApiResponse<Void> delete(@PathVariable String id) {
+
+        accountService.delete(
+                currentUserContext.requireCurrentPrincipalName(),
+                id);
+
+        return ApiResponse.ok("Account deleted", null);
     }
 }

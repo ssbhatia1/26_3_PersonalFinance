@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../app/app.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/widgets/app_logo.dart';
 import '../providers/onboarding_provider.dart';
+import '../providers/auth_provider.dart';
+import '../../../../core/widgets/responsive_scaffold.dart';
+import 'auth_screen.dart';
 import '../../../settings/presentation/providers/reminder_provider.dart';
 
 class TutorialItem {
@@ -66,6 +70,20 @@ class _TutorialScreenState extends ConsumerState<TutorialScreen> {
         await _showFirstTimeReminderDialog();
       }
       await ref.read(onboardingProvider.notifier).completeTutorial();
+      if (!mounted) return;
+
+      // When mounted inside AppEntryGate, updating onboardingProvider triggers
+      // AppEntryGate to transition to AuthScreen or ResponsiveScaffold. Only
+      // replace the route explicitly when TutorialScreen was pushed standalone.
+      if (context.findAncestorWidgetOfExactType<AppEntryGate>() == null) {
+        final target = ref.read(authProvider).isAuthenticated
+            ? const ResponsiveScaffold()
+            : const AuthScreen();
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute<void>(builder: (_) => target),
+        );
+      }
+      return;
     }
     if (mounted && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
@@ -191,11 +209,13 @@ class _TutorialScreenState extends ConsumerState<TutorialScreen> {
                     children: [
                       Expanded(
                         child: OutlinedButton(
-                          onPressed: () {
-                            ref.read(reminderProvider.notifier).setupFirstTimeReminder(
+                          onPressed: () async {
+                            await ref.read(reminderProvider.notifier).setupFirstTimeReminder(
                               enabled: false,
                             );
-                            Navigator.of(ctx).pop();
+                            if (mounted) {
+                              Navigator.of(context, rootNavigator: true).pop();
+                            }
                           },
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -207,12 +227,14 @@ class _TutorialScreenState extends ConsumerState<TutorialScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: ElevatedButton(
-                          onPressed: () {
-                            ref.read(reminderProvider.notifier).setupFirstTimeReminder(
+                          onPressed: () async {
+                            await ref.read(reminderProvider.notifier).setupFirstTimeReminder(
                               enabled: true,
                               time: selectedTime,
                             );
-                            Navigator.of(ctx).pop();
+                            if (mounted) {
+                              Navigator.of(context, rootNavigator: true).pop();
+                            }
                           },
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.primary,

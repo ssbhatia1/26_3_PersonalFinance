@@ -1,0 +1,156 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:personal_finance/core/database/app_database.dart';
+import 'package:personal_finance/features/accounts/data/models/account.dart';
+import 'package:personal_finance/features/accounts/data/repositories/account_repository.dart';
+import 'package:personal_finance/features/loans/data/models/loan.dart';
+import 'package:personal_finance/features/loans/data/repositories/loan_repository.dart';
+import 'package:personal_finance/features/transactions/data/repositories/transaction_repository.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  setUpAll(() {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  });
+
+  late AppDatabase database;
+  late AccountRepository accounts;
+  late LoanRepository loans;
+
+  setUp(() async {
+    database = AppDatabase.inMemory(seedData: false);
+    await database.ensureTablesAndDemoUser();
+    accounts = AccountRepository(database);
+    loans = LoanRepository(database, TransactionRepository(database));
+    await accounts.createAccount(const Account(
+      id: 'loan-test-account',
+      userId: 'usr_demo_primary',
+      accountToken: 'loan-test-account-token',
+      name: 'Loan Test Account',
+      type: 'checking',
+      openingBalance: 1000,
+      currentBalance: 1000,
+      currency: 'INR',
+    ));
+  });
+
+  tearDown(() async => database.close());
+
+  Loan loan({String id = 'loan-test-1', String type = 'borrowed'}) => Loan(
+        id: id,
+        accountId: 'loan-test-account',
+        borrowerLenderName: 'Test Counterparty',
+        loanType: type,
+        principal: 500,
+        outstandingBalance: 500,
+        startDate: DateTime(2026, 1, 1),
+        termMonths: 12,
+      );
+
+  test('loan disbursement and loan row commit together with correct balance sign', () async {
+    await loans.createLoan(loan(), disburseToAccount: true);
+    expect((await accounts.getAccountById('loan-test-account'))!.currentBalance, 1500);
+    expect((await loans.getAllLoans(userId: 'usr_demo_primary')), hasLength(1));
+    final db = await database.database;
+    expect(await db.query('transactions', where: 'reference_number = ?', whereArgs: ['loan-disbursement:loan-test-1']), hasLength(1));
+
+    await loans.createLoan(loan(id: 'loan-test-2', type: 'lent'), disburseToAccount: true);
+    expect((await accounts.getAccountById('loan-test-account'))!.currentBalance, 1000);
+  });
+
+  test('repayment stores principal and interest and applies one atomic ledger transaction', () async {
+    final borrowed = loan();
+    await loans.createLoan(borrowed);
+    await loans.recordLoanRepayment(
+      loan: borrowed,
+      paymentAmount: 110.00,
+      paymentAccountId: 'loan-test-account',
+      interestAmount: 10.00,
+      note: 'Installment',
+      idempotencyKey: 'repayment-request-1',
+    );
+
+    expect((await accounts.getAccountById('loan-test-account'))!.currentBalance, 890);
+    final db = await database.database;
+    final savedLoan = await db.query('loans', where: 'id = ?', whereArgs: [borrowed.id]);
+    expect(savedLoan.single['outstanding_balance'], 400);
+    final repayments = await loans.getLoanRepayments(borrowed.id);
+    expect(repayments, hasLength(1));
+    expect(repayments.single.paymentAmount, 110);
+    expect(repayments.single.principalAmount, 100);
+    expect(repayments.single.interestAmount, 10);
+    final txRows = await db.query('transactions', where: 'reference_number = ?', whereArgs: ['loan-repayment:repayment-request-1']);
+    expect(txRows, hasLength(1));
+    expect(txRows.single['amount'], 110);
+
+    // A retry with the same request key has no second balance or history effect.
+    await loans.recordLoanRepayment(
+      loan: borrowed,
+      paymentAmount: 110,
+      paymentAccountId: 'loan-test-account',
+      interestAmount: 10,
+      note: 'Installment',
+      idempotencyKey: 'repayment-request-1',
+    );
+    expect((await accounts.getAccountById('loan-test-account'))!.currentBalance, 890);
+    await loans.recordLoanRepayment(
+      loan: borrowed,
+      paymentAmount: 400,
+      paymentAccountId: 'loan-test-account',
+      idempotencyKey: 'repayment-request-final',
+    );
+    expect((await accounts.getAccountById('loan-test-account'))!.currentBalance, 490);
+    final closedLoan = await db.query('loans', where: 'id = ?', whereArgs: [borrowed.id]);
+    expect(closedLoan.single['status'], 'closed');
+    await loans.recordLoanRepayment(
+      loan: borrowed,
+      paymentAmount: 400,
+      paymentAccountId: 'loan-test-account',
+      idempotencyKey: 'repayment-request-final',
+    );
+    expect((await accounts.getAccountById('loan-test-account'))!.currentBalance, 490);
+    expect(await loans.getLoanRepayments(borrowed.id), hasLength(2));
+  });
+
+  test('lent-loan repayment increases the selected account and duplicate keys reject changed data', () async {
+    final lent = loan(type: 'lent');
+    await loans.createLoan(lent);
+    await loans.recordLoanRepayment(
+      loan: lent,
+      paymentAmount: 75,
+      paymentAccountId: 'loan-test-account',
+      interestAmount: 5,
+      idempotencyKey: 'lent-repayment-1',
+    );
+    expect((await accounts.getAccountById('loan-test-account'))!.currentBalance, 1075);
+    await expectLater(
+      loans.recordLoanRepayment(
+        loan: lent,
+        paymentAmount: 76,
+        paymentAccountId: 'loan-test-account',
+        interestAmount: 5,
+        idempotencyKey: 'lent-repayment-1',
+      ),
+      throwsStateError,
+    );
+    expect((await accounts.getAccountById('loan-test-account'))!.currentBalance, 1075);
+    expect(await loans.getLoanRepayments(lent.id), hasLength(1));
+  });
+
+  test('overpayment rolls back and loans with ledger history cannot be deleted', () async {
+    final borrowed = loan();
+    await loans.createLoan(borrowed, disburseToAccount: true);
+    await expectLater(
+      loans.recordLoanRepayment(
+        loan: borrowed,
+        paymentAmount: 600,
+        paymentAccountId: 'loan-test-account',
+      ),
+      throwsStateError,
+    );
+    expect((await accounts.getAccountById('loan-test-account'))!.currentBalance, 1500);
+    expect((await loans.getLoanRepayments(borrowed.id)), isEmpty);
+    await expectLater(loans.deleteLoan(borrowed.id), throwsStateError);
+    expect(await loans.getAllLoans(userId: 'usr_demo_primary'), hasLength(1));
+  });
+}

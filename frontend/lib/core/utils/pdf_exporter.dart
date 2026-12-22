@@ -26,15 +26,19 @@ class PdfExporter {
     final nowStr = DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.now());
 
     // Calculate Summary Metrics
-    final double totalAssets = summary['totalAssets'] ??
-        accounts
-            .where((a) => a.isAsset)
-            .fold(0.0, (s, a) => s + (a.currentBalance ?? 0.0));
-    final double totalLiabilities = summary['totalLiabilities'] ??
-        accounts
-            .where((a) => a.isLiability)
-            .fold(0.0, (s, a) => s + (a.currentBalance?.abs() ?? 0.0));
-    final double netWorth = summary['netWorth'] ?? (totalAssets - totalLiabilities);
+    final double totalAssets = summary.containsKey('totalAssets')
+        ? summary['totalAssets']!
+        : accounts
+              .where((a) => a.isAsset)
+              .fold(0.0, (s, a) => s + a.currentBalance);
+    final double totalLiabilities = summary.containsKey('totalLiabilities')
+        ? summary['totalLiabilities']!
+        : accounts
+              .where((a) => a.isLiability)
+              .fold(0.0, (s, a) => s + a.currentBalance.abs());
+    final double netWorth = summary.containsKey('netWorth')
+        ? summary['netWorth']!
+        : totalAssets - totalLiabilities;
 
     final totalIncome = transactions
         .where((t) => t.isIncome)
@@ -154,12 +158,12 @@ class PdfExporter {
                   ),
                   _buildPdfKpi(
                     'Total Assets',
-                    '$currency ${(totalAssets ?? 0.0).toStringAsFixed(2)}',
+                    '$currency ${totalAssets.toStringAsFixed(2)}',
                     PdfColors.green700,
                   ),
                   _buildPdfKpi(
                     'Liabilities',
-                    '$currency ${(totalLiabilities ?? 0.0).toStringAsFixed(2)}',
+                    '$currency ${totalLiabilities.toStringAsFixed(2)}',
                     PdfColors.orange800,
                   ),
                   _buildPdfKpi(
@@ -200,7 +204,12 @@ class PdfExporter {
                   horizontal: 8,
                   vertical: 4,
                 ),
-                headers: ['Account Name', 'Type', 'Institution', 'Current Balance'],
+                headers: [
+                  'Account Name',
+                  'Type',
+                  'Institution',
+                  'Current Balance',
+                ],
                 data: accounts.map((a) {
                   return [
                     a.name,
@@ -230,13 +239,21 @@ class PdfExporter {
                   fontSize: 10,
                   color: PdfColors.white,
                 ),
-                headerDecoration: const pw.BoxDecoration(color: PdfColors.blue700),
+                headerDecoration: const pw.BoxDecoration(
+                  color: PdfColors.blue700,
+                ),
                 cellStyle: const pw.TextStyle(fontSize: 9),
                 cellPadding: const pw.EdgeInsets.symmetric(
                   horizontal: 8,
                   vertical: 4,
                 ),
-                headers: ['Goal Name', 'Target Amount', 'Current Saved', 'Target Date', 'Status'],
+                headers: [
+                  'Goal Name',
+                  'Target Amount',
+                  'Current Saved',
+                  'Target Date',
+                  'Status',
+                ],
                 data: goals.map((g) {
                   final pct = (g.progressPercentage * 100).toStringAsFixed(0);
                   return [
@@ -264,7 +281,7 @@ class PdfExporter {
             if (transactions.isEmpty)
               pw.Text(
                 'No transaction records found for the selected filter.',
-                style: const pw.TextStyle(
+                style: pw.TextStyle(
                   fontSize: 10,
                   fontStyle: pw.FontStyle.italic,
                   color: PdfColors.grey600,
@@ -277,13 +294,21 @@ class PdfExporter {
                   fontSize: 9,
                   color: PdfColors.white,
                 ),
-                headerDecoration: const pw.BoxDecoration(color: PdfColors.grey800),
+                headerDecoration: const pw.BoxDecoration(
+                  color: PdfColors.grey800,
+                ),
                 cellStyle: const pw.TextStyle(fontSize: 8),
                 cellPadding: const pw.EdgeInsets.symmetric(
                   horizontal: 6,
                   vertical: 4,
                 ),
-                headers: ['Date', 'Type', 'Category / Payee', 'Amount', 'Description'],
+                headers: [
+                  'Date',
+                  'Type',
+                  'Category / Payee',
+                  'Amount',
+                  'Description',
+                ],
                 data: transactions.take(300).map((t) {
                   final typeStr = t.type.toUpperCase();
                   final payee = t.payeePayer ?? t.categoryName ?? '-';

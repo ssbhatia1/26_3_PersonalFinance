@@ -13,6 +13,15 @@ class UserSession {
 
   bool get isExpired => DateTime.now().isAfter(expiresAt);
 
+  UserSession copyWithToken(String value) {
+    return UserSession(
+      token: value,
+      userId: userId,
+      createdAt: createdAt,
+      expiresAt: expiresAt,
+    );
+  }
+
   Map<String, dynamic> toMap() {
     return {
       'token': token,

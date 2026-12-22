@@ -1,21 +1,52 @@
 spring:
+  application:
+    name: personal-finance-backend
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
   datasource:
-    url: jdbc:postgresql://localhost:5432/personal_finance_db
-    username: postgres
-    password: priyankapawar8101
+    url: ${DB_URL:}
+    username: ${DB_USERNAME:}
+    password: ${DB_PASSWORD:}
     driver-class-name: org.postgresql.Driver
-
   jpa:
+    open-in-view: false
     hibernate:
-      ddl-auto: update
-    show-sql: true
+      ddl-auto: validate
     properties:
       hibernate:
-        format_sql: true
+        format_sql: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
 
 server:
-  port: 8080
+  port: ${PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
 
-jwt:
-  secret: ${JWT_SECRET}
-  expiration: ${JWT_EXPIRATION_MS:86400000}
+app:
+  scheduler:
+    # Development overrides this to false. Production may use interval or cron.
+    enabled: true
+    interval: PT5M
+    initial-delay: PT30S
+    cron: ""
+    batch-size: 100
+    max-occurrences-per-schedule: 100
+    retry-limit: 1
+  security:
+    jwt-secret-base64: ${JWT_SECRET_BASE64:}
+    access-token-ttl: PT15M
+    refresh-token-ttl: P30D
+  attachments:
+    storage-directory: ${ATTACHMENT_STORAGE_DIRECTORY:./data/attachments}
+    max-size-bytes: ${ATTACHMENT_MAX_SIZE_BYTES:10485760}
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name:},%X{correlationId:-}]"

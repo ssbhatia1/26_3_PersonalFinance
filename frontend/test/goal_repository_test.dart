@@ -98,7 +98,9 @@ void main() {
   });
 
   test('Automatically syncs linked Goal current amount when transactions occur on linked account', () async {
-    const userId = 'usr_test_user';
+    // Use the owner created by AppDatabase.inMemory().  SQLite foreign keys
+    // are enabled in tests, so linked records must reference a real user.
+    const userId = 'usr_demo_primary';
     final account = Account(
       id: 'acc_savings_goal',
       userId: userId,
@@ -167,5 +169,28 @@ void main() {
     await goalRepo.deleteGoal('goal_delete_me');
     goals = await goalRepo.getAllGoals(userId: userId);
     expect(goals.isEmpty, true);
+  });
+
+  test('rolls back goal contribution if funding account does not exist', () async {
+    final goal = FinancialGoal(
+      id: 'goal_atomic_rollback',
+      name: 'Emergency',
+      targetAmount: 10000.0,
+      currentAmount: 1000.0,
+      targetDate: DateTime.now().add(const Duration(days: 90)),
+    );
+    await goalRepo.createGoal(goal);
+
+    await expectLater(
+      goalRepo.contributeToGoal(
+        goal.id,
+        500.0,
+        fundingAccountId: 'missing_account_id',
+      ),
+      throwsA(isA<StateError>()),
+    );
+
+    final goals = await goalRepo.getAllGoals();
+    expect(goals.single.currentAmount, 1000.0);
   });
 }
