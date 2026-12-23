@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:csv/csv.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -118,7 +118,7 @@ class SettingsRepository {
   }
 
   /// Exports full financial ledger into formatted JSON backup
-  Future<String> exportFullBackupJson() async {
+  Future<String> exportFullBackupJson({String? notesOwnerId}) async {
     final db = await _dbManager.database;
 
     final accountRows = await db.query(DatabaseTables.accounts);
@@ -137,22 +137,51 @@ class SettingsRepository {
     final goals = await db.query(DatabaseTables.financialGoals);
     final settings = await db.query(DatabaseTables.settings);
     final accountAdjustments = await db.query(DatabaseTables.accountAdjustments);
+    final notes = notesOwnerId == null
+        ? <Map<String, Object?>>[]
+        : await db.query(
+            DatabaseTables.financialNotes,
+            where: 'owner_id = ?',
+            whereArgs: [notesOwnerId],
+            orderBy: 'updated_at DESC',
+          );
     final attachmentRows = await db.query(DatabaseTables.attachments);
-    final attachmentDir = Directory(p.join(p.dirname(await _dbManager.databasePath), 'attachments'));
+    final attachmentDir = kIsWeb
+        ? null
+        : Directory(
+            p.join(p.dirname(await _dbManager.databasePath), 'attachments'),
+          );
     final attachments = <Map<String, dynamic>>[];
     for (final row in attachmentRows) {
       final attachment = Map<String, dynamic>.from(row);
       final storedPath = attachment['file_path']?.toString() ?? '';
-      final file = File(p.isAbsolute(storedPath) ? storedPath : p.join(attachmentDir.path, storedPath));
-      if (await file.exists()) {
-        final bytes = await file.readAsBytes();
+      final storedData = attachment.remove('file_data');
+      Uint8List? bytes;
+      if (storedData is Uint8List) {
+        bytes = storedData;
+      } else if (storedData is List<int>) {
+        bytes = Uint8List.fromList(storedData);
+      }
+      if (bytes == null && attachmentDir != null) {
+        final file = _managedAttachmentFile(storedPath, attachmentDir);
+        if (file != null && await file.exists()) {
+          bytes = await file.readAsBytes();
+        }
+      }
+      if (bytes != null) {
         attachment['backupContentBase64'] = base64Encode(bytes);
         attachment['backupContentSha256'] = sha256.convert(bytes).toString();
       } else {
         attachment['backupContentBase64'] = null;
         attachment['backupContentSha256'] = null;
       }
-      attachment['file_path'] = 'attachments/${attachment['id']}/${p.basename(storedPath)}';
+      final safeName = p.basename(
+        (attachment['file_name']?.toString() ?? 'attachment').replaceAll(
+          '\\',
+          '/',
+        ),
+      );
+      attachment['file_path'] = 'attachments/${attachment['id']}/$safeName';
       attachments.add(attachment);
     }
 
@@ -170,6 +199,7 @@ class SettingsRepository {
       'settings': settings.where((row) => !_isSensitiveSetting(row['key']?.toString() ?? '')).toList(),
       'accountAdjustments': accountAdjustments,
       'attachments': attachments,
+      'notes': notes,
     };
     final checksum = sha256.convert(utf8.encode(jsonEncode(payload))).toString();
     final counts = {
@@ -215,9 +245,11 @@ class SettingsRepository {
         // Native save dialogs handle overwrite confirmation; generated names are unique.
         return path;
       }
+      if (kIsWeb) return defaultFileName;
       // If user canceled the picker dialog, return null
       return null;
     } catch (_) {
+      if (kIsWeb) rethrow;
       // Platform might not support saveFile or threw error (e.g. headless/test env)
     }
 
@@ -370,20 +402,42 @@ class SettingsRepository {
     return filtered;
   }
 
+  File? _managedAttachmentFile(String storedPath, Directory attachmentDir) {
+    if (storedPath.trim().isEmpty) return null;
+    final normalizedRoot = p.normalize(p.absolute(attachmentDir.path));
+    final segments = p.split(storedPath);
+    final candidate = p.isAbsolute(storedPath)
+        ? p.normalize(storedPath)
+        : p.normalize(
+            segments.isNotEmpty && segments.first == 'attachments'
+                ? p.join(p.dirname(normalizedRoot), storedPath)
+                : p.join(normalizedRoot, storedPath),
+          );
+    if (!p.isWithin(normalizedRoot, candidate)) return null;
+    return File(candidate);
+  }
+
   /// Imports complete backup JSON into database
-  Future<Map<String, int>> importBackupJson(String jsonContent) async {
+  Future<Map<String, int>> importBackupJson(
+    String jsonContent, {
+    String? currentOwnerId,
+  }) async {
     final data = _backupValidator.validate(
       jsonContent,
       supportedSchemaVersion: DatabaseMigrations.currentVersion,
     );
     final db = await _dbManager.database;
     // Persist a logical recovery snapshot before updating any existing rows.
-    if (db.path != inMemoryDatabasePath && db.path != ':memory:') {
+    if (!kIsWeb &&
+        db.path != inMemoryDatabasePath &&
+        db.path != ':memory:') {
       final backupDirectory = Directory(p.join(p.dirname(db.path), 'backups'));
       final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(':', '').replaceAll('.', '');
       await _writeWithoutOverwrite(
         p.join(backupDirectory.path, 'pre_restore_$stamp.json'),
-        utf8.encode(await exportFullBackupJson()),
+        utf8.encode(
+          await exportFullBackupJson(notesOwnerId: currentOwnerId),
+        ),
       );
     }
 
@@ -407,6 +461,7 @@ class SettingsRepository {
         final adjustmentCols = await _getTableColumns(txn, DatabaseTables.accountAdjustments);
         final paymentRecordCols = await _getTableColumns(txn, DatabaseTables.paymentRecords);
         final attachmentCols = await _getTableColumns(txn, DatabaseTables.attachments);
+        final noteCols = await _getTableColumns(txn, DatabaseTables.financialNotes);
 
         // 1. Import users (MUST be imported before accounts due to foreign key constraints on user_id)
         if (data['users'] is List) {
@@ -420,6 +475,41 @@ class SettingsRepository {
         // Get set of all valid user IDs in database
         final userRows = await txn.query(DatabaseTables.users, columns: ['id']);
         final validUserIds = userRows.map((r) => r['id'].toString()).toSet();
+
+        if (data['notes'] is List) {
+          for (final row in data['notes']) {
+            final noteMap = Map<String, dynamic>.from(row as Map);
+            final noteOwnerId = noteMap['owner_id']?.toString();
+            if (noteOwnerId == null || !validUserIds.contains(noteOwnerId)) {
+              if (currentOwnerId == null ||
+                  !validUserIds.contains(currentOwnerId)) {
+                throw const FormatException(
+                  'Notes can only be restored for a signed-in local user.',
+                );
+              }
+              noteMap['owner_id'] = currentOwnerId;
+            }
+
+            final existing = await txn.query(
+              DatabaseTables.financialNotes,
+              columns: ['owner_id'],
+              where: 'id = ?',
+              whereArgs: [noteMap['id']],
+              limit: 1,
+            );
+            if (existing.isNotEmpty &&
+                existing.single['owner_id'] != noteMap['owner_id']) {
+              throw const FormatException(
+                'Backup note ID conflicts with a note owned by another user.',
+              );
+            }
+            await _restoreRow(
+              txn,
+              DatabaseTables.financialNotes,
+              _filterValidColumns(noteMap, noteCols),
+            );
+          }
+        }
 
         // 2. Import categories
         if (data['categories'] is List) {
@@ -607,17 +697,42 @@ class SettingsRepository {
             }
             final encoded = attMap.remove('backupContentBase64');
             final expectedHash = attMap.remove('backupContentSha256');
+            attMap.remove('file_data');
             if (encoded is String && encoded.isNotEmpty) {
               final bytes = base64Decode(encoded);
               if (expectedHash is! String || sha256.convert(bytes).toString() != expectedHash) {
                 throw const FormatException('An attachment failed its integrity check.');
               }
-              final safeName = p.basename(attMap['file_name']?.toString() ?? 'attachment.bin');
-              final target = File(p.join(p.dirname(await _dbManager.databasePath), 'attachments', 'restored', _uuid.v4(), safeName));
-              await target.parent.create(recursive: true);
-              await target.writeAsBytes(bytes, flush: true);
-              createdAttachmentFiles.add(target);
-              attMap['file_path'] = target.path;
+              if (bytes.isEmpty ||
+                  bytes.length > 10 * 1024 * 1024) {
+                throw const FormatException(
+                  'An attachment has an invalid file size.',
+                );
+              }
+              final safeName = p.basename(
+                (attMap['file_name']?.toString() ?? 'attachment.bin')
+                    .replaceAll('\\', '/'),
+              );
+              if (kIsWeb) {
+                attMap['file_path'] = 'web:${attMap['id']}';
+                attMap['file_data'] = Uint8List.fromList(bytes);
+                attMap['file_size'] = bytes.length;
+              } else {
+                final target = File(
+                  p.join(
+                    p.dirname(await _dbManager.databasePath),
+                    'attachments',
+                    'restored',
+                    _uuid.v4(),
+                    safeName,
+                  ),
+                );
+                await target.parent.create(recursive: true);
+                await target.writeAsBytes(bytes, flush: true);
+                createdAttachmentFiles.add(target);
+                attMap['file_path'] = target.path;
+                attMap['file_size'] = bytes.length;
+              }
             }
             await _restoreRow(txn, DatabaseTables.attachments, _filterValidColumns(attMap, attachmentCols));
           }

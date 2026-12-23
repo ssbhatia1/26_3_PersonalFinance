@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -7,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../attachments/data/models/attachment.dart';
+import '../../../attachments/data/repositories/attachment_repository.dart';
 import '../../data/models/transaction.dart';
 import '../../../accounts/presentation/providers/account_provider.dart';
 import '../../../attachments/presentation/providers/attachment_provider.dart';
@@ -32,10 +34,12 @@ class TransactionFormScreen extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<TransactionFormScreen> createState() => _TransactionFormScreenState();
+  ConsumerState<TransactionFormScreen> createState() =>
+      _TransactionFormScreenState();
 }
 
-class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> with SingleTickerProviderStateMixin {
+class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen>
+    with SingleTickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
   final _uuid = const Uuid();
 
@@ -47,7 +51,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
 
   late final String _transactionId;
   List<AttachmentModel> _attachments = [];
-  final List<PlatformFile> _stagedFiles = [];
+  final Map<String, PlatformFile> _stagedFiles = {};
   final List<String> _removedAttachmentIds = [];
   bool _isLoadingAttachments = false;
 
@@ -66,7 +70,9 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
     final tx = widget.transactionToEdit;
     _transactionId = tx?.id ?? _uuid.v4();
 
-    _amountController = TextEditingController(text: tx != null ? tx.amount.toString() : '');
+    _amountController = TextEditingController(
+      text: tx != null ? tx.amount.toString() : '',
+    );
     _descriptionController = TextEditingController(text: tx?.description ?? '');
     _payeeController = TextEditingController(text: tx?.payeePayer ?? '');
     _notesController = TextEditingController(text: tx?.notes ?? '');
@@ -77,7 +83,11 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
     } else {
       initialIdx = widget.initialTabIndex ?? 0;
     }
-    _tabController = TabController(length: 3, vsync: this, initialIndex: initialIdx);
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: initialIdx,
+    );
 
     if (tx != null) {
       _sourceAccountId = tx.sourceAccountId;
@@ -124,31 +134,75 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
     try {
       final result = await FilePicker.pickFiles(
         allowMultiple: true,
-        type: FileType.any,
+        type: FileType.custom,
+        allowedExtensions: AttachmentRepository.supportedExtensions.toList(),
       );
 
-      if (result.isNotEmpty) {
-        setState(() {
-          for (final file in result) {
-            if (file.path != null && file.path!.isNotEmpty) {
-              final fileName = file.name;
-              final detectedType = _detectMimeType(fileName);
-              final diskFile = File(file.path!);
-              final size = diskFile.existsSync() ? diskFile.lengthSync() : 0;
-              final newAttachment = AttachmentModel(
-                id: _uuid.v4(),
+      if (result.isEmpty) return;
+      final repository = ref.read(attachmentRepositoryProvider);
+      final acceptedAttachments = <AttachmentModel>[];
+      final acceptedFiles = <String, PlatformFile>{};
+      final rejectedFiles = <String>[];
+      for (final file in result) {
+        try {
+          final path = file.path;
+          final isByteBacked = kIsWeb || path == null || path.isEmpty;
+          if (isByteBacked) {
+            final bytes = await file.readAsBytes();
+            repository.validateFileBytes(bytes: bytes, fileName: file.name);
+            final id = _uuid.v4();
+            acceptedAttachments.add(
+              AttachmentModel(
+                id: id,
                 transactionId: _transactionId,
-                fileName: fileName,
-                filePath: file.path!,
-                fileType: detectedType,
-                fileSize: size,
+                fileName: file.name,
+                filePath: 'staged:$id',
+                fileType: _detectMimeType(file.name),
+                fileSize: bytes.length,
                 uploadedAt: DateTime.now(),
-              );
-              _attachments.add(newAttachment);
-              _stagedFiles.add(file);
-            }
+                fileData: bytes,
+              ),
+            );
+            acceptedFiles[id] = file;
+          } else {
+            await repository.validateSourceFile(
+              sourcePath: path,
+              fileName: file.name,
+            );
+            final id = _uuid.v4();
+            acceptedAttachments.add(
+              AttachmentModel(
+                id: id,
+                transactionId: _transactionId,
+                fileName: file.name,
+                filePath: path,
+                fileType: _detectMimeType(file.name),
+                fileSize: await file.length(),
+                uploadedAt: DateTime.now(),
+              ),
+            );
+            acceptedFiles[id] = file;
           }
+        } catch (error) {
+          rejectedFiles.add('${file.name}: $error');
+        }
+      }
+
+      if (mounted && acceptedFiles.isNotEmpty) {
+        setState(() {
+          _attachments.addAll(acceptedAttachments);
+          _stagedFiles.addAll(acceptedFiles);
         });
+      }
+      if (mounted && rejectedFiles.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Some attachments were rejected: ${rejectedFiles.join('; ')}',
+            ),
+            backgroundColor: AppColors.error,
+          ),
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -178,8 +232,8 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
   void _removeAttachment(AttachmentModel att) {
     setState(() {
       _attachments.removeWhere((a) => a.id == att.id);
-      _stagedFiles.removeWhere((f) => f.path == att.filePath);
-      if (widget.transactionToEdit != null && !_stagedFiles.any((f) => f.path == att.filePath)) {
+      final wasStaged = _stagedFiles.remove(att.id) != null;
+      if (widget.transactionToEdit != null && !wasStaged) {
         _removedAttachmentIds.add(att.id);
       }
     });
@@ -211,6 +265,10 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
         return 'application/msword';
       case '.docx':
         return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      case '.xls':
+        return 'application/vnd.ms-excel';
+      case '.xlsx':
+        return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
       default:
         return 'application/octet-stream';
     }
@@ -258,7 +316,10 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
           time?.hour ?? _selectedDate.hour,
           time?.minute ?? _selectedDate.minute,
         );
-        if (_selectedDate.isAfter(DateTime.now().add(const Duration(minutes: 10))) && widget.transactionToEdit == null) {
+        if (_selectedDate.isAfter(
+              DateTime.now().add(const Duration(minutes: 10)),
+            ) &&
+            widget.transactionToEdit == null) {
           _isScheduledPayment = true;
         }
       });
@@ -287,24 +348,34 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
     final allAccounts = ref.read(accountProvider).accounts;
     final finalSourceId = allAccounts.any((a) => a.id == _sourceAccountId)
         ? _sourceAccountId!
-        : (allAccounts.isNotEmpty ? allAccounts.first.id : (_sourceAccountId ?? ''));
+        : (allAccounts.isNotEmpty
+              ? allAccounts.first.id
+              : (_sourceAccountId ?? ''));
 
     String? finalDestId;
     if (type == 'transfer') {
-      final destCandidates = allAccounts.where((a) => a.id != finalSourceId).toList();
-      finalDestId = (_destinationAccountId != null && destCandidates.any((a) => a.id == _destinationAccountId))
+      final destCandidates = allAccounts
+          .where((a) => a.id != finalSourceId)
+          .toList();
+      finalDestId =
+          (_destinationAccountId != null &&
+              destCandidates.any((a) => a.id == _destinationAccountId))
           ? _destinationAccountId
           : (destCandidates.isNotEmpty ? destCandidates.first.id : null);
 
       if (finalDestId == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please select a destination account for transfer.')),
+          const SnackBar(
+            content: Text('Please select a destination account for transfer.'),
+          ),
         );
         return;
       }
       if (finalSourceId == finalDestId) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Source and destination accounts must be different.')),
+          const SnackBar(
+            content: Text('Source and destination accounts must be different.'),
+          ),
         );
         return;
       }
@@ -317,15 +388,63 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
     final finalCategoryId = type == 'transfer'
         ? null
         : (categories.any((c) => c.id == _selectedCategoryId)
-            ? _selectedCategoryId
-            : (categories.isNotEmpty ? categories.first.id : null));
+              ? _selectedCategoryId
+              : (categories.isNotEmpty ? categories.first.id : null));
+
+    final attRepo = ref.read(attachmentRepositoryProvider);
+    final stagedAttachments = _attachments
+        .where((attachment) => _stagedFiles.containsKey(attachment.id))
+        .toList();
+    if (_isScheduledPayment && !isEditing && stagedAttachments.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Attachments can be added after a scheduled payment is recorded.',
+          ),
+        ),
+      );
+      return;
+    }
+    try {
+      for (final attachment in stagedAttachments) {
+        final staged = _stagedFiles[attachment.id]!;
+        if (attachment.fileData != null) {
+          attRepo.validateFileBytes(
+            bytes: attachment.fileData!,
+            fileName: attachment.fileName,
+          );
+        } else if (staged.path != null && staged.path!.isNotEmpty) {
+          await attRepo.validateSourceFile(
+            sourcePath: staged.path!,
+            fileName: staged.name,
+          );
+        } else {
+          attRepo.validateFileBytes(
+            bytes: await staged.readAsBytes(),
+            fileName: staged.name,
+          );
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('An attachment is no longer available: $error'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+      return;
+    }
 
     if (_isScheduledPayment && !isEditing) {
       final title = _descriptionController.text.trim().isNotEmpty
           ? _descriptionController.text.trim()
           : (_payeeController.text.trim().isNotEmpty
-              ? _payeeController.text.trim()
-              : (type == 'transfer' ? 'Scheduled Transfer' : 'Scheduled Payment'));
+                ? _payeeController.text.trim()
+                : (type == 'transfer'
+                      ? 'Scheduled Transfer'
+                      : 'Scheduled Payment'));
 
       final schedule = RecurringTransaction(
         id: _uuid.v4(),
@@ -347,9 +466,11 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(_scheduleFrequency == 'once'
-                ? 'One-time payment scheduled for ${DateFormatter.formatFullDate(_selectedDate)}'
-                : 'Recurring schedule created starting ${DateFormatter.formatFullDate(_selectedDate)}'),
+            content: Text(
+              _scheduleFrequency == 'once'
+                  ? 'One-time payment scheduled for ${DateFormatter.formatFullDate(_selectedDate)}'
+                  : 'Recurring schedule created starting ${DateFormatter.formatFullDate(_selectedDate)}',
+            ),
             backgroundColor: AppColors.asset,
           ),
         );
@@ -390,25 +511,31 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
     }
 
     // Process attachments
-    final attRepo = ref.read(attachmentRepositoryProvider);
-
     // 1. Delete removed attachments
+    final attachmentFailures = <String>[];
     for (final removeId in _removedAttachmentIds) {
-      await attRepo.deleteAttachment(removeId);
+      try {
+        await attRepo.deleteAttachment(removeId);
+      } catch (error) {
+        attachmentFailures.add('Could not remove attachment: $error');
+      }
     }
 
     // 2. Save newly staged attachments
-    for (final staged in _stagedFiles) {
-      if (staged.path != null && _attachments.any((a) => a.filePath == staged.path)) {
-        final diskFile = File(staged.path!);
-        final size = diskFile.existsSync() ? diskFile.lengthSync() : 0;
+    for (final attachment in stagedAttachments) {
+      final staged = _stagedFiles[attachment.id]!;
+      try {
         await attRepo.copyAndSaveAttachment(
           transactionId: _transactionId,
-          sourcePath: staged.path!,
+          sourcePath: staged.path,
+          fileBytes: attachment.fileData ??
+              (staged.path == null || staged.path!.isEmpty || kIsWeb
+                  ? await staged.readAsBytes()
+                  : null),
           fileName: staged.name,
-          fileSize: size,
-          fileType: _detectMimeType(staged.name),
         );
+      } catch (error) {
+        attachmentFailures.add('${staged.name}: $error');
       }
     }
 
@@ -416,7 +543,64 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
     ref.invalidate(transactionAttachmentsProvider(_transactionId));
     await ref.read(transactionProvider.notifier).loadTransactions();
 
-    if (mounted) Navigator.pop(context);
+    if (mounted) {
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context);
+      if (attachmentFailures.isNotEmpty) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Transaction saved, but some attachments could not be updated: '
+              '${attachmentFailures.join('; ')}',
+            ),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _buildAttachmentThumbnail(AttachmentModel attachment) {
+    if (attachment.isImage && attachment.fileData != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Image.memory(
+          attachment.fileData!,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const Icon(
+            Icons.image_rounded,
+            color: AppColors.primary,
+            size: 20,
+          ),
+        ),
+      );
+    }
+    if (attachment.isImage &&
+        !kIsWeb &&
+        attachment.filePath.isNotEmpty &&
+        File(attachment.filePath).existsSync()) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Image.file(
+          File(attachment.filePath),
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const Icon(
+            Icons.image_rounded,
+            color: AppColors.primary,
+            size: 20,
+          ),
+        ),
+      );
+    }
+    return Icon(
+      attachment.isPdf
+          ? Icons.picture_as_pdf_rounded
+          : (attachment.isText
+                ? Icons.description_rounded
+                : Icons.insert_drive_file_rounded),
+      color: attachment.isPdf ? AppColors.expense : AppColors.transfer,
+      size: 20,
+    );
   }
 
   @override
@@ -458,13 +642,19 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                   child: Container(
                     width: 40,
                     height: 4,
-                    decoration: BoxDecoration(color: Colors.grey[600], borderRadius: BorderRadius.circular(2)),
+                    decoration: BoxDecoration(
+                      color: Colors.grey[600],
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 14),
                 Text(
                   isEditing ? 'Edit Transaction' : 'Record Transaction',
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
@@ -482,7 +672,9 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                     indicator: BoxDecoration(
                       color: _currentType == 'income'
                           ? AppColors.income
-                          : (_currentType == 'transfer' ? AppColors.transfer : AppColors.expense),
+                          : (_currentType == 'transfer'
+                                ? AppColors.transfer
+                                : AppColors.expense),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     labelColor: Colors.white,
@@ -500,11 +692,19 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                 TextFormField(
                   controller: _amountController,
                   autofocus: true,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                  ),
                   decoration: InputDecoration(
                     prefixText: '$curr ',
-                    prefixStyle: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+                    prefixStyle: const TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                    ),
                     hintText: '0.00',
                     labelText: 'Amount *',
                   ),
@@ -523,8 +723,12 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                       ? _sourceAccountId
                       : (accounts.isNotEmpty ? accounts.first.id : null),
                   decoration: InputDecoration(
-                    labelText: _currentType == 'transfer' ? 'From Account *' : 'Account *',
-                    prefixIcon: const Icon(Icons.account_balance_wallet_outlined),
+                    labelText: _currentType == 'transfer'
+                        ? 'From Account *'
+                        : 'Account *',
+                    prefixIcon: const Icon(
+                      Icons.account_balance_wallet_outlined,
+                    ),
                   ),
                   items: accounts.map((a) {
                     return DropdownMenuItem(
@@ -542,11 +746,17 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                 if (_currentType == 'transfer') ...[
                   const SizedBox(height: 14),
                   () {
-                    final destAccounts = accounts.where((a) => a.id != _sourceAccountId).toList();
-                    final hasMatchingDest = destAccounts.any((a) => a.id == _destinationAccountId);
+                    final destAccounts = accounts
+                        .where((a) => a.id != _sourceAccountId)
+                        .toList();
+                    final hasMatchingDest = destAccounts.any(
+                      (a) => a.id == _destinationAccountId,
+                    );
                     final effectiveDestId = hasMatchingDest
                         ? _destinationAccountId
-                        : (destAccounts.isNotEmpty ? destAccounts.first.id : null);
+                        : (destAccounts.isNotEmpty
+                              ? destAccounts.first.id
+                              : null);
 
                     return DropdownButtonFormField<String>(
                       value: effectiveDestId,
@@ -563,7 +773,8 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                           ),
                         );
                       }).toList(),
-                      onChanged: (v) => setState(() => _destinationAccountId = v),
+                      onChanged: (v) =>
+                          setState(() => _destinationAccountId = v),
                     );
                   }(),
                 ],
@@ -573,7 +784,9 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                   const SizedBox(height: 14),
                   categoriesAsync.when(
                     data: (cats) {
-                      final hasMatching = cats.any((c) => c.id == _selectedCategoryId);
+                      final hasMatching = cats.any(
+                        (c) => c.id == _selectedCategoryId,
+                      );
                       final effectiveCategoryId = hasMatching
                           ? _selectedCategoryId
                           : (cats.isNotEmpty ? cats.first.id : null);
@@ -596,7 +809,8 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                             ),
                           );
                         }).toList(),
-                        onChanged: (v) => setState(() => _selectedCategoryId = v),
+                        onChanged: (v) =>
+                            setState(() => _selectedCategoryId = v),
                       );
                     },
                     loading: () => const LinearProgressIndicator(),
@@ -622,7 +836,9 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                       child: TextFormField(
                         controller: _payeeController,
                         decoration: InputDecoration(
-                          labelText: _currentType == 'income' ? 'Payer' : 'Payee / Merchant',
+                          labelText: _currentType == 'income'
+                              ? 'Payer'
+                              : 'Payee / Merchant',
                           hintText: 'e.g. Amazon, Uber',
                         ),
                       ),
@@ -648,7 +864,10 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                   onTap: _pickDate,
                   borderRadius: BorderRadius.circular(12),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
                     decoration: BoxDecoration(
                       border: Border.all(color: AppColors.darkBorder),
                       borderRadius: BorderRadius.circular(12),
@@ -662,11 +881,17 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                             const SizedBox(width: 10),
                             Text(
                               '${_selectedDate.day}/${_selectedDate.month}/${_selectedDate.year} at ${_selectedDate.hour}:${_selectedDate.minute.toString().padLeft(2, '0')}',
-                              style: const TextStyle(fontWeight: FontWeight.w600),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ],
                         ),
-                        const Icon(Icons.edit_calendar_rounded, size: 18, color: AppColors.primary),
+                        const Icon(
+                          Icons.edit_calendar_rounded,
+                          size: 18,
+                          color: AppColors.primary,
+                        ),
                       ],
                     ),
                   ),
@@ -676,33 +901,48 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                   Material(
                     color: _isScheduledPayment
                         ? AppColors.primary.withAlpha(20)
-                        : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC)),
+                        : (isDark
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFFF8FAFC)),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                       side: BorderSide(
-                        color: _isScheduledPayment ? AppColors.primary : AppColors.darkBorder,
+                        color: _isScheduledPayment
+                            ? AppColors.primary
+                            : AppColors.darkBorder,
                       ),
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
                             children: [
-                              const Icon(Icons.schedule_rounded, size: 20, color: AppColors.primary),
+                              const Icon(
+                                Icons.schedule_rounded,
+                                size: 20,
+                                color: AppColors.primary,
+                              ),
                               const SizedBox(width: 8),
                               const Expanded(
                                 child: Text(
                                   'Schedule Payment for Specific Date',
-                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                  ),
                                 ),
                               ),
                               Switch(
                                 value: _isScheduledPayment,
                                 activeColor: AppColors.primary,
-                                onChanged: (val) => setState(() => _isScheduledPayment = val),
+                                onChanged: (val) =>
+                                    setState(() => _isScheduledPayment = val),
                               ),
                             ],
                           ),
@@ -715,18 +955,37 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                                     value: _scheduleFrequency,
                                     decoration: const InputDecoration(
                                       labelText: 'Recurrence',
-                                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                      contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
+                                      ),
                                       border: OutlineInputBorder(),
                                     ),
                                     items: const [
-                                      DropdownMenuItem(value: 'once', child: Text('One-Time Payment')),
-                                      DropdownMenuItem(value: 'daily', child: Text('Daily')),
-                                      DropdownMenuItem(value: 'weekly', child: Text('Weekly')),
-                                      DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
-                                      DropdownMenuItem(value: 'yearly', child: Text('Yearly')),
+                                      DropdownMenuItem(
+                                        value: 'once',
+                                        child: Text('One-Time Payment'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'daily',
+                                        child: Text('Daily'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'weekly',
+                                        child: Text('Weekly'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'monthly',
+                                        child: Text('Monthly'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'yearly',
+                                        child: Text('Yearly'),
+                                      ),
                                     ],
                                     onChanged: (v) {
-                                      if (v != null) setState(() => _scheduleFrequency = v);
+                                      if (v != null)
+                                        setState(() => _scheduleFrequency = v);
                                     },
                                   ),
                                 ),
@@ -738,11 +997,22 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                                 color: Colors.transparent,
                                 child: CheckboxListTile(
                                   contentPadding: EdgeInsets.zero,
-                                  title: const Text('Flexible Amount (Variable/Bills)', style: TextStyle(fontSize: 13)),
-                                  subtitle: const Text('Confirm or adjust actual amount per cycle', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                                  title: const Text(
+                                    'Flexible Amount (Variable/Bills)',
+                                    style: TextStyle(fontSize: 13),
+                                  ),
+                                  subtitle: const Text(
+                                    'Confirm or adjust actual amount per cycle',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: Colors.grey,
+                                    ),
+                                  ),
                                   value: _isFlexibleAmount,
                                   activeColor: AppColors.primary,
-                                  onChanged: (val) => setState(() => _isFlexibleAmount = val ?? false),
+                                  onChanged: (val) => setState(
+                                    () => _isFlexibleAmount = val ?? false,
+                                  ),
                                 ),
                               ),
                             ],
@@ -760,16 +1030,26 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.attach_file_rounded, size: 20, color: AppColors.primary),
+                        const Icon(
+                          Icons.attach_file_rounded,
+                          size: 20,
+                          color: AppColors.primary,
+                        ),
                         const SizedBox(width: 8),
                         const Text(
                           'Attachments & Receipts',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                         if (_attachments.isNotEmpty) ...[
                           const SizedBox(width: 8),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
                             decoration: BoxDecoration(
                               color: AppColors.primary.withAlpha(30),
                               borderRadius: BorderRadius.circular(10),
@@ -810,7 +1090,10 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                     onTap: _pickAttachments,
                     borderRadius: BorderRadius.circular(12),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 20,
+                        horizontal: 16,
+                      ),
                       decoration: BoxDecoration(
                         color: Theme.of(context).cardColor.withAlpha(50),
                         borderRadius: BorderRadius.circular(12),
@@ -822,17 +1105,27 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.cloud_upload_outlined, size: 32, color: Colors.grey[400]),
+                          Icon(
+                            Icons.cloud_upload_outlined,
+                            size: 32,
+                            color: Colors.grey[400],
+                          ),
                           const SizedBox(height: 8),
                           const Text(
                             'Attach receipts, bills, invoices, or screenshots',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
                             textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: 4),
                           Text(
                             'Supports JPG, PNG, PDF, TXT, CSV, Docs (stored locally)',
-                            style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Theme.of(context).hintColor,
+                            ),
                             textAlign: TextAlign.center,
                           ),
                         ],
@@ -848,11 +1141,16 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                     itemBuilder: (ctx, idx) {
                       final att = _attachments[idx];
                       return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
                         decoration: BoxDecoration(
                           color: Theme.of(context).cardColor,
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.darkBorder.withAlpha(100)),
+                          border: Border.all(
+                            color: AppColors.darkBorder.withAlpha(100),
+                          ),
                         ),
                         child: Row(
                           children: [
@@ -861,34 +1159,16 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                               width: 40,
                               height: 40,
                               decoration: BoxDecoration(
-                                color: (att.isImage
-                                        ? AppColors.primary
-                                        : (att.isPdf ? AppColors.expense : AppColors.transfer))
-                                    .withAlpha(25),
+                                color:
+                                    (att.isImage
+                                            ? AppColors.primary
+                                            : (att.isPdf
+                                                  ? AppColors.expense
+                                                  : AppColors.transfer))
+                                        .withAlpha(25),
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: att.isImage && File(att.filePath).existsSync()
-                                  ? ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Image.file(
-                                        File(att.filePath),
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) => const Icon(
-                                          Icons.image_rounded,
-                                          color: AppColors.primary,
-                                          size: 20,
-                                        ),
-                                      ),
-                                    )
-                                  : Icon(
-                                      att.isPdf
-                                          ? Icons.picture_as_pdf_rounded
-                                          : (att.isText
-                                              ? Icons.description_rounded
-                                              : Icons.insert_drive_file_rounded),
-                                      color: att.isPdf ? AppColors.expense : AppColors.transfer,
-                                      size: 20,
-                                    ),
+                              child: _buildAttachmentThumbnail(att),
                             ),
                             const SizedBox(width: 12),
 
@@ -899,13 +1179,19 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                                 children: [
                                   Text(
                                     att.fileName,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
                                     '${att.fileExtension} • ${att.formattedSize}',
-                                    style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: Theme.of(context).hintColor,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -913,14 +1199,22 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
 
                             // Preview Button
                             IconButton(
-                              icon: const Icon(Icons.visibility_outlined, size: 20, color: AppColors.primary),
+                              icon: const Icon(
+                                Icons.visibility_outlined,
+                                size: 20,
+                                color: AppColors.primary,
+                              ),
                               tooltip: 'Preview',
                               onPressed: () => _openPreview(idx),
                             ),
 
                             // Delete Button
                             IconButton(
-                              icon: const Icon(Icons.close_rounded, size: 20, color: Colors.grey),
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                size: 20,
+                                color: Colors.grey,
+                              ),
                               tooltip: 'Remove',
                               onPressed: () => _removeAttachment(att),
                             ),
@@ -937,13 +1231,20 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _currentType == 'income'
                         ? AppColors.income
-                        : (_currentType == 'transfer' ? AppColors.transfer : AppColors.expense),
+                        : (_currentType == 'transfer'
+                              ? AppColors.transfer
+                              : AppColors.expense),
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 16),
                   ),
                   child: Text(
-                    isEditing ? 'Update Entry' : 'Save ${_currentType.toUpperCase()}',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    isEditing
+                        ? 'Update Entry'
+                        : 'Save ${_currentType.toUpperCase()}',
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ],

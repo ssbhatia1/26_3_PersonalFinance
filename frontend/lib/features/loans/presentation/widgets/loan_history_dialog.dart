@@ -5,6 +5,7 @@ import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../data/models/loan.dart';
 import '../providers/loan_provider.dart';
+import '../../../accounts/presentation/providers/account_provider.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 import 'loan_repayment_dialog.dart';
 
@@ -24,7 +25,13 @@ class LoanHistoryDialog extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final repaymentsAsync = ref.watch(loanRepaymentsProvider(loan.id));
     final settings = ref.watch(settingsProvider);
-    final curr = settings.currency;
+    var curr = settings.currency;
+    for (final account in ref.watch(accountProvider).accounts) {
+      if (account.id == loan.accountId) {
+        curr = account.currency;
+        break;
+      }
+    }
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isBorrowed = loan.isBorrowed;
     final color = isBorrowed ? AppColors.liability : AppColors.asset;

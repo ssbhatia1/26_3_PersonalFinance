@@ -59,6 +59,8 @@ class AppDatabase {
             await DatabaseMigrations.applyV11(db);
             await DatabaseMigrations.applyV12(db);
             await DatabaseMigrations.applyV13(db);
+            await DatabaseMigrations.applyV14(db);
+            await DatabaseMigrations.applyV15(db);
             if (_seedInMemory) {
               await _seedInitialData(db, includeDemo: true);
             }
@@ -79,6 +81,12 @@ class AppDatabase {
             }
             if (oldVersion < 13 && newVersion >= 13) {
               await DatabaseMigrations.applyV13(db);
+            }
+            if (oldVersion < 14 && newVersion >= 14) {
+              await DatabaseMigrations.applyV14(db);
+            }
+            if (oldVersion < 15 && newVersion >= 15) {
+              await DatabaseMigrations.applyV15(db);
             }
             await _ensureDemoUser(db);
           },
@@ -104,6 +112,8 @@ class AppDatabase {
         await DatabaseMigrations.applyV11(db);
         await DatabaseMigrations.applyV12(db);
         await DatabaseMigrations.applyV13(db);
+        await DatabaseMigrations.applyV14(db);
+        await DatabaseMigrations.applyV15(db);
         await _seedInitialData(db, includeDemo: false);
         await _ensureDemoUser(db);
       },
@@ -123,6 +133,12 @@ class AppDatabase {
         }
         if (oldVersion < 13 && newVersion >= 13) {
           await DatabaseMigrations.applyV13(db);
+        }
+        if (oldVersion < 14 && newVersion >= 14) {
+          await DatabaseMigrations.applyV14(db);
+        }
+        if (oldVersion < 15 && newVersion >= 15) {
+          await DatabaseMigrations.applyV15(db);
         }
         await _ensureDemoUser(db);
       },

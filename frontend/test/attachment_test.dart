@@ -1,12 +1,17 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_finance/core/database/app_database.dart';
+import 'package:personal_finance/core/database/database_tables.dart';
 import 'package:personal_finance/features/accounts/data/models/account.dart';
 import 'package:personal_finance/features/attachments/data/models/attachment.dart';
 import 'package:personal_finance/features/transactions/data/models/transaction.dart';
 import 'package:personal_finance/features/accounts/data/repositories/account_repository.dart';
 import 'package:personal_finance/features/attachments/data/repositories/attachment_repository.dart';
 import 'package:personal_finance/features/transactions/data/repositories/transaction_repository.dart';
+import 'package:personal_finance/features/settings/data/repositories/settings_repository.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -24,13 +29,15 @@ void main() {
     attachmentRepo = AttachmentRepository(testDb, tempStorageDir);
 
     // Create a base account
-    await accountRepo.createAccount(const Account(
-      id: 'acc_main',
-      name: 'Main Checking',
-      type: 'checking',
-      openingBalance: 5000.0,
-      currentBalance: 5000.0,
-    ));
+    await accountRepo.createAccount(
+      const Account(
+        id: 'acc_main',
+        name: 'Main Checking',
+        type: 'checking',
+        openingBalance: 5000.0,
+        currentBalance: 5000.0,
+      ),
+    );
   });
 
   tearDown(() async {
@@ -104,7 +111,10 @@ void main() {
       expect(map['id'], 'att_map_1');
       expect(map['transaction_id'], 'tx_123');
       expect(map['file_name'], 'sample_doc.png');
-      expect(map['file_path'], 'attachments/transactions/tx_123/sample_doc.png');
+      expect(
+        map['file_path'],
+        'attachments/transactions/tx_123/sample_doc.png',
+      );
       expect(map['file_type'], 'image/png');
       expect(map['file_size'], 2048);
 
@@ -120,78 +130,134 @@ void main() {
   });
 
   group('AttachmentRepository Integration Tests', () {
-    test('Persists, retrieves, and counts attachments for a transaction', () async {
-      // 1. Create a transaction
-      final tx = TransactionModel(
-        id: 'tx_with_att',
-        sourceAccountId: 'acc_main',
-        type: 'expense',
-        amount: 150.0,
-        date: DateTime.now(),
-        description: 'Office Supplies with Receipts',
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      );
-      await txRepo.createTransaction(tx);
+    test(
+      'Persists, retrieves, and counts attachments for a transaction',
+      () async {
+        // 1. Create a transaction
+        final tx = TransactionModel(
+          id: 'tx_with_att',
+          sourceAccountId: 'acc_main',
+          type: 'expense',
+          amount: 150.0,
+          date: DateTime.now(),
+          description: 'Office Supplies with Receipts',
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        );
+        await txRepo.createTransaction(tx);
 
-      // Verify initially 0 attachments
-      var fetchedTx = await txRepo.getTransactionById('tx_with_att');
-      expect(fetchedTx, isNotNull);
-      expect(fetchedTx!.attachmentCount, 0);
+        // Verify initially 0 attachments
+        var fetchedTx = await txRepo.getTransactionById('tx_with_att');
+        expect(fetchedTx, isNotNull);
+        expect(fetchedTx!.attachmentCount, 0);
 
-      // 2. Create a source file to simulate user-selected file
-      final sourceFile = File('${tempStorageDir.path}/test_receipt.png');
-      await sourceFile.writeAsString('FAKE_IMAGE_DATA_12345');
+        // 2. Create a source file to simulate user-selected file
+        final sourceFile = File('${tempStorageDir.path}/test_receipt.png');
+        await sourceFile.writeAsString('FAKE_IMAGE_DATA_12345');
 
-      // 3. Save attachment
-      final savedAtt = await attachmentRepo.copyAndSaveAttachment(
-        transactionId: 'tx_with_att',
-        sourcePath: sourceFile.path,
-        fileName: 'receipt_jan.png',
-      );
+        // 3. Save attachment
+        final savedAtt = await attachmentRepo.copyAndSaveAttachment(
+          transactionId: 'tx_with_att',
+          sourcePath: sourceFile.path,
+          fileName: 'receipt_jan.png',
+        );
 
-      expect(savedAtt.id, isNotEmpty);
-      expect(savedAtt.fileName, 'receipt_jan.png');
-      expect(savedAtt.isImage, isTrue);
-      expect(await File(savedAtt.filePath).exists(), isTrue);
+        expect(savedAtt.id, isNotEmpty);
+        expect(savedAtt.fileName, 'receipt_jan.png');
+        expect(savedAtt.isImage, isTrue);
+        expect(await File(savedAtt.filePath).exists(), isTrue);
+        final storedRows = await (await testDb.database).query(
+          DatabaseTables.attachments,
+          columns: ['file_path'],
+          where: 'id = ?',
+          whereArgs: [savedAtt.id],
+        );
+        expect(
+          p.isAbsolute(storedRows.single['file_path']! as String),
+          isFalse,
+        );
 
-      // 4. Query attachments by transaction
-      final attList = await attachmentRepo.getAttachmentsByTransaction('tx_with_att');
-      expect(attList.length, 1);
-      expect(attList.first.id, savedAtt.id);
-      expect(attList.first.fileName, 'receipt_jan.png');
+        // 4. Query attachments by transaction
+        final attList = await attachmentRepo.getAttachmentsByTransaction(
+          'tx_with_att',
+        );
+        expect(attList.length, 1);
+        expect(attList.first.id, savedAtt.id);
+        expect(attList.first.fileName, 'receipt_jan.png');
 
-      // 5. Query transactions and verify attachment_count is 1
-      final allTx = await txRepo.getTransactions(searchQuery: 'Office Supplies');
-      expect(allTx.length, 1);
-      expect(allTx.first.attachmentCount, 1);
+        // 5. Query transactions and verify attachment_count is 1
+        final allTx = await txRepo.getTransactions(
+          searchQuery: 'Office Supplies',
+        );
+        expect(allTx.length, 1);
+        expect(allTx.first.attachmentCount, 1);
 
-      fetchedTx = await txRepo.getTransactionById('tx_with_att');
-      expect(fetchedTx!.attachmentCount, 1);
+        fetchedTx = await txRepo.getTransactionById('tx_with_att');
+        expect(fetchedTx!.attachmentCount, 1);
 
-      // 6. Test SHA-256 Checksum calculation
-      final sha = await attachmentRepo.getSha256Checksum(savedAtt);
-      expect(sha, isNotNull);
-      expect(sha!.length, 64); // SHA-256 hex string length
+        // 6. Test SHA-256 Checksum calculation
+        final sha = await attachmentRepo.getSha256Checksum(savedAtt);
+        expect(sha, isNotNull);
+        expect(sha!.length, 64); // SHA-256 hex string length
 
-      // 7. Test export/copy attachment
-      final exportTarget = '${tempStorageDir.path}/exported_receipt.png';
-      final exportSuccess = await attachmentRepo.exportAttachment(
-        attachment: savedAtt,
-        destinationPath: exportTarget,
-      );
-      expect(exportSuccess, isTrue);
-      expect(await File(exportTarget).exists(), isTrue);
+        // 7. Test export/copy attachment
+        final exportTarget = '${tempStorageDir.path}/exported_receipt.png';
+        final exportSuccess = await attachmentRepo.exportAttachment(
+          attachment: savedAtt,
+          destinationPath: exportTarget,
+        );
+        expect(exportSuccess, isTrue);
+        expect(await File(exportTarget).exists(), isTrue);
 
-      // 8. Test deleting single attachment
-      await attachmentRepo.deleteAttachment(savedAtt.id);
-      final remaining = await attachmentRepo.getAttachmentsByTransaction('tx_with_att');
-      expect(remaining.isEmpty, isTrue);
-      expect(await File(savedAtt.filePath).exists(), isFalse);
+        // 8. Test deleting single attachment
+        await attachmentRepo.deleteAttachment(savedAtt.id);
+        final remaining = await attachmentRepo.getAttachmentsByTransaction(
+          'tx_with_att',
+        );
+        expect(remaining.isEmpty, isTrue);
+        expect(await File(savedAtt.filePath).exists(), isFalse);
 
-      fetchedTx = await txRepo.getTransactionById('tx_with_att');
-      expect(fetchedTx!.attachmentCount, 0);
-    });
+        fetchedTx = await txRepo.getTransactionById('tx_with_att');
+        expect(fetchedTx!.attachmentCount, 0);
+      },
+    );
+
+    test(
+      'Persists byte-backed attachments and deletes their database data',
+      () async {
+        await txRepo.createTransaction(
+          TransactionModel(
+            id: 'tx_byte_attachment',
+            sourceAccountId: 'acc_main',
+            type: 'expense',
+            amount: 25.0,
+            date: DateTime.now(),
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+        final bytes = Uint8List.fromList('receipt bytes'.codeUnits);
+        final saved = await attachmentRepo.saveAttachmentBytes(
+          transactionId: 'tx_byte_attachment',
+          fileName: 'receipt.txt',
+          bytes: bytes,
+        );
+
+        expect(saved.fileData, orderedEquals(bytes));
+        expect(saved.filePath, 'web:${saved.id}');
+        expect(await attachmentRepo.getSha256Checksum(saved), isNotNull);
+        final stored = await (await testDb.database).query(
+          DatabaseTables.attachments,
+          columns: ['file_data'],
+          where: 'id = ?',
+          whereArgs: [saved.id],
+        );
+        expect(stored.single['file_data'], orderedEquals(bytes));
+
+        await attachmentRepo.deleteAttachment(saved.id);
+        expect(await attachmentRepo.getAttachmentById(saved.id), isNull);
+      },
+    );
 
     test('Supports multiple attachments per transaction', () async {
       final tx = TransactionModel(
@@ -205,9 +271,12 @@ void main() {
       );
       await txRepo.createTransaction(tx);
 
-      final f1 = File('${tempStorageDir.path}/f1.pdf')..writeAsStringSync('PDF_CONTENT');
-      final f2 = File('${tempStorageDir.path}/f2.jpg')..writeAsStringSync('JPEG_CONTENT');
-      final f3 = File('${tempStorageDir.path}/f3.txt')..writeAsStringSync('TEXT_CONTENT');
+      final f1 = File('${tempStorageDir.path}/f1.pdf')
+        ..writeAsStringSync('PDF_CONTENT');
+      final f2 = File('${tempStorageDir.path}/f2.jpg')
+        ..writeAsStringSync('JPEG_CONTENT');
+      final f3 = File('${tempStorageDir.path}/f3.txt')
+        ..writeAsStringSync('TEXT_CONTENT');
 
       await attachmentRepo.copyAndSaveAttachment(
         transactionId: 'tx_multi_att',
@@ -225,7 +294,9 @@ void main() {
         fileName: 'memo.txt',
       );
 
-      final list = await attachmentRepo.getAttachmentsByTransaction('tx_multi_att');
+      final list = await attachmentRepo.getAttachmentsByTransaction(
+        'tx_multi_att',
+      );
       expect(list.length, 3);
       expect(list.any((a) => a.isPdf), isTrue);
       expect(list.any((a) => a.isImage), isTrue);
@@ -236,7 +307,9 @@ void main() {
 
       // Clean up all for transaction
       await attachmentRepo.deleteAllForTransaction('tx_multi_att');
-      final afterDelete = await attachmentRepo.getAttachmentsByTransaction('tx_multi_att');
+      final afterDelete = await attachmentRepo.getAttachmentsByTransaction(
+        'tx_multi_att',
+      );
       expect(afterDelete.isEmpty, isTrue);
     });
 
@@ -252,7 +325,8 @@ void main() {
       );
       await txRepo.createTransaction(tx);
 
-      final f1 = File('${tempStorageDir.path}/collision_source.png')..writeAsStringSync('FILE_ONE');
+      final f1 = File('${tempStorageDir.path}/collision_source.png')
+        ..writeAsStringSync('FILE_ONE');
 
       final a1 = await attachmentRepo.copyAndSaveAttachment(
         transactionId: 'tx_collision',
@@ -270,7 +344,9 @@ void main() {
       expect(await File(a1.filePath).exists(), isTrue);
       expect(await File(a2.filePath).exists(), isTrue);
 
-      final list = await attachmentRepo.getAttachmentsByTransaction('tx_collision');
+      final list = await attachmentRepo.getAttachmentsByTransaction(
+        'tx_collision',
+      );
       expect(list.length, 2);
 
       // Test getAttachmentById
@@ -279,6 +355,161 @@ void main() {
       expect(fetchedA1!.id, a1.id);
       expect(fetchedA1.fileName, a1.fileName);
     });
+
+    test(
+      'Rejects missing, empty, unsupported and oversized source files',
+      () async {
+        await txRepo.createTransaction(
+          TransactionModel(
+            id: 'tx_invalid_attachment',
+            sourceAccountId: 'acc_main',
+            type: 'expense',
+            amount: 25.0,
+            date: DateTime.now(),
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+
+        final emptyFile = File('${tempStorageDir.path}/empty.png')
+          ..writeAsBytesSync([]);
+        final unsupportedFile = File('${tempStorageDir.path}/attachment.exe')
+          ..writeAsStringSync('content');
+        final oversizedFile = File('${tempStorageDir.path}/oversized.pdf')
+          ..writeAsBytesSync(
+            List<int>.filled(
+              AttachmentRepository.maxAttachmentSizeBytes + 1,
+              1,
+            ),
+          );
+
+        await expectLater(
+          attachmentRepo.copyAndSaveAttachment(
+            transactionId: 'tx_invalid_attachment',
+            sourcePath: '${tempStorageDir.path}/missing.png',
+            fileName: 'missing.png',
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        await expectLater(
+          attachmentRepo.copyAndSaveAttachment(
+            transactionId: 'tx_invalid_attachment',
+            sourcePath: emptyFile.path,
+            fileName: 'empty.png',
+          ),
+          throwsA(isA<ArgumentError>()),
+        );
+        await expectLater(
+          attachmentRepo.copyAndSaveAttachment(
+            transactionId: 'tx_invalid_attachment',
+            sourcePath: unsupportedFile.path,
+            fileName: 'attachment.exe',
+          ),
+          throwsA(isA<ArgumentError>()),
+        );
+        await expectLater(
+          attachmentRepo.copyAndSaveAttachment(
+            transactionId: 'tx_invalid_attachment',
+            sourcePath: oversizedFile.path,
+            fileName: 'oversized.pdf',
+          ),
+          throwsA(isA<ArgumentError>()),
+        );
+
+        expect(
+          await attachmentRepo.getAttachmentsByTransaction(
+            'tx_invalid_attachment',
+          ),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'Full backup includes and restores byte-backed attachment content',
+      () async {
+        await txRepo.createTransaction(
+          TransactionModel(
+            id: 'tx_attachment_backup',
+            sourceAccountId: 'acc_main',
+            type: 'expense',
+            amount: 25.0,
+            date: DateTime.now(),
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+        final bytes = Uint8List.fromList('backup receipt'.codeUnits);
+        final attachment = await attachmentRepo.saveAttachmentBytes(
+          transactionId: 'tx_attachment_backup',
+          fileName: 'receipt.txt',
+          bytes: bytes,
+        );
+        final settings = SettingsRepository(testDb);
+
+        final backup = await settings.exportFullBackupJson();
+        final exported =
+            (jsonDecode(backup)['attachments'] as List).single
+                as Map<String, dynamic>;
+        expect(exported.containsKey('file_data'), isFalse);
+        expect(
+          base64Decode(exported['backupContentBase64'] as String),
+          orderedEquals(bytes),
+        );
+
+        await settings.importBackupJson(backup);
+        final restored = await attachmentRepo.getAttachmentById(attachment.id);
+        expect(restored, isNotNull);
+        expect(
+          await File(restored!.filePath).readAsBytes(),
+          orderedEquals(bytes),
+        );
+      },
+    );
+
+    test(
+      'Deleting an attachment never deletes a file outside managed storage',
+      () async {
+        await txRepo.createTransaction(
+          TransactionModel(
+            id: 'tx_external_path',
+            sourceAccountId: 'acc_main',
+            type: 'expense',
+            amount: 25.0,
+            date: DateTime.now(),
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+        final externalFile = File('${tempStorageDir.path}_outside.txt')
+          ..writeAsStringSync('keep this file');
+        final externalAttachment = AttachmentModel(
+          id: 'att_external_path',
+          transactionId: 'tx_external_path',
+          fileName: 'outside.txt',
+          filePath: externalFile.path,
+          fileType: 'text/plain',
+          fileSize: await externalFile.length(),
+          uploadedAt: DateTime.now(),
+        );
+        try {
+          await (await testDb.database).insert(
+            DatabaseTables.attachments,
+            externalAttachment.toMap(),
+          );
+
+          await attachmentRepo.deleteAttachment(externalAttachment.id);
+
+          expect(await externalFile.exists(), isTrue);
+          expect(
+            await attachmentRepo.getAttachmentById(externalAttachment.id),
+            isNull,
+          );
+        } finally {
+          if (await externalFile.exists()) await externalFile.delete();
+        }
+      },
+    );
 
     test('AttachmentModel copyWith updates fields properly', () {
       final original = AttachmentModel(
@@ -291,10 +522,7 @@ void main() {
         uploadedAt: DateTime.now(),
       );
 
-      final modified = original.copyWith(
-        fileName: 'new.pdf',
-        fileSize: 200,
-      );
+      final modified = original.copyWith(fileName: 'new.pdf', fileSize: 200);
 
       expect(modified.id, 'att_orig');
       expect(modified.fileName, 'new.pdf');
@@ -303,4 +531,3 @@ void main() {
     });
   });
 }
-

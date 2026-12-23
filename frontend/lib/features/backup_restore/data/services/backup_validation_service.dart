@@ -104,6 +104,22 @@ class BackupValidationService {
         }
       }
     }
+    if (payload['notes'] is List) {
+      for (final row in (payload['notes'] as List).cast<Map>()) {
+        if (row['owner_id'] is! String ||
+            (row['owner_id'] as String).isEmpty ||
+            row['title'] is! String ||
+            row['content'] is! String ||
+            (row['title'] as String).trim().isEmpty ||
+            (row['title'] as String).length > 160 ||
+            (row['content'] as String).length > 100000) {
+          throw const FormatException(
+            'Backup contains an invalid financial note.',
+          );
+        }
+      }
+    }
+
     if (!strictRelationships) return;
     final accounts = _ids(payload, 'accounts');
     final categories = _ids(payload, 'categories');
@@ -170,7 +186,7 @@ class BackupValidationService {
   static const _knownTableKeys = <String>{
     'accounts', 'categories', 'transactions', 'budgets', 'recurringTransactions',
     'paymentRecords', 'loans', 'loanRepayments', 'investments', 'financialGoals',
-    'settings', 'users', 'accountAdjustments', 'attachments',
+    'settings', 'users', 'accountAdjustments', 'attachments', 'notes',
   };
 
   static const _requiredV2Keys = <String>{

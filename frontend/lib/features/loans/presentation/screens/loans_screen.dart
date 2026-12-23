@@ -5,6 +5,7 @@ import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../data/models/loan.dart';
 import '../providers/loan_provider.dart';
+import '../../../accounts/presentation/providers/account_provider.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 import '../widgets/loan_form_dialog.dart';
 import '../widgets/loan_history_dialog.dart';
@@ -57,10 +58,21 @@ class LoansScreen extends ConsumerWidget {
     final loanState = ref.watch(loanProvider);
     final settings = ref.watch(settingsProvider);
     final curr = settings.currency;
-
-    final totalBorrowed = loanState.totalBorrowed;
-    final totalLent = loanState.totalLent;
     final loans = loanState.loans;
+    final accountCurrencies = {
+      for (final account in ref.watch(accountProvider).accounts)
+        account.id: account.currency,
+    };
+    final borrowedBalances = loanState.outstandingByCurrency(
+      loanType: 'borrowed',
+      accountCurrencies: accountCurrencies,
+      fallbackCurrency: curr,
+    );
+    final lentBalances = loanState.outstandingByCurrency(
+      loanType: 'lent',
+      accountCurrencies: accountCurrencies,
+      fallbackCurrency: curr,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -82,8 +94,8 @@ class LoansScreen extends ConsumerWidget {
               Expanded(
                 child: _summaryCard(
                   title: 'Borrowed (Payables)',
-                  amount: totalBorrowed,
-                  symbol: curr,
+                  amounts: borrowedBalances,
+                  emptySymbol: curr,
                   color: AppColors.liability,
                   icon: Icons.call_received_rounded,
                 ),
@@ -92,8 +104,8 @@ class LoansScreen extends ConsumerWidget {
               Expanded(
                 child: _summaryCard(
                   title: 'Lent (Receivables)',
-                  amount: totalLent,
-                  symbol: curr,
+                  amounts: lentBalances,
+                  emptySymbol: curr,
                   color: AppColors.primary,
                   icon: Icons.call_made_rounded,
                 ),
@@ -165,7 +177,14 @@ class LoansScreen extends ConsumerWidget {
               ),
             )
           else
-            ...loans.map((loan) => _buildLoanCard(context, ref, loan, curr)),
+            ...loans.map(
+              (loan) => _buildLoanCard(
+                context,
+                ref,
+                loan,
+                accountCurrencies[loan.accountId] ?? curr,
+              ),
+            ),
 
           const SizedBox(height: 80),
         ],
@@ -175,8 +194,8 @@ class LoansScreen extends ConsumerWidget {
 
   Widget _summaryCard({
     required String title,
-    required double amount,
-    required String symbol,
+    required Map<String, double> amounts,
+    required String emptySymbol,
     required Color color,
     required IconData icon,
   }) {
@@ -194,10 +213,19 @@ class LoansScreen extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 10),
-            Text(
-              CurrencyFormatter.format(amount, symbol: symbol),
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color),
-            ),
+            if (amounts.isEmpty)
+              Text(
+                CurrencyFormatter.format(0, symbol: emptySymbol),
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color),
+              )
+            else
+              for (final entry in amounts.entries)
+                Text(
+                  CurrencyFormatter.format(entry.value, symbol: entry.key),
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
           ],
         ),
       ),

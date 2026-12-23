@@ -26,6 +26,23 @@ class LoanState {
       .where((l) => l.isLent && l.status == 'active')
       .fold(0.0, (sum, l) => sum + l.outstandingBalance);
 
+  Map<String, double> outstandingByCurrency({
+    required String loanType,
+    required Map<String, String> accountCurrencies,
+    required String fallbackCurrency,
+  }) {
+    final totals = <String, double>{};
+    for (final loan in loans.where((loan) => loan.loanType == loanType && loan.status == 'active')) {
+      final currency = accountCurrencies[loan.accountId] ?? fallbackCurrency;
+      totals.update(
+        currency,
+        (balance) => balance + loan.outstandingBalance,
+        ifAbsent: () => loan.outstandingBalance,
+      );
+    }
+    return totals;
+  }
+
   LoanState copyWith({
     List<Loan>? loans,
     bool? isLoading,

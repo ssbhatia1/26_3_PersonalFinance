@@ -151,11 +151,18 @@ class RecurringRepository {
     DateTime? startDate,
     DateTime? endDate,
     int? limit,
+    Set<String>? ownedAccountIds,
   }) async {
     final db = await _dbManager.database;
+    if (ownedAccountIds != null && ownedAccountIds.isEmpty) return [];
     final whereClauses = <String>[];
     final whereArgs = <dynamic>[];
 
+    if (ownedAccountIds != null) {
+      final placeholders = List.filled(ownedAccountIds.length, '?').join(', ');
+      whereClauses.add('pr.source_account_id IN ($placeholders)');
+      whereArgs.addAll(ownedAccountIds);
+    }
     if (scheduleId != null) {
       whereClauses.add('pr.schedule_id = ?');
       whereArgs.add(scheduleId);

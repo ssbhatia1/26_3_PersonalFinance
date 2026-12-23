@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/utils/file_launcher.dart';
 import '../../data/models/attachment.dart';
+import '../../data/repositories/attachment_repository.dart';
 import '../../../../shared/providers/database_provider.dart';
 
 class AttachmentPreviewDialog extends ConsumerStatefulWidget {
@@ -45,21 +47,27 @@ class AttachmentPreviewDialog extends ConsumerStatefulWidget {
   }
 
   @override
-  ConsumerState<AttachmentPreviewDialog> createState() => _AttachmentPreviewDialogState();
+  ConsumerState<AttachmentPreviewDialog> createState() =>
+      _AttachmentPreviewDialogState();
 }
 
-class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialog> {
+class _AttachmentPreviewDialogState
+    extends ConsumerState<AttachmentPreviewDialog> {
   late int _currentIndex;
   late TransformationController _zoomController;
   String? _cachedTextContent;
   String? _cachedSha256;
+  String? _loadError;
   bool _isLoadingContent = false;
   double _currentScale = 1.0;
 
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex.clamp(0, widget.attachments.isNotEmpty ? widget.attachments.length - 1 : 0);
+    _currentIndex = widget.initialIndex.clamp(
+      0,
+      widget.attachments.isNotEmpty ? widget.attachments.length - 1 : 0,
+    );
     _zoomController = TransformationController();
     _zoomController.addListener(_onZoomChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -92,25 +100,39 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
         _isLoadingContent = true;
         _cachedTextContent = null;
         _cachedSha256 = null;
+        _loadError = null;
       });
     }
 
     final repo = ref.read(attachmentRepositoryProvider);
-
-    // Compute checksum
-    final sha = await repo.getSha256Checksum(att);
-
-    // If text file, read text snippet
+    String? sha;
     String? textContent;
-    if (att.isText) {
-      try {
-        final file = File(att.filePath);
-        if (await file.exists()) {
-          final bytes = await file.readAsBytes();
-          textContent = utf8.decode(bytes, allowMalformed: true);
+    String? loadError;
+    try {
+      sha = await repo.getSha256Checksum(att);
+      if (att.isText) {
+        final bytes = att.fileData ??
+            (kIsWeb
+                ? throw FileSystemException(
+                    'Attachment file is unavailable.',
+                    att.filePath,
+                  )
+                : await File(att.filePath).readAsBytes());
+        final size = bytes.length;
+        if (size > AttachmentRepository.maxPreviewTextSizeBytes) {
+          throw ArgumentError(
+            'Text files larger than 1 MB cannot be previewed.',
+          );
         }
-      } catch (e) {
-        textContent = 'Unable to read text file content: $e';
+        textContent = utf8.decode(bytes, allowMalformed: true);
+      }
+    } catch (error) {
+      if (error is FileSystemException) {
+        loadError = 'Attachment file is unavailable.';
+      } else if (error is ArgumentError) {
+        loadError = error.message.toString();
+      } else {
+        loadError = 'Unable to load attachment preview.';
       }
     }
 
@@ -118,6 +140,7 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
       setState(() {
         _cachedSha256 = sha;
         _cachedTextContent = textContent;
+        _loadError = loadError;
         _isLoadingContent = false;
       });
     }
@@ -141,12 +164,31 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
 
   Future<void> _openInSystemApp() async {
     final att = _currentAttachment;
+    if (kIsWeb || att.fileData != null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Use Download to save this attachment.')),
+      );
+      return;
+    }
+    if (att.filePath.isEmpty || !await File(att.filePath).exists()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Attachment file is unavailable.'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
     final success = await FileLauncher.openFile(att.filePath);
     if (!mounted) return;
     if (!success) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Could not open file "${att.fileName}" in external viewer.'),
+          content: Text(
+            'Could not open file "${att.fileName}" in external viewer.',
+          ),
           backgroundColor: AppColors.error,
         ),
       );
@@ -155,22 +197,18 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
 
   Future<void> _downloadOrExport() async {
     final att = _currentAttachment;
-    final sourceFile = File(att.filePath);
-
-    if (!await sourceFile.exists()) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Attachment file not found on device.'),
-          backgroundColor: AppColors.error,
-        ),
-      );
-      return;
-    }
-
     try {
+      final bytes = att.fileData ??
+          (kIsWeb
+              ? throw FileSystemException(
+                  'Attachment file is unavailable.',
+                  att.filePath,
+                )
+              : await File(att.filePath).readAsBytes());
+      if (bytes.length > AttachmentRepository.maxAttachmentSizeBytes) {
+        throw ArgumentError('Attachment is too large to export safely.');
+      }
       final ext = p.extension(att.fileName).replaceAll('.', '');
-      final bytes = await sourceFile.readAsBytes();
 
       final uri = await FilePicker.saveFile(
         dialogTitle: 'Save Attachment As',
@@ -180,7 +218,15 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
         allowedExtensions: ext.isNotEmpty ? [ext] : null,
       );
 
-      if (uri != null) {
+      if (kIsWeb) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Download started for "${att.fileName}".'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+      } else if (uri != null) {
         final path = uri.scheme == 'file' ? uri.toFilePath() : uri.path;
         final file = File(path);
         if (!await file.exists()) {
@@ -210,14 +256,19 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Attachment?'),
-        content: Text('Are you sure you want to delete "${_currentAttachment.fileName}"? This cannot be undone.'),
+        content: Text(
+          'Are you sure you want to delete "${_currentAttachment.fileName}"? This cannot be undone.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error, foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
@@ -226,9 +277,19 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
     );
 
     if (confirmed == true && widget.onDelete != null) {
-      await widget.onDelete!(_currentAttachment);
-      if (!mounted) return;
-      Navigator.pop(context);
+      try {
+        await widget.onDelete!(_currentAttachment);
+        if (!mounted) return;
+        Navigator.pop(context);
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not delete attachment: $error'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
     }
   }
 
@@ -251,10 +312,14 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               decoration: BoxDecoration(
                 color: isDark ? AppColors.darkCardElevated : Colors.grey[100],
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(20),
+                ),
                 border: Border(
                   bottom: BorderSide(
-                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : AppColors.lightBorder,
                   ),
                 ),
               ),
@@ -268,14 +333,20 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                       children: [
                         Text(
                           att.fileName,
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 2),
                         Row(
                           children: [
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1,
+                              ),
                               decoration: BoxDecoration(
                                 color: AppColors.primary.withAlpha(30),
                                 borderRadius: BorderRadius.circular(4),
@@ -294,7 +365,9 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                               att.formattedSize,
                               style: TextStyle(
                                 fontSize: 12,
-                                color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                                color: isDark
+                                    ? AppColors.darkTextSecondary
+                                    : AppColors.lightTextSecondary,
                               ),
                             ),
                             if (totalCount > 1) ...[
@@ -304,7 +377,9 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w600,
-                                  color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                                  color: isDark
+                                      ? AppColors.darkTextMuted
+                                      : AppColors.lightTextMuted,
                                 ),
                               ),
                             ],
@@ -327,7 +402,10 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                           : null,
                     ),
                     IconButton(
-                      icon: const Icon(Icons.arrow_forward_ios_rounded, size: 16),
+                      icon: const Icon(
+                        Icons.arrow_forward_ios_rounded,
+                        size: 16,
+                      ),
                       tooltip: 'Next Attachment',
                       onPressed: _currentIndex < totalCount - 1
                           ? () {
@@ -365,9 +443,13 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                       bottom: 16,
                       right: 16,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
-                          color: (isDark ? Colors.black : Colors.white).withAlpha(200),
+                          color: (isDark ? Colors.black : Colors.white)
+                              .withAlpha(200),
                           borderRadius: BorderRadius.circular(24),
                           boxShadow: [
                             BoxShadow(
@@ -381,13 +463,19 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             IconButton(
-                              icon: const Icon(Icons.zoom_out_rounded, size: 20),
+                              icon: const Icon(
+                                Icons.zoom_out_rounded,
+                                size: 20,
+                              ),
                               tooltip: 'Zoom Out',
                               onPressed: _zoomOut,
                             ),
                             Text(
                               '${(_currentScale * 100).toInt()}%',
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                             IconButton(
                               icon: const Icon(Icons.zoom_in_rounded, size: 20),
@@ -395,7 +483,10 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                               onPressed: _zoomIn,
                             ),
                             IconButton(
-                              icon: const Icon(Icons.restart_alt_rounded, size: 20),
+                              icon: const Icon(
+                                Icons.restart_alt_rounded,
+                                size: 20,
+                              ),
                               tooltip: 'Reset Zoom',
                               onPressed: _resetZoom,
                             ),
@@ -412,10 +503,14 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               decoration: BoxDecoration(
                 color: isDark ? AppColors.darkCardElevated : Colors.grey[100],
-                borderRadius: const BorderRadius.vertical(bottom: Radius.circular(20)),
+                borderRadius: const BorderRadius.vertical(
+                  bottom: Radius.circular(20),
+                ),
                 border: Border(
                   top: BorderSide(
-                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : AppColors.lightBorder,
                   ),
                 ),
               ),
@@ -427,8 +522,13 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
                     icon: const Icon(Icons.open_in_new_rounded, size: 18),
                     label: const Text('Open in System App'),
@@ -439,8 +539,13 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                   OutlinedButton.icon(
                     onPressed: _downloadOrExport,
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
                     icon: const Icon(Icons.file_download_outlined, size: 18),
                     label: const Text('Save Copy As...'),
@@ -452,7 +557,9 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                   if (widget.allowDelete && widget.onDelete != null)
                     TextButton.icon(
                       onPressed: _confirmDelete,
-                      style: TextButton.styleFrom(foregroundColor: AppColors.error),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.error,
+                      ),
                       icon: const Icon(Icons.delete_outline_rounded, size: 18),
                       label: const Text('Remove'),
                     ),
@@ -469,32 +576,65 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
     if (att.isImage) {
       return Container(
         padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(color: AppColors.primary.withAlpha(30), borderRadius: BorderRadius.circular(10)),
-        child: const Icon(Icons.image_rounded, color: AppColors.primary, size: 22),
+        decoration: BoxDecoration(
+          color: AppColors.primary.withAlpha(30),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: const Icon(
+          Icons.image_rounded,
+          color: AppColors.primary,
+          size: 22,
+        ),
       );
     } else if (att.isPdf) {
       return Container(
         padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(color: AppColors.expense.withAlpha(30), borderRadius: BorderRadius.circular(10)),
-        child: const Icon(Icons.picture_as_pdf_rounded, color: AppColors.expense, size: 22),
+        decoration: BoxDecoration(
+          color: AppColors.expense.withAlpha(30),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: const Icon(
+          Icons.picture_as_pdf_rounded,
+          color: AppColors.expense,
+          size: 22,
+        ),
       );
     } else if (att.isText) {
       return Container(
         padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(color: AppColors.transfer.withAlpha(30), borderRadius: BorderRadius.circular(10)),
-        child: const Icon(Icons.description_rounded, color: AppColors.transfer, size: 22),
+        decoration: BoxDecoration(
+          color: AppColors.transfer.withAlpha(30),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: const Icon(
+          Icons.description_rounded,
+          color: AppColors.transfer,
+          size: 22,
+        ),
       );
     } else {
       return Container(
         padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(color: AppColors.asset.withAlpha(30), borderRadius: BorderRadius.circular(10)),
-        child: const Icon(Icons.insert_drive_file_rounded, color: AppColors.asset, size: 22),
+        decoration: BoxDecoration(
+          color: AppColors.asset.withAlpha(30),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: const Icon(
+          Icons.insert_drive_file_rounded,
+          color: AppColors.asset,
+          size: 22,
+        ),
       );
     }
   }
 
   Widget _buildPreviewBody(AttachmentModel att, bool isDark) {
-    final file = File(att.filePath);
+    if (_loadError != null) {
+      return Center(child: Text(_loadError!));
+    }
+    if (att.fileData == null && (att.filePath.isEmpty || kIsWeb)) {
+      return const Center(child: Text('Attachment file is unavailable.'));
+    }
 
     if (att.isImage) {
       return InteractiveViewer(
@@ -502,24 +642,17 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
         minScale: 0.5,
         maxScale: 5.0,
         child: Center(
-          child: Image.file(
-            file,
-            fit: BoxFit.contain,
-            errorBuilder: (ctx, err, stack) {
-              return Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.broken_image_rounded, size: 60, color: Colors.grey),
-                    const SizedBox(height: 12),
-                    Text('Unable to render image: $err'),
-                    const SizedBox(height: 8),
-                    Text('File path: ${att.filePath}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                  ],
+          child: att.fileData != null
+              ? Image.memory(
+                  att.fileData!,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => _imagePreviewError(),
+                )
+              : Image.file(
+                  File(att.filePath),
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => _imagePreviewError(),
                 ),
-              );
-            },
-          ),
         ),
       );
     } else if (att.isText) {
@@ -532,16 +665,23 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
           decoration: BoxDecoration(
             color: isDark ? AppColors.darkSurface : Colors.white,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+            border: Border.all(
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: isDark ? AppColors.darkCardElevated : Colors.grey[200],
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(12),
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -549,7 +689,10 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                     const SizedBox(width: 8),
                     Text(
                       'Plaintext / Document Preview (${_cachedTextContent?.split('\n').length ?? 0} lines)',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ],
                 ),
@@ -562,7 +705,9 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                     style: TextStyle(
                       fontFamily: 'Courier',
                       fontSize: 13,
-                      color: isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary,
+                      color: isDark
+                          ? AppColors.darkTextPrimary
+                          : AppColors.lightTextPrimary,
                     ),
                   ),
                 ),
@@ -582,7 +727,9 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
             decoration: BoxDecoration(
               color: isDark ? AppColors.darkSurface : Colors.white,
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+              border: Border.all(
+                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+              ),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withAlpha(isDark ? 50 : 15),
@@ -597,11 +744,14 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                 Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    color: (att.isPdf ? AppColors.expense : AppColors.transfer).withAlpha(25),
+                    color: (att.isPdf ? AppColors.expense : AppColors.transfer)
+                        .withAlpha(25),
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
-                    att.isPdf ? Icons.picture_as_pdf_rounded : Icons.description_rounded,
+                    att.isPdf
+                        ? Icons.picture_as_pdf_rounded
+                        : Icons.description_rounded,
                     size: 56,
                     color: att.isPdf ? AppColors.expense : AppColors.transfer,
                   ),
@@ -609,7 +759,10 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                 const SizedBox(height: 18),
                 Text(
                   att.fileName,
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 6),
@@ -617,7 +770,9 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                   att.fileType,
                   style: TextStyle(
                     fontSize: 12,
-                    color: isDark ? AppColors.darkTextMuted : AppColors.lightTextMuted,
+                    color: isDark
+                        ? AppColors.darkTextMuted
+                        : AppColors.lightTextMuted,
                   ),
                 ),
                 const SizedBox(height: 20),
@@ -643,7 +798,11 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                     onTapCopy: () {
                       Clipboard.setData(ClipboardData(text: _cachedSha256!));
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('SHA-256 checksum copied to clipboard!')),
+                        const SnackBar(
+                          content: Text(
+                            'SHA-256 checksum copied to clipboard!',
+                          ),
+                        ),
                       );
                     },
                   ),
@@ -653,12 +812,18 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: isDark ? AppColors.darkCardElevated : Colors.blue.withAlpha(20),
+                    color: isDark
+                        ? AppColors.darkCardElevated
+                        : Colors.blue.withAlpha(20),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.info_outline_rounded, size: 18, color: AppColors.info),
+                      const Icon(
+                        Icons.info_outline_rounded,
+                        size: 18,
+                        color: AppColors.info,
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
@@ -679,7 +844,29 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
     }
   }
 
-  Widget _buildMetadataRow(String label, String value, bool isDark, {VoidCallback? onTapCopy}) {
+  Widget _imagePreviewError() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.broken_image_rounded,
+            size: 60,
+            color: Colors.grey,
+          ),
+          const SizedBox(height: 12),
+          const Text('Unable to render this image.'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMetadataRow(
+    String label,
+    String value,
+    bool isDark, {
+    VoidCallback? onTapCopy,
+  }) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -687,7 +874,9 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
           label,
           style: TextStyle(
             fontSize: 13,
-            color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+            color: isDark
+                ? AppColors.darkTextSecondary
+                : AppColors.lightTextSecondary,
           ),
         ),
         Row(
@@ -703,7 +892,11 @@ class _AttachmentPreviewDialogState extends ConsumerState<AttachmentPreviewDialo
                 borderRadius: BorderRadius.circular(4),
                 child: const Padding(
                   padding: EdgeInsets.all(2.0),
-                  child: Icon(Icons.copy_rounded, size: 14, color: AppColors.primary),
+                  child: Icon(
+                    Icons.copy_rounded,
+                    size: 14,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ],

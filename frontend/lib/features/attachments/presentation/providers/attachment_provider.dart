@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/models/attachment.dart';
 import '../../../../shared/providers/database_provider.dart';
@@ -32,7 +33,8 @@ class AttachmentController {
 
   Future<AttachmentModel> addAttachment({
     required String transactionId,
-    required String sourcePath,
+    String? sourcePath,
+    Uint8List? fileBytes,
     required String fileName,
     int? fileSize,
     String? fileType,
@@ -41,6 +43,7 @@ class AttachmentController {
     final att = await repo.copyAndSaveAttachment(
       transactionId: transactionId,
       sourcePath: sourcePath,
+      fileBytes: fileBytes,
       fileName: fileName,
       fileSize: fileSize,
       fileType: fileType,

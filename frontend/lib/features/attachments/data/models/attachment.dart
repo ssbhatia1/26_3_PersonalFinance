@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 class AttachmentModel {
   final String id;
   final String? transactionId;
@@ -7,6 +9,7 @@ class AttachmentModel {
   final String fileType;
   final int fileSize;
   final DateTime uploadedAt;
+  final Uint8List? fileData;
 
   const AttachmentModel({
     required this.id,
@@ -17,6 +20,7 @@ class AttachmentModel {
     required this.fileType,
     required this.fileSize,
     required this.uploadedAt,
+    this.fileData,
   });
 
   /// True if the attachment is an image format
@@ -84,6 +88,7 @@ class AttachmentModel {
       'file_type': fileType,
       'file_size': fileSize,
       'uploaded_at': uploadedAt.toIso8601String(),
+      'file_data': fileData,
     };
   }
 
@@ -97,6 +102,11 @@ class AttachmentModel {
       fileType: map['file_type'] as String,
       fileSize: (map['file_size'] as num?)?.toInt() ?? 0,
       uploadedAt: DateTime.parse(map['uploaded_at'] as String),
+      fileData: switch (map['file_data']) {
+        Uint8List bytes => bytes,
+        List<int> bytes => Uint8List.fromList(bytes),
+        _ => null,
+      },
     );
   }
 
@@ -109,6 +119,7 @@ class AttachmentModel {
     String? fileType,
     int? fileSize,
     DateTime? uploadedAt,
+    Uint8List? fileData,
   }) {
     return AttachmentModel(
       id: id ?? this.id,
@@ -119,6 +130,7 @@ class AttachmentModel {
       fileType: fileType ?? this.fileType,
       fileSize: fileSize ?? this.fileSize,
       uploadedAt: uploadedAt ?? this.uploadedAt,
+      fileData: fileData ?? this.fileData,
     );
   }
 }

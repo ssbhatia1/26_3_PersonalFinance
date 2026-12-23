@@ -10,6 +10,7 @@ import '../../../financial_goals/presentation/providers/goal_provider.dart';
 import '../../../loans/presentation/providers/loan_provider.dart';
 import '../../../recurring_transactions/presentation/providers/recurring_provider.dart';
 import '../../../transactions/presentation/providers/transaction_provider.dart';
+import '../../../authentication/presentation/providers/auth_provider.dart';
 
 class SettingsState {
   final String currency;
@@ -243,7 +244,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<String?> exportFullBackupToFile() async {
     state = state.copyWith(isExporting: true, exportMessage: null);
     try {
-      final jsonContent = await _repo.exportFullBackupJson();
+      final jsonContent = await _repo.exportFullBackupJson(
+        notesOwnerId: ref.read(authProvider).user?.id,
+      );
       final dateStr = DateFormat('yyyyMMdd_HHmmss_SSS').format(DateTime.now());
       final fileName = 'personal_finance_backup_$dateStr.json';
 
@@ -268,7 +271,9 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   /// Gets full backup JSON string for preview
   Future<String> getFullBackupJsonString() async {
-    return await _repo.exportFullBackupJson();
+    return await _repo.exportFullBackupJson(
+      notesOwnerId: ref.read(authProvider).user?.id,
+    );
   }
 
   /// Imports transactions from CSV string
@@ -289,7 +294,10 @@ class SettingsNotifier extends Notifier<SettingsState> {
 
   /// Imports full backup from JSON string or file
   Future<Map<String, int>> importBackupJson(String jsonContent) async {
-    final results = await _repo.importBackupJson(jsonContent);
+    final results = await _repo.importBackupJson(
+      jsonContent,
+      currentOwnerId: ref.read(authProvider).user?.id,
+    );
     await ref.read(accountProvider.notifier).loadAccounts();
     await ref.read(transactionProvider.notifier).loadTransactions();
     return results;

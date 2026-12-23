@@ -3,7 +3,32 @@ import 'package:sqflite/sqflite.dart';
 class DatabaseMigrations {
   DatabaseMigrations._();
 
-  static const int currentVersion = 13;
+  static const int currentVersion = 15;
+
+  static Future<void> applyV15(DatabaseExecutor db) async {
+    final columns = await db.rawQuery('PRAGMA table_info(attachments)');
+    if (!columns.any((column) => column['name'] == 'file_data')) {
+      await db.execute('ALTER TABLE attachments ADD COLUMN file_data BLOB;');
+    }
+  }
+
+  static Future<void> applyV14(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS financial_notes (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 160),
+        content TEXT NOT NULL CHECK (length(content) <= 100000),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_financial_notes_owner_updated
+      ON financial_notes(owner_id, updated_at DESC);
+    ''');
+  }
 
   static Future<void> applyV13(DatabaseExecutor db) async {
     final columns = await db.rawQuery('PRAGMA table_info(loan_repayments)');

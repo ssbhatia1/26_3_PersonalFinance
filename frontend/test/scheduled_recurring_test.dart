@@ -99,6 +99,29 @@ void main() {
       expect(record.isScheduled, isTrue);
       expect(record.isCompleted, isFalse);
       expect(record.isPending, isFalse);
+      final today = DateTime(now.year, now.month, now.day);
+      expect(
+        record.copyWith(status: 'scheduled', dueDate: today).isOverdue,
+        isFalse,
+      );
+      expect(
+        record
+            .copyWith(
+              status: 'pending',
+              dueDate: today.subtract(const Duration(days: 1)),
+            )
+            .isOverdue,
+        isTrue,
+      );
+      expect(
+        record
+            .copyWith(
+              status: 'completed',
+              dueDate: today.subtract(const Duration(days: 1)),
+            )
+            .isOverdue,
+        isFalse,
+      );
 
       final map = record.toMap();
       expect(map['status'], 'scheduled');

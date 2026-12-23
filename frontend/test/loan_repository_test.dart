@@ -4,6 +4,7 @@ import 'package:personal_finance/features/accounts/data/models/account.dart';
 import 'package:personal_finance/features/accounts/data/repositories/account_repository.dart';
 import 'package:personal_finance/features/loans/data/models/loan.dart';
 import 'package:personal_finance/features/loans/data/repositories/loan_repository.dart';
+import 'package:personal_finance/features/loans/presentation/providers/loan_provider.dart';
 import 'package:personal_finance/features/transactions/data/repositories/transaction_repository.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -46,6 +47,47 @@ void main() {
         startDate: DateTime(2026, 1, 1),
         termMonths: 12,
       );
+
+  test('outstanding debt summaries stay separate by account currency', () {
+    Loan summaryLoan({
+      required String id,
+      required String accountId,
+      required String type,
+      required double balance,
+      String status = 'active',
+    }) =>
+        Loan(
+          id: id,
+          accountId: accountId,
+          borrowerLenderName: id,
+          loanType: type,
+          principal: balance,
+          outstandingBalance: balance,
+          startDate: DateTime(2026, 1, 1),
+          status: status,
+        );
+
+    final state = LoanState(loans: [
+      summaryLoan(id: 'usd-a', accountId: 'account-usd', type: 'borrowed', balance: 120.25),
+      summaryLoan(id: 'usd-b', accountId: 'account-usd', type: 'borrowed', balance: 10),
+      summaryLoan(id: 'eur', accountId: 'account-eur', type: 'borrowed', balance: 80.50),
+      summaryLoan(id: 'fallback', accountId: 'missing-account', type: 'borrowed', balance: 7),
+      summaryLoan(id: 'closed', accountId: 'account-usd', type: 'borrowed', balance: 500, status: 'closed'),
+      summaryLoan(id: 'lent', accountId: 'account-usd', type: 'lent', balance: 200),
+    ]);
+
+    expect(
+      state.outstandingByCurrency(
+        loanType: 'borrowed',
+        accountCurrencies: {
+          'account-usd': 'USD',
+          'account-eur': 'EUR',
+        },
+        fallbackCurrency: 'INR',
+      ),
+      {'USD': 130.25, 'EUR': 80.5, 'INR': 7.0},
+    );
+  });
 
   test('loan disbursement and loan row commit together with correct balance sign', () async {
     await loans.createLoan(loan(), disburseToAccount: true);

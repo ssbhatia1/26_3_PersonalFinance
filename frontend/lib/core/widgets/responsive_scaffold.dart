@@ -20,6 +20,8 @@ import '../../features/categories/presentation/screens/categories_screen.dart';
 import '../../features/notifications/presentation/screens/notification_center_screen.dart';
 import '../../features/backup_restore/presentation/screens/backup_restore_screen.dart';
 import '../../features/attachments/presentation/screens/attachments_screen.dart';
+import '../../features/financial_notes/presentation/screens/financial_notes_screen.dart';
+import '../../features/financial_calendar/presentation/screens/financial_calendar_screen.dart';
 import '../../features/synchronization/presentation/providers/sync_provider.dart';
 import '../../features/synchronization/presentation/screens/sync_status_screen.dart';
 import '../../features/authentication/presentation/providers/auth_provider.dart';
@@ -82,14 +84,36 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
     BackupRestoreScreen(),
     AttachmentsScreen(),
     SyncStatusScreen(),
+    FinancialNotesScreen(),
+    FinancialCalendarScreen(),
   ];
 
   final List<NavigationDestination> _navDestinations = const [
-    NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Home'),
-    NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: 'Accounts'),
-    NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Transactions'),
-    NavigationDestination(icon: Icon(Icons.pie_chart_outline), selectedIcon: Icon(Icons.pie_chart), label: 'Budgets'),
-    NavigationDestination(icon: Icon(Icons.more_horiz), selectedIcon: Icon(Icons.more_horiz), label: 'More'),
+    NavigationDestination(
+      icon: Icon(Icons.dashboard_outlined),
+      selectedIcon: Icon(Icons.dashboard),
+      label: 'Home',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.account_balance_wallet_outlined),
+      selectedIcon: Icon(Icons.account_balance_wallet),
+      label: 'Accounts',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.receipt_long_outlined),
+      selectedIcon: Icon(Icons.receipt_long),
+      label: 'Transactions',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.pie_chart_outline),
+      selectedIcon: Icon(Icons.pie_chart),
+      label: 'Budgets',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.more_horiz),
+      selectedIcon: Icon(Icons.more_horiz),
+      label: 'More',
+    ),
   ];
 
   void _openAddTransactionModal(BuildContext context) {
@@ -112,7 +136,10 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.black,
         icon: const Icon(Icons.add_rounded, size: 24),
-        label: const Text('New Entry', style: TextStyle(fontWeight: FontWeight.w700)),
+        label: const Text(
+          'New Entry',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
       );
     }
     return null;
@@ -144,17 +171,91 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
 
   Widget _buildDesktopLayout(bool isDark) {
     final navRailDestinations = const [
-      NavigationRailDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: Text('Dashboard')),
-      NavigationRailDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: Text('Accounts')),
-      NavigationRailDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: Text('Transactions')),
-      NavigationRailDestination(icon: Icon(Icons.pie_chart_outline), selectedIcon: Icon(Icons.pie_chart), label: Text('Budgets')),
-      NavigationRailDestination(icon: Icon(Icons.trending_up_rounded), selectedIcon: Icon(Icons.trending_up), label: Text('Investments')),
-      NavigationRailDestination(icon: Icon(Icons.schedule_outlined), selectedIcon: Icon(Icons.schedule), label: Text('Recurring')),
-      NavigationRailDestination(icon: Icon(Icons.handshake_outlined), selectedIcon: Icon(Icons.handshake), label: Text('Loans & Debt')),
-      NavigationRailDestination(icon: Icon(Icons.flag_outlined), selectedIcon: Icon(Icons.flag), label: Text('Goals')),
-      NavigationRailDestination(icon: Icon(Icons.insights_outlined), selectedIcon: Icon(Icons.insights), label: Text('Reports')),
-      NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Settings')),
-      NavigationRailDestination(icon: Icon(Icons.category_outlined), selectedIcon: Icon(Icons.category), label: Text('Categories')),
+      NavigationRailDestination(
+        icon: Icon(Icons.dashboard_outlined),
+        selectedIcon: Icon(Icons.dashboard),
+        label: Text('Dashboard'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.account_balance_wallet_outlined),
+        selectedIcon: Icon(Icons.account_balance_wallet),
+        label: Text('Accounts'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.receipt_long_outlined),
+        selectedIcon: Icon(Icons.receipt_long),
+        label: Text('Transactions'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.pie_chart_outline),
+        selectedIcon: Icon(Icons.pie_chart),
+        label: Text('Budgets'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.trending_up_rounded),
+        selectedIcon: Icon(Icons.trending_up),
+        label: Text('Investments'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.schedule_outlined),
+        selectedIcon: Icon(Icons.schedule),
+        label: Text('Recurring'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.handshake_outlined),
+        selectedIcon: Icon(Icons.handshake),
+        label: Text('Loans & Debt'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.flag_outlined),
+        selectedIcon: Icon(Icons.flag),
+        label: Text('Goals'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.insights_outlined),
+        selectedIcon: Icon(Icons.insights),
+        label: Text('Reports'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.settings_outlined),
+        selectedIcon: Icon(Icons.settings),
+        label: Text('Settings'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.category_outlined),
+        selectedIcon: Icon(Icons.category),
+        label: Text('Categories'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.notifications_outlined),
+        selectedIcon: Icon(Icons.notifications),
+        label: Text('Notifications'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.backup_outlined),
+        selectedIcon: Icon(Icons.backup),
+        label: Text('Backup & Restore'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.attach_file_outlined),
+        selectedIcon: Icon(Icons.attach_file),
+        label: Text('Attachments'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.sync_outlined),
+        selectedIcon: Icon(Icons.sync),
+        label: Text('Sync Status'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.sticky_note_2_outlined),
+        selectedIcon: Icon(Icons.sticky_note_2),
+        label: Text('Financial Notes'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.calendar_month_outlined),
+        selectedIcon: Icon(Icons.calendar_month),
+        label: Text('Financial Calendar'),
+      ),
     ];
 
     final authState = ref.watch(authProvider);
@@ -170,9 +271,12 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
                 child: IntrinsicHeight(
                   child: NavigationRail(
                     selectedIndex: _selectedIndex,
-                    onDestinationSelected: (index) => setState(() => _selectedIndex = index),
+                    onDestinationSelected: (index) =>
+                        setState(() => _selectedIndex = index),
                     labelType: NavigationRailLabelType.all,
-                    backgroundColor: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                    backgroundColor: isDark
+                        ? AppColors.darkSurface
+                        : AppColors.lightSurface,
                     leading: const Padding(
                       padding: EdgeInsets.symmetric(vertical: 16.0),
                       child: AppLogo(
@@ -187,16 +291,25 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Tooltip(
-                            message: '${user?.fullName ?? user?.username ?? "User"} (${user?.email ?? ""})',
+                            message:
+                                '${user?.fullName ?? user?.username ?? "User"} (${user?.email ?? ""})',
                             child: CircleAvatar(
                               radius: 16,
-                              backgroundColor: AppColors.primary.withOpacity(0.2),
+                              backgroundColor: AppColors.primary.withOpacity(
+                                0.2,
+                              ),
                               child: Text(
                                 (user?.fullName.isNotEmpty == true
                                         ? user!.fullName[0]
-                                        : (user?.username.isNotEmpty == true ? user!.username[0] : 'U'))
+                                        : (user?.username.isNotEmpty == true
+                                              ? user!.username[0]
+                                              : 'U'))
                                     .toUpperCase(),
-                                style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.primary, fontSize: 13),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.primary,
+                                  fontSize: 13,
+                                ),
                               ),
                             ),
                           ),
@@ -217,9 +330,7 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
           },
         ),
         const VerticalDivider(thickness: 1, width: 1),
-        Expanded(
-          child: _screens[_selectedIndex],
-        ),
+        Expanded(child: _screens[_selectedIndex]),
       ],
     );
   }
@@ -230,11 +341,7 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
       builder: (ctx) => AlertDialog(
         title: const Row(
           children: [
-            AppLogo(
-              size: 28,
-              borderRadius: 7,
-              showShadow: true,
-            ),
+            AppLogo(size: 28, borderRadius: 7, showShadow: true),
             SizedBox(width: 10),
             Text('Sign Out'),
           ],
@@ -248,7 +355,10 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
             child: const Text('Cancel'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error, foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () {
               Navigator.pop(ctx);
               ref.read(authProvider.notifier).logout();
@@ -264,7 +374,9 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
     final user = ref.read(authProvider).user;
     showModalBottomSheet(
       context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (ctx) => SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -282,7 +394,10 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
                       children: [
                         Text(
                           'Personal Finance',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
                         ),
                         Text(
                           'Manage Better. Save Smarter.',
@@ -299,16 +414,31 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
                   leading: CircleAvatar(
                     backgroundColor: AppColors.primary.withOpacity(0.2),
                     child: Text(
-                      (user.fullName.isNotEmpty ? user.fullName[0] : user.username[0]).toUpperCase(),
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: AppColors.primary),
+                      (user.fullName.isNotEmpty
+                              ? user.fullName[0]
+                              : user.username[0])
+                          .toUpperCase(),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.primary,
+                      ),
                     ),
                   ),
-                  title: Text(user.fullName.isNotEmpty ? user.fullName : user.username, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(user.email, style: const TextStyle(fontSize: 12)),
+                  title: Text(
+                    user.fullName.isNotEmpty ? user.fullName : user.username,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Text(
+                    user.email,
+                    style: const TextStyle(fontSize: 12),
+                  ),
                 ),
               if (user != null) const Divider(),
               ListTile(
-                leading: const Icon(Icons.trending_up_rounded, color: AppColors.investment),
+                leading: const Icon(
+                  Icons.trending_up_rounded,
+                  color: AppColors.investment,
+                ),
                 title: const Text('Investments & Portfolios'),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -324,7 +454,10 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.handshake, color: AppColors.liability),
+                leading: const Icon(
+                  Icons.handshake,
+                  color: AppColors.liability,
+                ),
                 title: const Text('Loans & Debts'),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -366,27 +499,64 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
               ListTile(
                 leading: const Icon(Icons.notifications_outlined),
                 title: const Text('Notifications & Alerts'),
-                onTap: () { Navigator.pop(ctx); setState(() => _selectedIndex = 11); },
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 11);
+                },
               ),
               ListTile(
                 leading: const Icon(Icons.backup_outlined),
                 title: const Text('Backup & Restore'),
-                onTap: () { Navigator.pop(ctx); setState(() => _selectedIndex = 12); },
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 12);
+                },
               ),
               ListTile(
                 leading: const Icon(Icons.attach_file_outlined),
                 title: const Text('Attachments & Receipts'),
-                onTap: () { Navigator.pop(ctx); setState(() => _selectedIndex = 13); },
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 13);
+                },
               ),
               ListTile(
                 leading: const Icon(Icons.sync_outlined),
                 title: const Text('Synchronization Status'),
-                onTap: () { Navigator.pop(ctx); setState(() => _selectedIndex = 14); },
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 14);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.sticky_note_2_outlined),
+                title: const Text('Financial Notes'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 15);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.calendar_month_outlined),
+                title: const Text('Financial Calendar'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 16);
+                },
               ),
               const Divider(),
               ListTile(
-                leading: const Icon(Icons.logout_rounded, color: AppColors.error),
-                title: const Text('Log Out', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.bold)),
+                leading: const Icon(
+                  Icons.logout_rounded,
+                  color: AppColors.error,
+                ),
+                title: const Text(
+                  'Log Out',
+                  style: TextStyle(
+                    color: AppColors.error,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
                 onTap: () {
                   Navigator.pop(ctx);
                   _confirmLogout(context);
