@@ -5,10 +5,32 @@ enum BudgetAlertLevel {
   overBudget100,
 }
 
+enum BudgetSyncStatus {
+  legacyUnresolved('legacy_unresolved'),
+  localOnly('local_only'),
+  syncReady('sync_ready');
+
+  const BudgetSyncStatus(this.databaseValue);
+
+  final String databaseValue;
+
+  static BudgetSyncStatus fromDatabase(Object? value) {
+    return BudgetSyncStatus.values.firstWhere(
+      (status) => status.databaseValue == value,
+      orElse: () => BudgetSyncStatus.legacyUnresolved,
+    );
+  }
+}
+
 class Budget {
   final String id;
+  final String? ownerId;
   final String? name;
   final String? categoryId;
+  final String? accountId;
+  final String? currencyCode;
+  final int? amountLimitMinor;
+  final BudgetSyncStatus syncStatus;
   final String scope; // 'category', 'account', 'overall'
   final String periodType; // 'weekly', 'monthly', 'yearly', 'custom'
   final double amountLimit;
@@ -25,8 +47,13 @@ class Budget {
 
   const Budget({
     required this.id,
+    this.ownerId,
     this.name,
     this.categoryId,
+    this.accountId,
+    this.currencyCode,
+    this.amountLimitMinor,
+    this.syncStatus = BudgetSyncStatus.localOnly,
     this.scope = 'category',
     this.periodType = 'monthly',
     required this.amountLimit,
@@ -126,8 +153,13 @@ class Budget {
 
   Budget copyWith({
     String? id,
+    String? ownerId,
     String? name,
     String? categoryId,
+    String? accountId,
+    String? currencyCode,
+    int? amountLimitMinor,
+    BudgetSyncStatus? syncStatus,
     String? scope,
     String? periodType,
     double? amountLimit,
@@ -142,8 +174,13 @@ class Budget {
   }) {
     return Budget(
       id: id ?? this.id,
+      ownerId: ownerId ?? this.ownerId,
       name: name ?? this.name,
       categoryId: categoryId ?? this.categoryId,
+      accountId: accountId ?? this.accountId,
+      currencyCode: currencyCode ?? this.currencyCode,
+      amountLimitMinor: amountLimitMinor ?? this.amountLimitMinor,
+      syncStatus: syncStatus ?? this.syncStatus,
       scope: scope ?? this.scope,
       periodType: periodType ?? this.periodType,
       amountLimit: amountLimit ?? this.amountLimit,
@@ -161,23 +198,33 @@ class Budget {
   Map<String, dynamic> toMap() {
     return {
       'id': id,
+      'owner_id': ownerId,
       'name': name,
       'category_id': categoryId,
+      'account_id': accountId,
+      'currency_code': currencyCode,
       'scope': scope,
       'period_type': periodType,
       'amount_limit': amountLimit,
+      'amount_limit_minor': amountLimitMinor,
       'start_date': startDate.toIso8601String(),
       'end_date': endDate.toIso8601String(),
       'is_recurring': isRecurring ? 1 : 0,
       'is_deleted': isDeleted ? 1 : 0,
+      'sync_status': syncStatus.databaseValue,
     };
   }
 
   factory Budget.fromMap(Map<String, dynamic> map, {double spent = 0.0}) {
     return Budget(
       id: map['id'] as String,
+      ownerId: map['owner_id'] as String?,
       name: map['name'] as String?,
       categoryId: map['category_id'] as String?,
+      accountId: map['account_id'] as String?,
+      currencyCode: map['currency_code'] as String?,
+      amountLimitMinor: (map['amount_limit_minor'] as num?)?.toInt(),
+      syncStatus: BudgetSyncStatus.fromDatabase(map['sync_status']),
       scope: (map['scope'] as String?) ?? 'category',
       periodType: (map['period_type'] as String?) ?? 'monthly',
       amountLimit: (map['amount_limit'] as num).toDouble(),

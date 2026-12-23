@@ -1,6 +1,6 @@
 # Personal Finance API v1
 
-This document describes only routes currently implemented in the backend. Financial-record, reporting, attachment, and synchronization endpoints are not available yet; no placeholder routes are published. See the [draft sync API contract](SYNC_API_CONTRACT.md) for the proposed first implementation slice.
+This document describes routes currently implemented in the backend. See the [sync API contract](SYNC_API_CONTRACT.md) for synchronization behavior.
 
 ## Common conventions
 
@@ -77,6 +77,12 @@ Lists only devices owned by the authenticated user. Revoked-device state is incl
 
 Revokes an owned device and its active refresh tokens. A device belonging to another user is returned as `404`.
 
+## Financial record creation
+
+`POST /api/v1/accounts`, `POST /api/v1/categories`, and `POST /api/v1/transactions` accept an optional `Idempotency-Key` header (1–128 nonblank characters). A key is scoped to the authenticated owner and endpoint operation. The first successful request returns `201` and stores its response; a retry with the same key and equivalent request returns the original `201` response without creating another record or sync change. Reusing the key with a different request returns `409` with code `IDEMPOTENCY_KEY_REUSE`. Requests without the header retain the normal create behavior. The receipt, entity, sync change, and cursor update share the database transaction.
+
+Validation failures do not create receipts. Receipt retention currently has no automatic expiry.
+
 ## Audit trail
 
 ### `GET /api/v1/audit?page=0&size=20`
@@ -85,8 +91,8 @@ Returns the caller's audit events newest-first. Page is zero-based and size is l
 
 ## Error status codes
 
-`400` invalid request, `401` missing/invalid credentials, `404` resource not found within the caller's ownership scope, `409` duplicate/conflicting state, `429` authentication rate limit, `500` unexpected server failure. Internal exception details are logged server-side and are not returned.
+`400` malformed request or request-parameter validation failure, `401` missing/invalid credentials, `404` resource not found within the caller's ownership scope, `409` duplicate/conflicting state, `422` a syntactically valid request that violates a domain or report-query rule, `429` authentication rate limit, `500` unexpected server failure. Internal exception details are logged server-side and are not returned.
 
 ## Not yet implemented
 
-Accounts, categories, transactions/transfers, budgets, recurring transactions, loans/repayments, goals, investments, reports, attachment upload/storage, and synchronization endpoints remain unimplemented. Their schemas exist in Flyway V1, but APIs must not be used until their service invariants, owner scoping, idempotency, audit behavior, and PostgreSQL integration tests are implemented.
+Transfers, budgets, recurring transactions, loans/repayments, goals, investments, attachment upload/storage, and synchronization endpoints are outside this document's implemented route set. Their schemas exist in Flyway; each API needs verified service invariants, owner scoping, and PostgreSQL integration coverage before use.

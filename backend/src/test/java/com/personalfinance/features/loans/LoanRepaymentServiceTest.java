@@ -60,7 +60,8 @@ class LoanRepaymentServiceTest {
     @BeforeEach
     void noPriorIdempotencyReceipt() {
         lenient().when(idempotencyRepository.find(org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.empty());
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(Optional.empty());
     }
 
     @Test
@@ -155,7 +156,8 @@ class LoanRepaymentServiceTest {
         String cachedJson = objectMapper.writeValueAsString(cached);
         var receipt = new LoanRepaymentIdempotencyRepository.Receipt("loan_repayment_create", digest.digest(),
                 cachedJson);
-        when(idempotencyRepository.find("owner", "same-key")).thenReturn(Optional.of(receipt));
+        when(idempotencyRepository.find("owner", "loan_repayment_create", "same-key"))
+                .thenReturn(Optional.of(receipt));
 
         LoanRepaymentResponse result = service.create("owner", "loan", "same-key", request);
 

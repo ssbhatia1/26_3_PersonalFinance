@@ -5,12 +5,16 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.personalfinance.features.accounts.dto.CreateAccountRequest;
+import com.personalfinance.features.accounts.service.AccountService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -34,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -60,6 +65,8 @@ class SyncApiPostgresIntegrationTest {
     @Autowired private ObjectMapper mapper;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private JwtEncoder jwtEncoder;
+    @Autowired private AccountService accountService;
+    @Autowired private PlatformTransactionManager transactionManager;
 
     @Test
     void pushKeepsSuccessfulOperationsWhenAnUnrelatedOperationIsRejected() throws Exception {
@@ -90,6 +97,118 @@ class SyncApiPostgresIntegrationTest {
     }
 
     @Test
+    void restMutationsForAccountsCategoriesAndTransactionsArePulledByAnotherDevice() throws Exception {
+        String device1 = "rest-capture-1-" + UUID.randomUUID();
+        SessionTokens owner = register("rest-capture-" + UUID.randomUUID() + "@example.test", device1);
+        String device2 = "rest-capture-2-" + UUID.randomUUID();
+        SessionTokens otherDevice = login(owner.email(), device2);
+
+        String accountBody = mockMvc.perform(post("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + owner.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.createObjectNode().put("name", "Capture account")
+                                .put("type", "Bank Account").put("currencyCode", "INR")
+                                .put("openingBalanceMinor", 5000).toString()))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String accountId = mapper.readTree(accountBody).path("data").path("id").asText();
+        mockMvc.perform(put("/api/v1/accounts/{id}", accountId)
+                        .header("Authorization", "Bearer " + owner.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.createObjectNode().put("name", "Capture account updated")
+                                .put("type", "Bank Account").put("status", "active")
+                                .put("creditLimitMinor", 0).put("interestRate", 0).toString()))
+                .andExpect(status().isOk());
+
+        String categoryBody = mockMvc.perform(post("/api/v1/categories")
+                        .header("Authorization", "Bearer " + owner.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.createObjectNode().put("name", "Capture category")
+                                .put("type", "expense").put("icon", "tag").put("color", "blue").toString()))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String categoryId = mapper.readTree(categoryBody).path("data").path("id").asText();
+        mockMvc.perform(put("/api/v1/categories/{id}", categoryId)
+                        .header("Authorization", "Bearer " + owner.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.createObjectNode().put("name", "Capture category updated")
+                                .put("type", "expense").put("icon", "tag").put("color", "green").toString()))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/categories/{id}", categoryId)
+                        .header("Authorization", "Bearer " + owner.accessToken()))
+                .andExpect(status().isOk());
+
+        ObjectNode transaction = mapper.createObjectNode().put("type", "expense")
+                .put("sourceAccountId", accountId)
+                .put("amountMinor", 500).put("currencyCode", "INR")
+                .put("occurredAtUtc", "2026-12-20T12:00:00Z").put("localDate", "2026-12-20")
+                .put("timezoneId", "UTC").put("description", "Initial expense");
+        String transactionBody = mockMvc.perform(post("/api/v1/transactions")
+                        .header("Authorization", "Bearer " + owner.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON).content(transaction.toString()))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String transactionId = mapper.readTree(transactionBody).path("data").path("id").asText();
+        transaction.put("amountMinor", 700).put("description", "Updated expense").put("status", "completed");
+        mockMvc.perform(put("/api/v1/transactions/{id}", transactionId)
+                        .header("Authorization", "Bearer " + owner.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON).content(transaction.toString()))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/v1/transactions/{id}", transactionId)
+                        .header("Authorization", "Bearer " + owner.accessToken()))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/v1/accounts/{id}", accountId)
+                        .header("Authorization", "Bearer " + owner.accessToken()))
+                .andExpect(status().isOk());
+
+        String pulled = mockMvc.perform(get("/api/v1/sync/pull")
+                        .header("Authorization", "Bearer " + otherDevice.accessToken())
+                        .header("X-Device-Id", device2).param("cursor", "0").param("limit", "20"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.changes.length()").value(9))
+                .andExpect(jsonPath("$.data.hasMore").value(false))
+                .andReturn().getResponse().getContentAsString();
+        JsonNode changes = mapper.readTree(pulled).path("data").path("changes");
+        assertEquals("account", changes.get(0).path("entityType").asText());
+        assertEquals("upsert", changes.get(0).path("operation").asText());
+        assertEquals("Capture account updated", changes.get(1).path("payload").path("name").asText());
+        assertEquals("category", changes.get(2).path("entityType").asText());
+        assertEquals("Capture category updated", changes.get(3).path("payload").path("name").asText());
+        assertEquals("tombstone", changes.get(4).path("operation").asText());
+        assertEquals("transaction", changes.get(5).path("entityType").asText());
+        assertEquals(700, changes.get(6).path("payload").path("amountMinor").asInt());
+        assertEquals("tombstone", changes.get(7).path("operation").asText());
+        assertEquals("tombstone", changes.get(8).path("operation").asText());
+        assertTrue(changes.get(0).path("serverRevision").asLong() < changes.get(8).path("serverRevision").asLong());
+    }
+
+    @Test
+    void failedAndRolledBackMutationsDoNotPublishChanges() throws Exception {
+        String deviceId = "rest-rollback-" + UUID.randomUUID();
+        SessionTokens owner = register("rest-rollback-" + UUID.randomUUID() + "@example.test", deviceId);
+        mockMvc.perform(post("/api/v1/accounts")
+                        .header("Authorization", "Bearer " + owner.accessToken())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.createObjectNode().put("name", "Invalid account")
+                                .put("type", "Bank Account").put("currencyCode", "BAD").toString()))
+                .andExpect(status().isUnprocessableEntity());
+
+        try {
+            new TransactionTemplate(transactionManager).execute(status -> {
+                accountService.create(owner.userId(), new CreateAccountRequest("Rolled back account",
+                        "Bank Account", null, null, 0L, "INR", null, 0L, null, null, null));
+                throw new IllegalStateException("force rollback after change capture");
+            });
+        } catch (IllegalStateException expected) {
+            assertEquals("force rollback after change capture", expected.getMessage());
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM accounts WHERE owner_id = ?",
+                Integer.class, owner.userId()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sync_change_log WHERE owner_id = ?",
+                Integer.class, owner.userId()));
+        assertEquals(0L, jdbc.queryForObject("SELECT COALESCE(MAX(latest_revision), 0) FROM owner_sync_cursors WHERE owner_id = ?",
+                Long.class, owner.userId()));
+    }
+
+    @Test
     void simultaneousUpdatesSerializeAndRejectTheStaleRevision() throws Exception {
         String device1 = "device-race-1-" + UUID.randomUUID();
         SessionTokens session1 = register("race-" + UUID.randomUUID() + "@example.test", device1);
@@ -117,8 +236,8 @@ class SyncApiPostgresIntegrationTest {
                     session2.accessToken(), device2, accountId, baseRevision, "Device two", ready, start));
             ready.await();
             start.countDown();
-            JsonNode firstResult = mapper.readTree(first.get());
-            JsonNode secondResult = mapper.readTree(second.get());
+            JsonNode firstResult = mapper.readTree(first.get()).path("data").path("results").get(0);
+            JsonNode secondResult = mapper.readTree(second.get()).path("data").path("results").get(0);
             var statuses = java.util.List.of(firstResult.path("status").asText(), secondResult.path("status").asText());
             assertEquals(1, statuses.stream().filter("applied"::equals).count());
             assertEquals(1, statuses.stream().filter("conflict"::equals).count());
@@ -143,8 +262,9 @@ class SyncApiPostgresIntegrationTest {
                     session2.accessToken(), device2, replayBody, replayReady, replayStart));
             replayReady.await();
             replayStart.countDown();
-            var statuses = java.util.List.of(mapper.readTree(first.get()).path("status").asText(),
-                    mapper.readTree(second.get()).path("status").asText());
+            var statuses = java.util.List.of(
+                    mapper.readTree(first.get()).path("data").path("results").get(0).path("status").asText(),
+                    mapper.readTree(second.get()).path("data").path("results").get(0).path("status").asText());
             assertEquals(1, statuses.stream().filter("applied"::equals).count());
             assertEquals(1, statuses.stream().filter("duplicate"::equals).count());
         }
@@ -239,7 +359,8 @@ class SyncApiPostgresIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.createObjectNode().set("operations",
                                 mapper.createArrayNode().add(op(txKey, "transaction", txId, "create", 0, mutatedPayload))).toString()))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSE"));
 
         // Reusing a key with identical payload but different operation metadata must also conflict.
         mockMvc.perform(post("/api/v1/sync/push")
@@ -248,7 +369,8 @@ class SyncApiPostgresIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.createObjectNode().set("operations",
                                 mapper.createArrayNode().add(op(txKey, "transaction", UUID.randomUUID().toString(), "create", 0, txPayload))).toString()))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSE"));
 
         // Pagination: pull with limit=2 walks all 4 changes reliably
         String dev2 = "device-pg-2-" + UUID.randomUUID();

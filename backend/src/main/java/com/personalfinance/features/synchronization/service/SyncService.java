@@ -3,6 +3,7 @@ package com.personalfinance.features.synchronization.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.personalfinance.common.exception.ConflictException;
+import com.personalfinance.common.exception.IdempotencyKeyReuseException;
 import com.personalfinance.common.exception.ResourceNotFoundException;
 import com.personalfinance.features.accounts.dto.CreateAccountRequest;
 import com.personalfinance.features.accounts.dto.UpdateAccountRequest;
@@ -29,7 +30,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -74,6 +74,8 @@ public class SyncService {
                     return apply(ownerId, deviceId, operation);
                 });
                 results.add(result);
+            } catch (IdempotencyKeyReuseException ex) {
+                throw ex;
             } catch (ConflictException ex) {
                 results.add(new SyncPushResponse.Result(operation.idempotencyKey(), "conflict", 0,
                         currentRevision(ownerId, operation), "CONFLICT", "The server record changed or the idempotency key was reused."));
@@ -138,7 +140,7 @@ public class SyncService {
                 ps -> { ps.setString(1, ownerId); ps.setString(2, op.idempotencyKey()); }, rs -> rs.next() ? new String[]{rs.getString(1), rs.getString(2)} : null);
         if (existing != null) {
             if (!HexFormat.of().formatHex(hash).equalsIgnoreCase(existing[0])) {
-                throw new ConflictException("Idempotency key was reused with a different payload");
+                throw new IdempotencyKeyReuseException();
             }
             try {
                 SyncPushResponse.Result prior = mapper.readValue(existing[1], SyncPushResponse.Result.class);
@@ -167,16 +169,10 @@ public class SyncService {
         } catch (ConflictException ex) {
             return new SyncPushResponse.Result(op.idempotencyKey(), "conflict", 0, state.serverRevision());
         }
-        long revision = nextRevision(ownerId);
-        jdbc.update("update " + table(op.entityType()) + " set server_revision = ? where owner_id = ? and id = ?", revision, ownerId, op.entityId());
-        byte[] payload = jsonBytes(op.payload());
-        jdbc.update(connection -> {
-            var ps = connection.prepareStatement("insert into sync_change_log(owner_id, server_revision, entity_type, entity_id, operation, payload_version, payload_json) values (?, ?, ?, ?, ?, ?, cast(? as jsonb))");
-            ps.setString(1, ownerId); ps.setLong(2, revision); ps.setString(3, op.entityType()); ps.setString(4, op.entityId());
-            ps.setString(5, "delete".equals(op.operation()) ? "tombstone" : "upsert"); ps.setInt(6, op.payloadVersion());
-            ps.setString(7, "delete".equals(op.operation()) ? null : new String(payload, StandardCharsets.UTF_8));
-            return ps;
-        });
+        long revision = entityState(op.entityType(), op.entityId(), ownerId).serverRevision();
+        if (revision <= state.serverRevision()) {
+            throw new IllegalStateException("Entity mutation did not publish a new sync revision");
+        }
         return recordReceiptAndResult(ownerId, deviceId, op, hash, revision);
     }
 
@@ -238,10 +234,6 @@ public class SyncService {
     }
 
     private record EntityState(boolean exists, long serverRevision, boolean deleted) { }
-    private long nextRevision(String owner) {
-        jdbc.update("insert into owner_sync_cursors(owner_id, latest_revision) values (?, 0) on conflict (owner_id) do nothing", owner);
-        return jdbc.queryForObject("update owner_sync_cursors set latest_revision = latest_revision + 1 where owner_id = ? returning latest_revision", Long.class, owner);
-    }
     private static String table(String type) { return switch (type) { case "category" -> "categories"; case "account" -> "accounts"; case "transaction" -> "transactions"; default -> throw new IllegalArgumentException("Unsupported sync entity type: " + type); }; }
     private JsonNode parse(String value) { try { return value == null ? null : mapper.readTree(value); } catch (Exception ex) { throw new IllegalStateException(ex); } }
     private byte[] jsonBytes(JsonNode node) { try { return mapper.writeValueAsBytes(node); } catch (Exception ex) { throw new IllegalStateException(ex); } }

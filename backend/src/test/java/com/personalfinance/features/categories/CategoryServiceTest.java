@@ -3,6 +3,7 @@ package com.personalfinance.features.categories;
 import com.personalfinance.common.exception.ConflictException;
 import com.personalfinance.common.exception.ResourceNotFoundException;
 import com.personalfinance.features.audit.service.AuditLogService;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import com.personalfinance.features.categories.dto.CreateCategoryRequest;
 import com.personalfinance.features.categories.dto.UpdateCategoryRequest;
 import com.personalfinance.features.categories.entity.CategoryEntity;
@@ -27,6 +28,7 @@ import static org.mockito.Mockito.when;
 class CategoryServiceTest {
     @Mock private CategoryRepository repository;
     @Mock private AuditLogService auditLogService;
+    @Mock private SyncChangeCaptureService changeCapture;
     @InjectMocks private CategoryService service;
 
     @Test

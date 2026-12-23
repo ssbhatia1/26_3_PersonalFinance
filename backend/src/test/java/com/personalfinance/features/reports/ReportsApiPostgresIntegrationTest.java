@@ -85,6 +85,38 @@ private static final String TEST_JWT_SECRET = Base64.getEncoder()
     }
 
     @Test
+    void monthlyReportIncludesBothDateBoundariesAndKeepsCurrenciesSeparate() throws Exception {
+        TestUser owner = register();
+        String suffix = UUID.randomUUID().toString();
+        String account = "rpt-monthly-account-" + suffix;
+        String usdAccount = "rpt-monthly-usd-account-" + suffix;
+        insertAccount(owner.id(), account, "Monthly report account");
+        insertAccount(owner.id(), usdAccount, "Monthly report USD account", "USD");
+        insertTransaction(owner.id(), "rpt-monthly-inr-start-" + suffix, account, null, null,
+                "income", 1_000, "INR", LocalDate.of(2026, 1, 31), false);
+        insertTransaction(owner.id(), "rpt-monthly-usd-end-" + suffix, usdAccount, null, null,
+                "expense", 250, "USD", LocalDate.of(2026, 1, 1), false);
+        insertTransaction(owner.id(), "rpt-monthly-before-" + suffix, usdAccount, null, null,
+                "income", 700, "USD", LocalDate.of(2025, 12, 31), false);
+        insertTransaction(owner.id(), "rpt-monthly-after-" + suffix, account, null, null,
+                "expense", 900, "INR", LocalDate.of(2026, 2, 1), false);
+
+        mockMvc.perform(get("/api/v1/reports/monthly")
+                        .header("Authorization", bearer(owner.token()))
+                        .param("startDate", "2026-01-01").param("endDate", "2026-01-31"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.months.length()").value(2))
+                .andExpect(jsonPath("$.data.months[0].month").value("2026-01"))
+                .andExpect(jsonPath("$.data.months[0].currencyCode").value("INR"))
+                .andExpect(jsonPath("$.data.months[0].incomeMinor").value(1_000))
+                .andExpect(jsonPath("$.data.months[0].expenseMinor").value(0))
+                .andExpect(jsonPath("$.data.months[1].month").value("2026-01"))
+                .andExpect(jsonPath("$.data.months[1].currencyCode").value("USD"))
+                .andExpect(jsonPath("$.data.months[1].incomeMinor").value(0))
+                .andExpect(jsonPath("$.data.months[1].expenseMinor").value(250));
+    }
+
+    @Test
     void reportsRequireAuthenticationAndRejectForeignAccountFiltersAndInvalidRanges() throws Exception {
         mockMvc.perform(get("/api/v1/reports/cash-flow").param("startDate", "2026-01-01")
                         .param("endDate", "2026-01-31"))
@@ -98,10 +130,14 @@ private static final String TEST_JWT_SECRET = Base64.getEncoder()
         mockMvc.perform(get("/api/v1/reports/categories").header("Authorization", bearer(owner.token()))
                         .param("type", "expense").param("startDate", "2026-01-01")
                         .param("endDate", "2026-01-31").param("accountId", foreignAccount))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION"));
         mockMvc.perform(get("/api/v1/reports/monthly").header("Authorization", bearer(owner.token()))
                         .param("startDate", "2026-02-01").param("endDate", "2026-01-01"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION"));
     }
 
     private void seedOwnerData(String ownerId, String suffix, String account, String destination,
@@ -152,10 +188,14 @@ private static final String TEST_JWT_SECRET = Base64.getEncoder()
     }
 
     private void insertAccount(String ownerId, String id, String name) {
+        insertAccount(ownerId, id, name, "INR");
+    }
+
+    private void insertAccount(String ownerId, String id, String name, String currencyCode) {
         jdbcTemplate.update("""
                 insert into accounts(id, owner_id, name, type, currency_code)
-                values (?, ?, ?, 'checking', 'INR')
-                """, id, ownerId, name);
+                values (?, ?, ?, 'checking', ?)
+                """, id, ownerId, name, currencyCode);
     }
 
     private void insertTransaction(String ownerId, String id, String sourceAccount, String destinationAccount,

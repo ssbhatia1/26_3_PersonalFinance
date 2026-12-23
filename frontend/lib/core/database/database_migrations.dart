@@ -3,7 +3,33 @@ import 'package:sqflite/sqflite.dart';
 class DatabaseMigrations {
   DatabaseMigrations._();
 
-  static const int currentVersion = 13;
+  static const int currentVersion = 14;
+
+  /// Adds optional ownership/currency references for budget sync preparation.
+  /// Existing budget rows deliberately remain unresolved and keep their REAL
+  /// amount unchanged until the user confirms ownership and currency.
+  static Future<void> applyV14(DatabaseExecutor db) async {
+    final columns = await db.rawQuery('PRAGMA table_info(budgets)');
+    final existing = columns.map((column) => column['name']).toSet();
+    if (!existing.contains('owner_id')) {
+      await db.execute('ALTER TABLE budgets ADD COLUMN owner_id TEXT;');
+    }
+    if (!existing.contains('account_id')) {
+      await db.execute('ALTER TABLE budgets ADD COLUMN account_id TEXT;');
+    }
+    if (!existing.contains('currency_code')) {
+      await db.execute('ALTER TABLE budgets ADD COLUMN currency_code TEXT;');
+    }
+    if (!existing.contains('amount_limit_minor')) {
+      await db.execute('ALTER TABLE budgets ADD COLUMN amount_limit_minor INTEGER;');
+    }
+    if (!existing.contains('sync_status')) {
+      await db.execute(
+        "ALTER TABLE budgets ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'legacy_unresolved' "
+        "CHECK (sync_status IN ('legacy_unresolved', 'local_only', 'sync_ready'));",
+      );
+    }
+  }
 
   static Future<void> applyV13(DatabaseExecutor db) async {
     final columns = await db.rawQuery('PRAGMA table_info(loan_repayments)');

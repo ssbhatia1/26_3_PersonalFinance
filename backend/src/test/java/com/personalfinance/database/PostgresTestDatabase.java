@@ -42,6 +42,7 @@ public final class PostgresTestDatabase {
                         .withDatabaseName(DATABASE_NAME)
                         .withUsername("integration_test")
                         .withPassword(UUID.randomUUID().toString());
+                registerContainerShutdownHook();
                 container.start();
                 connection = new DatabaseConnection(container.getJdbcUrl(), container.getUsername(),
                         container.getPassword());
@@ -148,6 +149,15 @@ public final class PostgresTestDatabase {
     }
 
     private static boolean present(String value) { return value != null && !value.isBlank(); }
+
+    private static void registerContainerShutdownHook() {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            PostgreSQLContainer<?> active = container;
+            if (active != null && active.isRunning()) {
+                active.stop();
+            }
+        }, "postgres-testcontainer-shutdown"));
+    }
 
     public record DatabaseConnection(String url, String username, String password) { }
 }

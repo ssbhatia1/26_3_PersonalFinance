@@ -3,6 +3,8 @@ package com.personalfinance.features.categories.service;
 import com.personalfinance.common.exception.ConflictException;
 import com.personalfinance.common.exception.ResourceNotFoundException;
 import com.personalfinance.features.audit.service.AuditLogService;
+import com.personalfinance.common.idempotency.RestCreateIdempotencyService;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import com.personalfinance.features.categories.dto.CategoryResponse;
 import com.personalfinance.features.categories.dto.CreateCategoryRequest;
 import com.personalfinance.features.categories.dto.UpdateCategoryRequest;
@@ -21,15 +23,26 @@ import java.util.UUID;
 public class CategoryService {
     private final CategoryRepository repository;
     private final AuditLogService auditLogService;
+    private final SyncChangeCaptureService changeCapture;
+    private final RestCreateIdempotencyService idempotency;
 
-    public CategoryService(CategoryRepository repository, AuditLogService auditLogService) {
+    public CategoryService(CategoryRepository repository, AuditLogService auditLogService,
+                           SyncChangeCaptureService changeCapture, RestCreateIdempotencyService idempotency) {
         this.repository = repository;
         this.auditLogService = auditLogService;
+        this.changeCapture = changeCapture;
+        this.idempotency = idempotency;
     }
 
     @Transactional
     public CategoryResponse create(String ownerId, CreateCategoryRequest request) {
         return createWithId(ownerId, UUID.randomUUID().toString(), request);
+    }
+
+    @Transactional
+    public CategoryResponse create(String ownerId, CreateCategoryRequest request, String idempotencyKey) {
+        return idempotency.execute(ownerId, "category_create", idempotencyKey, request, CategoryResponse.class,
+                () -> createWithId(ownerId, UUID.randomUUID().toString(), request));
     }
 
     @Transactional
@@ -41,7 +54,9 @@ public class CategoryService {
         CategoryEntity saved = repository.save(new CategoryEntity(categoryId, ownerId,
                 name, request.type(), request.icon().trim(), request.color().trim(), parentId));
         auditLogService.record(ownerId, null, "category", saved.getId(), "create");
-        return response(saved);
+        CategoryResponse response = response(saved);
+        changeCapture.upsert(ownerId, "category", saved.getId(), response);
+        return response;
     }
 
     @Transactional(readOnly = true)
@@ -63,7 +78,9 @@ public class CategoryService {
         category.update(name, request.type(), request.icon().trim(), request.color().trim(), parentId);
         CategoryEntity saved = repository.save(category);
         auditLogService.record(ownerId, null, "category", saved.getId(), "update");
-        return response(saved);
+        CategoryResponse response = response(saved);
+        changeCapture.upsert(ownerId, "category", saved.getId(), response);
+        return response;
     }
 
     @Transactional
@@ -78,6 +95,7 @@ public class CategoryService {
         category.softDelete(Instant.now());
         repository.save(category);
         auditLogService.record(ownerId, null, "category", id, "delete");
+        changeCapture.tombstone(ownerId, "category", id);
     }
 
     private void validateParent(String ownerId, String categoryId, String parentId) {

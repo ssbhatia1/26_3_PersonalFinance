@@ -8,6 +8,7 @@ import com.personalfinance.features.accounts.entity.AccountStatus;
 import com.personalfinance.features.accounts.repository.AccountRepository;
 import com.personalfinance.features.accounts.service.AccountService;
 import com.personalfinance.features.audit.service.AuditLogService;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -32,6 +33,8 @@ class AccountServiceTest {
     private AccountRepository accountRepository;
     @Mock
     private AuditLogService auditLogService;
+    @Mock
+    private SyncChangeCaptureService changeCapture;
     @InjectMocks
     private AccountService accountService;
 

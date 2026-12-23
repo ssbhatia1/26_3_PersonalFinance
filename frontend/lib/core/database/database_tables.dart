@@ -79,15 +79,21 @@ class DatabaseTables {
     '''
     CREATE TABLE IF NOT EXISTS budgets (
       id TEXT PRIMARY KEY,
+      owner_id TEXT,
       name TEXT,
       category_id TEXT,
+      account_id TEXT,
+      currency_code TEXT,
       scope TEXT NOT NULL DEFAULT 'category',
       period_type TEXT NOT NULL DEFAULT 'monthly',
       amount_limit REAL NOT NULL,
+      amount_limit_minor INTEGER,
       start_date TEXT NOT NULL,
       end_date TEXT NOT NULL,
       is_recurring INTEGER NOT NULL DEFAULT 0,
       is_deleted INTEGER NOT NULL DEFAULT 0,
+      sync_status TEXT NOT NULL DEFAULT 'local_only'
+        CHECK (sync_status IN ('legacy_unresolved', 'local_only', 'sync_ready')),
       FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
     );
     ''',

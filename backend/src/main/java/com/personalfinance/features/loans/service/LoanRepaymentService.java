@@ -100,7 +100,7 @@ public class LoanRepaymentService {
     }
 
     private LoanRepaymentResponse existingResponse(String ownerId, String idempotencyKey, byte[] payloadHash) {
-        var prior = idempotencyRepository.find(ownerId, idempotencyKey);
+        var prior = idempotencyRepository.find(ownerId, "loan_repayment_create", idempotencyKey);
         if (prior.isEmpty()) return null;
         var receipt = prior.get();
         if (!"loan_repayment_create".equals(receipt.operation())

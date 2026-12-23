@@ -13,13 +13,13 @@ public class LoanRepaymentIdempotencyRepository {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    public Optional<Receipt> find(String ownerId, String key) {
+    public Optional<Receipt> find(String ownerId, String operation, String key) {
         return jdbcTemplate.query("""
                 select operation, payload_sha256, response_json::text
-                from idempotency_receipts where owner_id = ? and idempotency_key = ?
+                from idempotency_receipts where owner_id = ? and operation = ? and idempotency_key = ?
                 """, rs -> rs.next()
                 ? Optional.of(new Receipt(rs.getString(1), rs.getBytes(2), rs.getString(3)))
-                : Optional.empty(), ownerId, key);
+                : Optional.empty(), ownerId, operation, key);
     }
 
     public void save(String id, String ownerId, String key, String operation, byte[] payloadHash,

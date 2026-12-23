@@ -10,16 +10,23 @@ import 'seed_data.dart';
 
 class AppDatabase {
   static final AppDatabase instance = AppDatabase._internal();
-  AppDatabase._internal();
+  AppDatabase._internal() : _databasePathOverride = null;
+
+  @visibleForTesting
+  AppDatabase.atPath(String path) : _databasePathOverride = path;
 
   Database? _db;
   Future<Database>? _openFuture;
+  final String? _databasePathOverride;
   bool _isInMemory = false;
   bool _seedInMemory = false;
 
-  AppDatabase.custom(Database db) : _db = db;
+  AppDatabase.custom(Database db)
+      : _db = db,
+        _databasePathOverride = null;
   AppDatabase.inMemory({bool seedData = false})
       : _isInMemory = true,
+        _databasePathOverride = null,
         _seedInMemory = seedData;
 
   Future<Database> get database async {
@@ -59,6 +66,7 @@ class AppDatabase {
             await DatabaseMigrations.applyV11(db);
             await DatabaseMigrations.applyV12(db);
             await DatabaseMigrations.applyV13(db);
+            await DatabaseMigrations.applyV14(db);
             if (_seedInMemory) {
               await _seedInitialData(db, includeDemo: true);
             }
@@ -80,13 +88,16 @@ class AppDatabase {
             if (oldVersion < 13 && newVersion >= 13) {
               await DatabaseMigrations.applyV13(db);
             }
+            if (oldVersion < 14 && newVersion >= 14) {
+              await DatabaseMigrations.applyV14(db);
+            }
             await _ensureDemoUser(db);
           },
         ),
       );
     }
 
-    final dbPath = await _getDatabasePath();
+    final dbPath = _databasePathOverride ?? await _getDatabasePath();
     debugPrint('Opening SQLite database at: $dbPath');
 
     final databaseInstance = await openDatabase(
@@ -104,6 +115,7 @@ class AppDatabase {
         await DatabaseMigrations.applyV11(db);
         await DatabaseMigrations.applyV12(db);
         await DatabaseMigrations.applyV13(db);
+        await DatabaseMigrations.applyV14(db);
         await _seedInitialData(db, includeDemo: false);
         await _ensureDemoUser(db);
       },
@@ -123,6 +135,9 @@ class AppDatabase {
         }
         if (oldVersion < 13 && newVersion >= 13) {
           await DatabaseMigrations.applyV13(db);
+        }
+        if (oldVersion < 14 && newVersion >= 14) {
+          await DatabaseMigrations.applyV14(db);
         }
         await _ensureDemoUser(db);
       },

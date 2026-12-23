@@ -108,8 +108,13 @@ void main() {
     test('Serialization toMap and fromMap maintains all fields', () {
       final original = Budget(
         id: 'b_test',
+        ownerId: 'local-owner-test',
         name: 'Tech & Gadgets',
         categoryId: 'cat_tech',
+        accountId: null,
+        currencyCode: 'USD',
+        amountLimitMinor: 1500000,
+        syncStatus: BudgetSyncStatus.syncReady,
         scope: 'category',
         periodType: 'monthly',
         amountLimit: 15000.0,
@@ -127,14 +132,43 @@ void main() {
       expect(map['is_recurring'], 1);
       expect(map['amount_limit'], 15000.0);
       expect(map['period_type'], 'monthly');
+      expect(map['owner_id'], 'local-owner-test');
+      expect(map['currency_code'], 'USD');
+      expect(map['amount_limit_minor'], 1500000);
+      expect(map['sync_status'], 'sync_ready');
 
       final deserialized = Budget.fromMap(map, spent: 3500.0);
       expect(deserialized.id, original.id);
       expect(deserialized.name, original.name);
       expect(deserialized.categoryId, original.categoryId);
+      expect(deserialized.ownerId, original.ownerId);
+      expect(deserialized.currencyCode, original.currencyCode);
+      expect(deserialized.amountLimitMinor, original.amountLimitMinor);
+      expect(deserialized.syncStatus, BudgetSyncStatus.syncReady);
       expect(deserialized.isRecurring, isTrue);
       expect(deserialized.spentAmount, 3500.0);
       expect(deserialized.remainingAmount, 11500.0);
+    });
+
+    test('legacy map without sync metadata remains unresolved', () {
+      final legacy = Budget.fromMap({
+        'id': 'legacy_budget',
+        'name': 'Unresolved budget',
+        'scope': 'category',
+        'period_type': 'monthly',
+        'amount_limit': 19.995,
+        'start_date': '2026-01-01',
+        'end_date': '2026-01-31',
+        'is_recurring': 0,
+        'is_deleted': 0,
+      });
+
+      expect(legacy.ownerId, isNull);
+      expect(legacy.accountId, isNull);
+      expect(legacy.currencyCode, isNull);
+      expect(legacy.amountLimitMinor, isNull);
+      expect(legacy.amountLimit, 19.995);
+      expect(legacy.syncStatus, BudgetSyncStatus.legacyUnresolved);
     });
 
     test('Staying duration and long-term budget properties compute correctly', () {

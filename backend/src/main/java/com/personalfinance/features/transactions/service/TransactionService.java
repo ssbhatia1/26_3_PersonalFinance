@@ -3,6 +3,8 @@ package com.personalfinance.features.transactions.service;
 import com.personalfinance.common.exception.ConflictException;
 import com.personalfinance.common.exception.ResourceNotFoundException;
 import com.personalfinance.features.audit.service.AuditLogService;
+import com.personalfinance.common.idempotency.RestCreateIdempotencyService;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import com.personalfinance.features.categories.entity.CategoryEntity;
 import com.personalfinance.features.categories.repository.CategoryRepository;
 import com.personalfinance.features.transactions.dto.CreateTransactionRequest;
@@ -36,18 +38,30 @@ public class TransactionService {
     private final CategoryRepository categoryRepository;
     private final EntityManager entityManager;
     private final AuditLogService auditLogService;
+    private final SyncChangeCaptureService changeCapture;
+    private final RestCreateIdempotencyService idempotency;
 
     public TransactionService(TransactionRepository transactionRepository, CategoryRepository categoryRepository,
-                              EntityManager entityManager, AuditLogService auditLogService) {
+                              EntityManager entityManager, AuditLogService auditLogService,
+                              SyncChangeCaptureService changeCapture, RestCreateIdempotencyService idempotency) {
         this.transactionRepository = transactionRepository;
         this.categoryRepository = categoryRepository;
         this.entityManager = entityManager;
         this.auditLogService = auditLogService;
+        this.changeCapture = changeCapture;
+        this.idempotency = idempotency;
     }
 
     @Transactional
     public TransactionResponse create(String ownerId, CreateTransactionRequest request) {
         return createWithId(ownerId, UUID.randomUUID().toString(), request);
+    }
+
+    @Transactional
+    public TransactionResponse create(String ownerId, CreateTransactionRequest request, String idempotencyKey) {
+        return idempotency.execute(ownerId, "transaction_create", idempotencyKey, request,
+                TransactionResponse.class,
+                () -> createWithId(ownerId, UUID.randomUUID().toString(), request));
     }
 
     @Transactional
@@ -69,7 +83,9 @@ public class TransactionService {
         TransactionEntity saved = transactionRepository.saveAndFlush(transaction);
         applyBalanceChanges(ownerId, deltaFor(saved), accounts);
         auditLogService.record(ownerId, null, "transaction", saved.getId(), "create");
-        return response(saved);
+        TransactionResponse response = response(saved);
+        changeCapture.upsert(ownerId, "transaction", saved.getId(), response);
+        return response;
     }
 
     @Transactional(readOnly = true)
@@ -106,7 +122,9 @@ public class TransactionService {
         TransactionEntity saved = transactionRepository.saveAndFlush(transaction);
         applyBalanceChanges(ownerId, deltas, accounts);
         auditLogService.record(ownerId, null, "transaction", saved.getId(), "update");
-        return response(saved);
+        TransactionResponse response = response(saved);
+        changeCapture.upsert(ownerId, "transaction", saved.getId(), response);
+        return response;
     }
 
     @Transactional
@@ -120,6 +138,7 @@ public class TransactionService {
         transactionRepository.saveAndFlush(transaction);
         applyBalanceChanges(ownerId, deltas, accounts);
         auditLogService.record(ownerId, null, "transaction", id, "delete");
+        changeCapture.tombstone(ownerId, "transaction", id);
     }
 
     private TransactionEntity find(String ownerId, String id) {

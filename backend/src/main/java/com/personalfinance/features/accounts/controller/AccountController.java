@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -37,9 +38,12 @@ public class AccountController {
     @PostMapping
     @Operation(summary = "Create an account for the authenticated user")
     public ResponseEntity<ApiResponse<AccountResponse>> create(
-            @Valid @RequestBody CreateAccountRequest request) {
-        AccountResponse account = accountService.create(
-                currentUserContext.requireCurrentPrincipalName(), request);
+            @Valid @RequestBody CreateAccountRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        String ownerId = currentUserContext.requireCurrentPrincipalName();
+        AccountResponse account = idempotencyKey == null
+                ? accountService.create(ownerId, request)
+                : accountService.create(ownerId, request, idempotencyKey);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok("Account created", account));
     }
 

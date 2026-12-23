@@ -4,7 +4,7 @@
 |---|---|
 | **API base** | `/api/v1` |
 | **Scope** | First vertical slice: categories, accounts, and transactions |
-| **Status** | First-slice endpoints are implemented; PostgreSQL and end-to-end verification remain required |
+| **Status** | First-slice endpoints and PostgreSQL change-capture tests are implemented; full Flutter/PostgreSQL end-to-end verification remains required |
 | **Selected behavior** | Local-first writes, explicit backend-account linking, sync when authenticated and online |
 
 This contract builds on the existing SQLite v11 outbox/state and account-link tables, backend authentication APIs, PostgreSQL Flyway schema, and standard response envelopes in [API v1](API_V1.md). It is a proposal for the first working sync slice, not evidence that sync currently works.
@@ -131,6 +131,7 @@ The server locks an existing entity row while checking and advancing its revisio
 - Cursor is an owner-scoped monotonic server revision. The initial cursor is `0`.
 - `limit` defaults to `100` and is capped at `200`.
 - Changes are returned oldest-first. `upsert` includes a versioned payload; `tombstone` includes no payload.
+- Account, category, and transaction REST create/update/delete mutations publish the same feed entries as sync push. Each change row, entity revision, owner cursor advance, and entity mutation commit in the same database transaction. Internal transaction creation through the transaction service uses this same capture point.
 - The cursor advances only after the client applies a page successfully to SQLite.
 
 Response `data`:

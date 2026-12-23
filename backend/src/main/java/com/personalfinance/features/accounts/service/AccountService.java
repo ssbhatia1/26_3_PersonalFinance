@@ -8,6 +8,8 @@ import com.personalfinance.features.accounts.entity.AccountEntity;
 import com.personalfinance.features.accounts.entity.AccountStatus;
 import com.personalfinance.features.accounts.repository.AccountRepository;
 import com.personalfinance.features.audit.service.AuditLogService;
+import com.personalfinance.common.idempotency.RestCreateIdempotencyService;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,15 +30,26 @@ public class AccountService {
 
     private final AccountRepository accountRepository;
     private final AuditLogService auditLogService;
+    private final SyncChangeCaptureService changeCapture;
+    private final RestCreateIdempotencyService idempotency;
 
-    public AccountService(AccountRepository accountRepository, AuditLogService auditLogService) {
+    public AccountService(AccountRepository accountRepository, AuditLogService auditLogService,
+                          SyncChangeCaptureService changeCapture, RestCreateIdempotencyService idempotency) {
         this.accountRepository = accountRepository;
         this.auditLogService = auditLogService;
+        this.changeCapture = changeCapture;
+        this.idempotency = idempotency;
     }
 
     @Transactional
     public AccountResponse create(String ownerId, CreateAccountRequest request) {
         return createWithId(ownerId, UUID.randomUUID().toString(), request);
+    }
+
+    @Transactional
+    public AccountResponse create(String ownerId, CreateAccountRequest request, String idempotencyKey) {
+        return idempotency.execute(ownerId, "account_create", idempotencyKey, request, AccountResponse.class,
+                () -> createWithId(ownerId, UUID.randomUUID().toString(), request));
     }
 
     @Transactional
@@ -62,7 +75,9 @@ public class AccountService {
                 request.notes());
         AccountEntity saved = accountRepository.save(account);
         auditLogService.record(ownerId, null, "account", saved.getId(), "create");
-        return toResponse(saved);
+        AccountResponse response = toResponse(saved);
+        changeCapture.upsert(ownerId, "account", saved.getId(), response);
+        return response;
     }
 
     @Transactional(readOnly = true)
@@ -93,7 +108,9 @@ public class AccountService {
                 request.notes());
         AccountEntity saved = accountRepository.save(account);
         auditLogService.record(ownerId, null, "account", saved.getId(), "update");
-        return toResponse(saved);
+        AccountResponse response = toResponse(saved);
+        changeCapture.upsert(ownerId, "account", saved.getId(), response);
+        return response;
     }
 
     @Transactional
@@ -102,6 +119,7 @@ public class AccountService {
         account.softDelete(Instant.now());
         accountRepository.save(account);
         auditLogService.record(ownerId, null, "account", account.getId(), "delete");
+        changeCapture.tombstone(ownerId, "account", account.getId());
     }
 
     private AccountEntity findAccount(String ownerId, String accountId) {

@@ -81,7 +81,7 @@ public class ReportsService {
     public MonthlyReport monthly(String ownerId, LocalDate startDate, LocalDate endDate) {
         validateRange(startDate, endDate);
         List<MonthlyRow> rows = jdbcTemplate.query("""
-                select to_char(date_trunc('month', local_date), 'YYYY-MM') month,
+                select to_char(date_trunc('month', local_date), 'YYYY-MM') month_key,
                        currency_code,
                        coalesce(sum(case when type = 'income' then amount_minor else 0 end), 0) income_minor,
                        coalesce(sum(case when type = 'expense' then amount_minor else 0 end), 0) expense_minor
@@ -93,7 +93,7 @@ public class ReportsService {
                 """, (rs, row) -> {
             BigInteger income = integer(rs.getObject("income_minor"));
             BigInteger expense = integer(rs.getObject("expense_minor"));
-            return new MonthlyRow(rs.getString("month"), rs.getString("currency_code").trim(),
+            return new MonthlyRow(rs.getString("month_key"), rs.getString("currency_code").trim(),
                     income, expense, income.subtract(expense));
         }, ownerId, startDate, endDate);
         return new MonthlyReport(startDate, endDate, rows);

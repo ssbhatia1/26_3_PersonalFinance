@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -36,9 +37,14 @@ public class TransactionController {
 
     @PostMapping
     @Operation(summary = "Create a transaction for the authenticated user")
-    public ResponseEntity<ApiResponse<TransactionResponse>> create(@Valid @RequestBody CreateTransactionRequest request) {
+    public ResponseEntity<ApiResponse<TransactionResponse>> create(@Valid @RequestBody CreateTransactionRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        String ownerId = currentUserContext.requireCurrentPrincipalName();
+        TransactionResponse transaction = idempotencyKey == null
+                ? transactionService.create(ownerId, request)
+                : transactionService.create(ownerId, request, idempotencyKey);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok("Transaction created",
-                transactionService.create(currentUserContext.requireCurrentPrincipalName(), request)));
+                transaction));
     }
 
     @GetMapping
