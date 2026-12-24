@@ -66,6 +66,14 @@ class LoanNotifier extends Notifier<LoanState> {
     state = const LoanState();
   }
 
+  String _requireUserId() {
+    final userId = ref.read(authProvider).user?.id;
+    if (userId == null || userId.isEmpty) {
+      throw StateError('Sign in before managing loans.');
+    }
+    return userId;
+  }
+
   Future<void> loadLoans({String? userId}) async {
     final activeUserId = userId ?? ref.read(authProvider).user?.id;
     if (activeUserId == null || activeUserId.isEmpty) {
@@ -94,7 +102,11 @@ class LoanNotifier extends Notifier<LoanState> {
   }
 
   Future<void> createLoan(Loan loan, {bool disburseToAccount = false}) async {
-    await _repository.createLoan(loan, disburseToAccount: disburseToAccount);
+    await _repository.createLoan(
+      loan,
+      userId: _requireUserId(),
+      disburseToAccount: disburseToAccount,
+    );
     await loadLoans();
     await ref.read(accountProvider.notifier).loadAccounts();
     if (disburseToAccount) {
@@ -103,7 +115,7 @@ class LoanNotifier extends Notifier<LoanState> {
   }
 
   Future<void> updateLoan(Loan loan) async {
-    await _repository.updateLoan(loan);
+    await _repository.updateLoan(loan, userId: _requireUserId());
     await loadLoans();
   }
 
@@ -117,6 +129,7 @@ class LoanNotifier extends Notifier<LoanState> {
   }) async {
     await _repository.recordLoanRepayment(
       loan: loan,
+      userId: _requireUserId(),
       paymentAmount: paymentAmount,
       paymentAccountId: paymentAccountId,
       interestAmount: interestAmount,
@@ -130,7 +143,7 @@ class LoanNotifier extends Notifier<LoanState> {
   }
 
   Future<void> deleteLoan(String id) async {
-    await _repository.deleteLoan(id);
+    await _repository.deleteLoan(id, userId: _requireUserId());
     await loadLoans();
     await ref.read(accountProvider.notifier).loadAccounts();
   }

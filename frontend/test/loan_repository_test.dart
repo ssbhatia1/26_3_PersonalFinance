@@ -127,7 +127,11 @@ void main() {
   test(
     'loan disbursement and loan row commit together with correct balance sign',
     () async {
-      await loans.createLoan(loan(), disburseToAccount: true);
+      await loans.createLoan(
+        loan(),
+        userId: 'usr_demo_primary',
+        disburseToAccount: true,
+      );
       expect(
         (await accounts.getAccountById('loan-test-account'))!.currentBalance,
         1500,
@@ -148,6 +152,7 @@ void main() {
 
       await loans.createLoan(
         loan(id: 'loan-test-2', type: 'lent'),
+        userId: 'usr_demo_primary',
         disburseToAccount: true,
       );
       expect(
@@ -161,9 +166,10 @@ void main() {
     'repayment stores principal and interest and applies one atomic ledger transaction',
     () async {
       final borrowed = loan();
-      await loans.createLoan(borrowed);
+      await loans.createLoan(borrowed, userId: 'usr_demo_primary');
       await loans.recordLoanRepayment(
         loan: borrowed,
+        userId: 'usr_demo_primary',
         paymentAmount: 110.00,
         paymentAccountId: 'loan-test-account',
         interestAmount: 10.00,
@@ -201,6 +207,7 @@ void main() {
       // A retry with the same request key has no second balance or history effect.
       await loans.recordLoanRepayment(
         loan: borrowed,
+        userId: 'usr_demo_primary',
         paymentAmount: 110,
         paymentAccountId: 'loan-test-account',
         interestAmount: 10,
@@ -213,6 +220,7 @@ void main() {
       );
       await loans.recordLoanRepayment(
         loan: borrowed,
+        userId: 'usr_demo_primary',
         paymentAmount: 400,
         paymentAccountId: 'loan-test-account',
         idempotencyKey: 'repayment-request-final',
@@ -229,6 +237,7 @@ void main() {
       expect(closedLoan.single['status'], 'closed');
       await loans.recordLoanRepayment(
         loan: borrowed,
+        userId: 'usr_demo_primary',
         paymentAmount: 400,
         paymentAccountId: 'loan-test-account',
         idempotencyKey: 'repayment-request-final',
@@ -248,9 +257,10 @@ void main() {
     'lent-loan repayment increases the selected account and duplicate keys reject changed data',
     () async {
       final lent = loan(type: 'lent');
-      await loans.createLoan(lent);
+      await loans.createLoan(lent, userId: 'usr_demo_primary');
       await loans.recordLoanRepayment(
         loan: lent,
+        userId: 'usr_demo_primary',
         paymentAmount: 75,
         paymentAccountId: 'loan-test-account',
         interestAmount: 5,
@@ -263,6 +273,7 @@ void main() {
       await expectLater(
         loans.recordLoanRepayment(
           loan: lent,
+          userId: 'usr_demo_primary',
           paymentAmount: 76,
           paymentAccountId: 'loan-test-account',
           interestAmount: 5,
@@ -311,9 +322,10 @@ void main() {
       id: 'other-owner-loan',
       accountId: 'other-loan-account',
     );
-    await loans.createLoan(foreignLoan);
+    await loans.createLoan(foreignLoan, userId: 'other-loan-owner');
     await loans.recordLoanRepayment(
       loan: foreignLoan,
+      userId: 'other-loan-owner',
       paymentAmount: 50,
       paymentAccountId: 'other-loan-account',
       idempotencyKey: 'other-owner-repayment',
@@ -327,16 +339,42 @@ void main() {
       await loans.getLoanRepayments(foreignLoan.id, userId: 'other-loan-owner'),
       hasLength(1),
     );
+    await expectLater(
+      loans.updateLoan(
+        foreignLoan.copyWith(borrowerLenderName: 'Unauthorized edit'),
+        userId: 'usr_demo_primary',
+      ),
+      throwsStateError,
+    );
+    await expectLater(
+      loans.recordLoanRepayment(
+        loan: foreignLoan,
+        userId: 'usr_demo_primary',
+        paymentAmount: 25,
+        paymentAccountId: 'other-loan-account',
+      ),
+      throwsStateError,
+    );
+    await expectLater(
+      loans.deleteLoan(foreignLoan.id, userId: 'usr_demo_primary'),
+      throwsStateError,
+    );
+    expect(await loans.getAllLoans(userId: 'other-loan-owner'), hasLength(1));
   });
 
   test(
     'overpayment rolls back and loans with ledger history cannot be deleted',
     () async {
       final borrowed = loan();
-      await loans.createLoan(borrowed, disburseToAccount: true);
+      await loans.createLoan(
+        borrowed,
+        userId: 'usr_demo_primary',
+        disburseToAccount: true,
+      );
       await expectLater(
         loans.recordLoanRepayment(
           loan: borrowed,
+          userId: 'usr_demo_primary',
           paymentAmount: 600,
           paymentAccountId: 'loan-test-account',
         ),
@@ -350,7 +388,10 @@ void main() {
         await loans.getLoanRepayments(borrowed.id, userId: 'usr_demo_primary'),
         isEmpty,
       );
-      await expectLater(loans.deleteLoan(borrowed.id), throwsStateError);
+      await expectLater(
+        loans.deleteLoan(borrowed.id, userId: 'usr_demo_primary'),
+        throwsStateError,
+      );
       expect(await loans.getAllLoans(userId: 'usr_demo_primary'), hasLength(1));
     },
   );

@@ -349,18 +349,18 @@ void main() {
         startDate: now,
         nextExecutionDate: now.add(const Duration(days: 30)),
         isActive: true,
-      ));
+      ), userId: 'usr_demo_primary');
 
       // 4. Link a loan
       await loanRepo.createLoan(Loan(
         id: 'loan_1',
         accountId: 'acc_salary',
         borrowerLenderName: 'HDFC Bank',
-        loanType: 'Personal',
+        loanType: 'borrowed',
         principal: 100000.0,
         outstandingBalance: 100000.0,
         startDate: now,
-      ));
+      ), userId: 'usr_demo_primary');
 
       // 5. Link a financial goal
       await goalRepo.createGoal(FinancialGoal(
@@ -393,12 +393,12 @@ void main() {
       expect(walletAfter?.currentBalance, equals(2000.0));
 
       // D. Recurring transaction is deactivated
-      final allRecurring = await recurringRepo.getAllRecurring();
+      final allRecurring = await recurringRepo.getAllRecurring(userId: 'usr_demo_primary');
       final rec = allRecurring.firstWhere((r) => r.id == 'rec_salary');
       expect(rec.isActive, isFalse);
 
       // E. Loan is closed
-      final activeLoans = await loanRepo.getAllLoans(status: 'active');
+      final activeLoans = await loanRepo.getAllLoans(status: 'active', userId: 'usr_demo_primary');
       expect(activeLoans.any((l) => l.id == 'loan_1'), isFalse);
 
       // F. Financial goal is unlinked (not deleted, but linkedAccountId is cleared)

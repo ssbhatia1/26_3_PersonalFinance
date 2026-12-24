@@ -59,8 +59,11 @@ class _AttachmentPreviewDialogState
   String? _cachedTextContent;
   String? _cachedSha256;
   String? _loadError;
+  String? _ownerId;
+  AttachmentModel? _authorizedAttachment;
   bool _isLoadingContent = false;
   double _currentScale = 1.0;
+  int _contentLoadGeneration = 0;
 
   @override
   void initState() {
@@ -69,6 +72,7 @@ class _AttachmentPreviewDialogState
       0,
       widget.attachments.isNotEmpty ? widget.attachments.length - 1 : 0,
     );
+    _ownerId = ref.read(authProvider).user?.id;
     _zoomController = TransformationController();
     _zoomController.addListener(_onZoomChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -95,10 +99,13 @@ class _AttachmentPreviewDialogState
   AttachmentModel get _currentAttachment => widget.attachments[_currentIndex];
 
   Future<void> _loadCurrentAttachmentDetails() async {
-    final att = _currentAttachment;
+    final generation = ++_contentLoadGeneration;
+    final initialAttachment = _currentAttachment;
+    final ownerId = _ownerId;
     if (mounted) {
       setState(() {
         _isLoadingContent = true;
+        _authorizedAttachment = null;
         _cachedTextContent = null;
         _cachedSha256 = null;
         _loadError = null;
@@ -110,9 +117,17 @@ class _AttachmentPreviewDialogState
     String? textContent;
     String? loadError;
     try {
-      final ownerId = ref.read(authProvider).user?.id;
-      if (ownerId == null || ownerId.isEmpty) {
+      if (ownerId == null ||
+          ownerId.isEmpty ||
+          ref.read(authProvider).user?.id != ownerId) {
         throw StateError('Sign in before viewing attachment details.');
+      }
+      final att = await repo.getAttachmentById(
+        initialAttachment.id,
+        ownerId: ownerId,
+      );
+      if (att == null) {
+        throw StateError('Attachment not found for this user.');
       }
       sha = await repo.getSha256Checksum(att, ownerId: ownerId);
       if (att.isText) {
@@ -132,6 +147,14 @@ class _AttachmentPreviewDialogState
         }
         textContent = utf8.decode(bytes, allowMalformed: true);
       }
+      if (ref.read(authProvider).user?.id != ownerId) {
+        throw StateError(
+          'The active user changed while loading the attachment.',
+        );
+      }
+      if (mounted && generation == _contentLoadGeneration) {
+        setState(() => _authorizedAttachment = att);
+      }
     } catch (error) {
       if (error is FileSystemException) {
         loadError = 'Attachment file is unavailable.';
@@ -142,7 +165,7 @@ class _AttachmentPreviewDialogState
       }
     }
 
-    if (mounted) {
+    if (mounted && generation == _contentLoadGeneration) {
       setState(() {
         _cachedSha256 = sha;
         _cachedTextContent = textContent;
@@ -169,7 +192,9 @@ class _AttachmentPreviewDialogState
   }
 
   Future<void> _openInSystemApp() async {
-    final att = _currentAttachment;
+    if (!_sessionMatches) return;
+    final att = _authorizedAttachment;
+    if (att == null) return;
     if (kIsWeb || att.fileData != null) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -187,8 +212,9 @@ class _AttachmentPreviewDialogState
       );
       return;
     }
+    if (!_sessionMatches) return;
     final success = await FileLauncher.openFile(att.filePath);
-    if (!mounted) return;
+    if (!mounted || !_sessionMatches) return;
     if (!success) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -202,7 +228,9 @@ class _AttachmentPreviewDialogState
   }
 
   Future<void> _downloadOrExport() async {
-    final att = _currentAttachment;
+    if (!_sessionMatches) return;
+    final att = _authorizedAttachment;
+    if (att == null) return;
     try {
       final bytes =
           att.fileData ??
@@ -214,6 +242,11 @@ class _AttachmentPreviewDialogState
               : await File(att.filePath).readAsBytes());
       if (bytes.length > AttachmentRepository.maxAttachmentSizeBytes) {
         throw ArgumentError('Attachment is too large to export safely.');
+      }
+      if (!_sessionMatches) {
+        throw StateError(
+          'The active user changed while preparing the download.',
+        );
       }
       final ext = p.extension(att.fileName).replaceAll('.', '');
 
@@ -259,12 +292,15 @@ class _AttachmentPreviewDialogState
   }
 
   Future<void> _confirmDelete() async {
+    if (!_sessionMatches) return;
+    final att = _authorizedAttachment;
+    if (att == null) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Attachment?'),
         content: Text(
-          'Are you sure you want to delete "${_currentAttachment.fileName}"? This cannot be undone.',
+          'Are you sure you want to delete "${att.fileName}"? This cannot be undone.',
         ),
         actions: [
           TextButton(
@@ -285,7 +321,16 @@ class _AttachmentPreviewDialogState
 
     if (confirmed == true && widget.onDelete != null) {
       try {
-        await widget.onDelete!(_currentAttachment);
+        if (!_sessionMatches) {
+          throw StateError('The active user changed before deletion.');
+        }
+        final current = await ref
+            .read(attachmentRepositoryProvider)
+            .getAttachmentById(att.id, ownerId: _ownerId!);
+        if (current == null || !_sessionMatches) {
+          throw StateError('Attachment not found for the active user.');
+        }
+        await widget.onDelete!(current);
         if (!mounted) return;
         Navigator.pop(context);
       } catch (error) {
@@ -302,7 +347,18 @@ class _AttachmentPreviewDialogState
 
   @override
   Widget build(BuildContext context) {
-    final att = _currentAttachment;
+    final activeUserId = ref.watch(authProvider).user?.id;
+    if (_ownerId == null || _ownerId!.isEmpty || activeUserId != _ownerId) {
+      return const Dialog(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'The signed-in user changed. Close and reopen this attachment.',
+          ),
+        ),
+      );
+    }
+    final att = _authorizedAttachment ?? _currentAttachment;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final totalCount = widget.attachments.length;
 
@@ -440,12 +496,14 @@ class _AttachmentPreviewDialogState
                   Positioned.fill(
                     child: Container(
                       color: isDark ? AppColors.darkBg : Colors.grey[50],
-                      child: _buildPreviewBody(att, isDark),
+                      child: _isLoadingContent
+                          ? const Center(child: CircularProgressIndicator())
+                          : _buildPreviewBody(att, isDark),
                     ),
                   ),
 
                   // Floating Zoom Controls for Images
-                  if (att.isImage)
+                  if (att.isImage && _authorizedAttachment != null)
                     Positioned(
                       bottom: 16,
                       right: 16,
@@ -525,7 +583,9 @@ class _AttachmentPreviewDialogState
                 children: [
                   // Open in System Viewer
                   ElevatedButton.icon(
-                    onPressed: _openInSystemApp,
+                    onPressed: _authorizedAttachment == null
+                        ? null
+                        : _openInSystemApp,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
@@ -544,7 +604,9 @@ class _AttachmentPreviewDialogState
 
                   // Download / Save As...
                   OutlinedButton.icon(
-                    onPressed: _downloadOrExport,
+                    onPressed: _authorizedAttachment == null
+                        ? null
+                        : _downloadOrExport,
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
@@ -561,7 +623,9 @@ class _AttachmentPreviewDialogState
                   const Spacer(),
 
                   // Delete option if allowed
-                  if (widget.allowDelete && widget.onDelete != null)
+                  if (widget.allowDelete &&
+                      widget.onDelete != null &&
+                      _authorizedAttachment != null)
                     TextButton.icon(
                       onPressed: _confirmDelete,
                       style: TextButton.styleFrom(
@@ -577,6 +641,13 @@ class _AttachmentPreviewDialogState
         ),
       ),
     );
+  }
+
+  bool get _sessionMatches {
+    final ownerId = _ownerId;
+    return ownerId != null &&
+        ownerId.isNotEmpty &&
+        ref.read(authProvider).user?.id == ownerId;
   }
 
   Widget _buildTypeIcon(AttachmentModel att) {

@@ -124,6 +124,27 @@ void main() {
       await settings.importBackupJson(content, currentOwnerId: ownerId);
       expect(await notes.getNotes(ownerId), hasLength(1));
       expect(await notes.getNotes(otherOwnerId), hasLength(1));
+
+      final otherOwnerBackup = await settings.exportFullBackupJson(
+        notesOwnerId: otherOwnerId,
+      );
+      await settings.importBackupJson(
+        otherOwnerBackup,
+        currentOwnerId: ownerId,
+      );
+      final restoredToCurrentOwner = await notes.getNotes(ownerId);
+      expect(restoredToCurrentOwner, hasLength(2));
+      expect(
+        restoredToCurrentOwner.map((note) => note.title),
+        contains('Other private note'),
+      );
+      expect(await notes.getNotes(otherOwnerId), hasLength(1));
+      await settings.importBackupJson(
+        otherOwnerBackup,
+        currentOwnerId: ownerId,
+      );
+      expect(await notes.getNotes(ownerId), hasLength(2));
+      expect(await notes.getNotes(otherOwnerId), hasLength(1));
     },
   );
 

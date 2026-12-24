@@ -14,6 +14,14 @@ class RecurringNotifier
   Future<int>? _processInFlight;
   int _loadGeneration = 0;
 
+  String _requireUserId() {
+    final userId = ref.read(authProvider).user?.id;
+    if (userId == null || userId.isEmpty) {
+      throw StateError('Sign in before managing scheduled payments.');
+    }
+    return userId;
+  }
+
   @override
   AsyncValue<List<RecurringTransaction>> build() {
     final userId = ref.watch(authProvider).user?.id;
@@ -79,8 +87,10 @@ class RecurringNotifier
     RecurringTransaction item, {
     bool createInitialPaymentRecord = true,
   }) async {
+    final userId = _requireUserId();
     await _repo.createRecurring(
       item,
+      userId: userId,
       createInitialPaymentRecord: createInitialPaymentRecord,
     );
     await loadRecurring();
@@ -88,19 +98,19 @@ class RecurringNotifier
   }
 
   Future<void> updateRecurring(RecurringTransaction item) async {
-    await _repo.updateRecurring(item);
+    await _repo.updateRecurring(item, userId: _requireUserId());
     await loadRecurring();
     _refreshRelatedProviders();
   }
 
   Future<void> toggleActive(String id, bool isActive) async {
-    await _repo.toggleActive(id, isActive);
+    await _repo.toggleActive(id, isActive, userId: _requireUserId());
     await loadRecurring();
     _refreshRelatedProviders();
   }
 
   Future<void> deleteRecurring(String id) async {
-    await _repo.deleteRecurring(id);
+    await _repo.deleteRecurring(id, userId: _requireUserId());
     await loadRecurring();
     _refreshRelatedProviders();
   }
@@ -110,8 +120,10 @@ class RecurringNotifier
     double? overrideAmount,
     DateTime? executionDate,
   }) async {
+    final userId = _requireUserId();
     await _repo.executePayment(
       paymentRecordId,
+      userId: userId,
       overrideAmount: overrideAmount,
       executionDate: executionDate,
     );
@@ -122,7 +134,7 @@ class RecurringNotifier
   }
 
   Future<void> undoPayment(String paymentRecordId) async {
-    await _repo.undoPayment(paymentRecordId);
+    await _repo.undoPayment(paymentRecordId, userId: _requireUserId());
     await loadRecurring();
     await ref.read(transactionProvider.notifier).loadTransactions();
     await ref.read(accountProvider.notifier).loadAccounts();
@@ -130,7 +142,7 @@ class RecurringNotifier
   }
 
   Future<void> updatePaymentRecord(PaymentRecordModel record) async {
-    await _repo.updatePaymentRecord(record);
+    await _repo.updatePaymentRecord(record, userId: _requireUserId());
     await loadRecurring();
     await ref.read(transactionProvider.notifier).loadTransactions();
     await ref.read(accountProvider.notifier).loadAccounts();
@@ -138,7 +150,11 @@ class RecurringNotifier
   }
 
   Future<void> skipPayment(String paymentRecordId, {String? reason}) async {
-    await _repo.skipPayment(paymentRecordId, reason: reason);
+    await _repo.skipPayment(
+      paymentRecordId,
+      userId: _requireUserId(),
+      reason: reason,
+    );
     await loadRecurring();
     _refreshRelatedProviders();
   }
@@ -147,7 +163,11 @@ class RecurringNotifier
     String paymentRecordId, {
     required String failureReason,
   }) async {
-    await _repo.failPayment(paymentRecordId, failureReason: failureReason);
+    await _repo.failPayment(
+      paymentRecordId,
+      userId: _requireUserId(),
+      failureReason: failureReason,
+    );
     await loadRecurring();
     _refreshRelatedProviders();
   }
@@ -211,6 +231,7 @@ final upcomingPaymentsProvider = FutureProvider<List<PaymentRecordModel>>((
       .watch(accountRepositoryProvider)
       .getAllAccounts(userId: userId);
   return repo.getUpcomingAndPendingPayments(
+    userId: userId,
     daysAhead: 30,
     ownedAccountIds: accounts.map((account) => account.id).toSet(),
   );
@@ -229,6 +250,7 @@ final paymentRecordsProvider =
           .watch(accountRepositoryProvider)
           .getAllAccounts(userId: userId);
       return repo.getPaymentRecords(
+        userId: userId,
         status: statusFilter == 'all' ? null : statusFilter,
         ownedAccountIds: accounts.map((account) => account.id).toSet(),
       );

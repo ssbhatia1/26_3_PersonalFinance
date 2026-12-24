@@ -16,7 +16,11 @@ class LoanRepository {
     : _dbManager = dbManager ?? AppDatabase.instance,
       _txRepo = txRepo ?? TransactionRepository(dbManager);
 
-  Future<List<Loan>> getAllLoans({String? status, String? userId}) async {
+  Future<List<Loan>> getAllLoans({
+    String? status,
+    required String userId,
+  }) async {
+    _validateUserId(userId);
     final db = await _dbManager.database;
     final whereClauses = <String>[];
     final whereArgs = <dynamic>[];
@@ -26,14 +30,12 @@ class LoanRepository {
       whereArgs.add(status);
     }
 
-    if (userId != null) {
-      if (userId == 'usr_demo_primary') {
-        whereClauses.add('(a.user_id = ? OR a.user_id IS NULL)');
-        whereArgs.add(userId);
-      } else {
-        whereClauses.add('a.user_id = ?');
-        whereArgs.add(userId);
-      }
+    if (userId == 'usr_demo_primary') {
+      whereClauses.add('(a.user_id = ? OR a.user_id IS NULL)');
+      whereArgs.add(userId);
+    } else {
+      whereClauses.add('a.user_id = ?');
+      whereArgs.add(userId);
     }
 
     final where = whereClauses.isNotEmpty
@@ -58,18 +60,26 @@ class LoanRepository {
     return rows.map((r) => Loan.fromMap(r)).toList();
   }
 
-  Future<void> createLoan(Loan loan, {bool disburseToAccount = false}) async {
+  Future<void> createLoan(
+    Loan loan, {
+    required String userId,
+    bool disburseToAccount = false,
+  }) async {
+    _validateUserId(userId);
     _validateLoan(loan);
     final db = await _dbManager.database;
     await db.transaction((txn) async {
       final accountRows = await txn.query(
         DatabaseTables.accounts,
-        columns: ['currency'],
+        columns: ['currency', 'user_id'],
         where: 'id = ?',
         whereArgs: [loan.accountId],
         limit: 1,
       );
-      if (accountRows.isEmpty) throw StateError('Loan account does not exist.');
+      if (accountRows.isEmpty ||
+          !_isOwnedBy(accountRows.single['user_id'] as String?, userId)) {
+        throw StateError('Loan account not found for this user.');
+      }
       final currency = accountRows.single['currency'] as String? ?? 'USD';
       final principalMinor = _toMinorUnits(loan.principal, currency);
       if (principalMinor <= 0)
@@ -117,17 +127,25 @@ class LoanRepository {
     });
   }
 
-  Future<void> updateLoan(Loan loan) async {
+  Future<void> updateLoan(Loan loan, {required String userId}) async {
+    _validateUserId(userId);
     _validateLoan(loan);
     final db = await _dbManager.database;
     await db.transaction((txn) async {
-      final rows = await txn.query(
-        DatabaseTables.loans,
-        where: 'id = ?',
-        whereArgs: [loan.id],
-        limit: 1,
+      final rows = await txn.rawQuery(
+        '''
+        SELECT l.*, a.user_id AS loan_owner
+        FROM ${DatabaseTables.loans} l
+        INNER JOIN ${DatabaseTables.accounts} a ON a.id = l.account_id
+        WHERE l.id = ?
+        LIMIT 1
+        ''',
+        [loan.id],
       );
-      if (rows.isEmpty) throw StateError('Loan not found.');
+      if (rows.isEmpty ||
+          !_isOwnedBy(rows.single['loan_owner'] as String?, userId)) {
+        throw StateError('Loan not found for this user.');
+      }
       final previous = Loan.fromMap(rows.single);
       if (previous.accountId != loan.accountId ||
           previous.loanType != loan.loanType ||
@@ -161,12 +179,14 @@ class LoanRepository {
 
   Future<void> recordLoanRepayment({
     required Loan loan,
+    required String userId,
     required double paymentAmount,
     required String paymentAccountId,
     double interestAmount = 0.0,
     String? note,
     String? idempotencyKey,
   }) async {
+    _validateUserId(userId);
     final db = await _dbManager.database;
     await db.transaction((txn) async {
       if (!paymentAmount.isFinite ||
@@ -188,6 +208,10 @@ class LoanRepository {
       );
       if (loanRows.isEmpty) throw StateError('Loan not found.');
       final persistedLoan = Loan.fromMap(loanRows.single);
+      final loanOwner = loanRows.single['loan_owner'] as String?;
+      if (!_isOwnedBy(loanOwner, userId)) {
+        throw StateError('Loan not found for this user.');
+      }
       final currency = (loanRows.single['loan_currency'] as String?) ?? 'USD';
       final accountRows = await txn.query(
         DatabaseTables.accounts,
@@ -198,8 +222,9 @@ class LoanRepository {
       );
       if (accountRows.isEmpty) throw StateError('Payment account not found.');
       final paymentAccount = accountRows.single;
+      final paymentAccountOwner = paymentAccount['user_id'] as String?;
       if (paymentAccount['currency'] != currency ||
-          paymentAccount['user_id'] != loanRows.single['loan_owner']) {
+          !_isOwnedBy(paymentAccountOwner, userId)) {
         throw ArgumentError(
           'Payment account must belong to the same owner and use the loan currency.',
         );
@@ -374,9 +399,24 @@ class LoanRepository {
     return null;
   }
 
-  Future<void> deleteLoan(String id) async {
+  Future<void> deleteLoan(String id, {required String userId}) async {
+    _validateUserId(userId);
     final db = await _dbManager.database;
     await db.transaction((txn) async {
+      final loanRows = await txn.rawQuery(
+        '''
+        SELECT a.user_id AS loan_owner
+        FROM ${DatabaseTables.loans} l
+        INNER JOIN ${DatabaseTables.accounts} a ON a.id = l.account_id
+        WHERE l.id = ?
+        LIMIT 1
+        ''',
+        [id],
+      );
+      if (loanRows.isEmpty ||
+          !_isOwnedBy(loanRows.single['loan_owner'] as String?, userId)) {
+        throw StateError('Loan not found for this user.');
+      }
       final history = await txn.query(
         DatabaseTables.loanRepayments,
         columns: ['id'],
@@ -397,6 +437,16 @@ class LoanRepository {
       await txn.delete(DatabaseTables.loans, where: 'id = ?', whereArgs: [id]);
     });
   }
+
+  void _validateUserId(String userId) {
+    if (userId.trim().isEmpty) {
+      throw ArgumentError('A signed-in user is required for loan operations.');
+    }
+  }
+
+  bool _isOwnedBy(String? accountOwnerId, String userId) =>
+      accountOwnerId == userId ||
+      (userId == 'usr_demo_primary' && accountOwnerId == null);
 
   int _minorDigits(String currency) {
     const zeroDigits = {'JPY', 'KRW', 'VND'};

@@ -7,6 +7,8 @@ import 'package:personal_finance/features/accounts/data/repositories/account_rep
 import 'package:personal_finance/features/recurring_transactions/data/repositories/recurring_repository.dart';
 import 'package:personal_finance/features/transactions/data/repositories/transaction_repository.dart';
 
+const testUserId = 'usr_demo_primary';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -179,12 +181,15 @@ void main() {
           nextExecutionDate: specificDate,
         );
 
-        await recurringRepo.createRecurring(oneTime);
+        await recurringRepo.createRecurring(oneTime, userId: testUserId);
 
-        final allSchedules = await recurringRepo.getAllRecurring();
+        final allSchedules = await recurringRepo.getAllRecurring(
+          userId: testUserId,
+        );
         expect(allSchedules.any((s) => s.id == 'sched_onetime_1'), isTrue);
 
         final records = await recurringRepo.getPaymentRecords(
+          userId: testUserId,
           scheduleId: 'sched_onetime_1',
         );
         expect(records.length, 1);
@@ -213,10 +218,11 @@ void main() {
           nextExecutionDate: DateTime.now().add(const Duration(days: 14)),
         );
 
-        await recurringRepo.createRecurring(schedule);
+        await recurringRepo.createRecurring(schedule, userId: testUserId);
 
         final fetched = await recurringRepo.getRecurringById(
           'sched_water_flex',
+          userId: testUserId,
         );
         expect(fetched, isNotNull);
         expect(fetched!.isFlexibleAmount, isTrue);
@@ -225,6 +231,7 @@ void main() {
         expect(fetched.frequencyDisplayLabel, 'Every 2 months');
 
         final records = await recurringRepo.getPaymentRecords(
+          userId: testUserId,
           scheduleId: 'sched_water_flex',
         );
         expect(records.length, 1);
@@ -251,9 +258,9 @@ void main() {
           nextExecutionDate: DateTime(2026, 3, 15),
         );
 
-        await recurringRepo.createRecurring(schedule);
-
+        await recurringRepo.createRecurring(schedule, userId: testUserId);
         final records = await recurringRepo.getPaymentRecords(
+          userId: testUserId,
           scheduleId: 'sched_elec',
         );
         final recordId = records.first.id;
@@ -261,6 +268,7 @@ void main() {
         // Actual bill arrived at ₹3,420.50 (different from estimated ₹3,000)
         final executedTx = await recurringRepo.executePayment(
           recordId,
+          userId: testUserId,
           overrideAmount: 3420.50,
         );
 
@@ -272,6 +280,7 @@ void main() {
 
         // Verify Payment Record is marked completed with final amount and transaction ID
         final updatedRecords = await recurringRepo.getPaymentRecords(
+          userId: testUserId,
           scheduleId: 'sched_elec',
         );
         final completedRecord = updatedRecords.firstWhere(
@@ -290,6 +299,91 @@ void main() {
     );
 
     test(
+      'Concurrent payment execution records one ledger transaction',
+      () async {
+        final schedule = RecurringTransaction(
+          id: 'sched_concurrent_execution',
+          title: 'Concurrent Bill',
+          sourceAccountId: 'acc_main',
+          type: 'expense',
+          amount: 125,
+          frequency: 'monthly',
+          startDate: DateTime.now(),
+          nextExecutionDate: DateTime.now(),
+        );
+        await recurringRepo.createRecurring(schedule, userId: testUserId);
+        final record = (await recurringRepo.getPaymentRecords(
+          userId: testUserId,
+          scheduleId: schedule.id,
+        )).single;
+
+        final outcomes = await Future.wait([
+          recurringRepo
+              .executePayment(record.id, userId: testUserId)
+              .then((_) => true, onError: (Object _) => false),
+          recurringRepo
+              .executePayment(record.id, userId: testUserId)
+              .then((_) => true, onError: (Object _) => false),
+        ]);
+
+        expect(outcomes.where((succeeded) => succeeded), hasLength(1));
+        expect(
+          (await accountRepo.getAccountById('acc_main'))!.currentBalance,
+          19875,
+        );
+        final records = await recurringRepo.getPaymentRecords(
+          userId: testUserId,
+          scheduleId: schedule.id,
+        );
+        expect(records.where((item) => item.isCompleted), hasLength(1));
+        expect(
+          await (await testDb.database).query(
+            'transactions',
+            where: 'description = ?',
+            whereArgs: ['Concurrent Bill (Scheduled Payment)'],
+          ),
+          hasLength(1),
+        );
+      },
+    );
+
+    test('Payment analytics groups amounts by account currency', () async {
+      await accountRepo.createAccount(
+        const Account(
+          id: 'acc_eur',
+          name: 'Euro Account',
+          type: 'Bank Account',
+          openingBalance: 100,
+          currentBalance: 100,
+          currency: 'EUR',
+        ),
+      );
+      final now = DateTime.now();
+      await recurringRepo.createRecurring(
+        RecurringTransaction(
+          id: 'sched_eur',
+          title: 'Euro Bill',
+          sourceAccountId: 'acc_eur',
+          type: 'expense',
+          amount: 7.5,
+          frequency: 'monthly',
+          startDate: now,
+          nextExecutionDate: now,
+        ),
+        userId: testUserId,
+      );
+
+      final analytics = await recurringRepo.getPaymentAnalytics(
+        userId: testUserId,
+        startDate: now.subtract(const Duration(days: 1)),
+        endDate: now.add(const Duration(days: 1)),
+      );
+      final totals = analytics['totalsByCurrency'] as Map<String, dynamic>;
+      expect(totals['EUR']['scheduledTotal'], 7.5);
+      expect(totals['EUR']['totalCommittedAmount'], 7.5);
+    });
+
+    test(
       'Skip payment advances schedule without deducting account balance',
       () async {
         final initialAcc = await accountRepo.getAccountById('acc_main');
@@ -306,14 +400,16 @@ void main() {
           nextExecutionDate: DateTime(2026, 3, 10),
         );
 
-        await recurringRepo.createRecurring(schedule);
+        await recurringRepo.createRecurring(schedule, userId: testUserId);
         final records = await recurringRepo.getPaymentRecords(
+          userId: testUserId,
           scheduleId: 'sched_gym',
         );
         final recordId = records.first.id;
 
         await recurringRepo.skipPayment(
           recordId,
+          userId: testUserId,
           reason: 'Traveling this month',
         );
 
@@ -323,6 +419,7 @@ void main() {
 
         // Verify payment marked skipped
         final history = await recurringRepo.getPaymentRecords(
+          userId: testUserId,
           scheduleId: 'sched_gym',
         );
         final skipped = history.firstWhere((r) => r.id == recordId);
@@ -348,18 +445,21 @@ void main() {
         nextExecutionDate: DateTime.now(),
       );
 
-      await recurringRepo.createRecurring(schedule);
+      await recurringRepo.createRecurring(schedule, userId: testUserId);
       final records = await recurringRepo.getPaymentRecords(
+        userId: testUserId,
         scheduleId: 'sched_emi',
       );
       final recordId = records.first.id;
 
       await recurringRepo.failPayment(
         recordId,
+        userId: testUserId,
         failureReason: 'Account auto-debit rejected: insufficient funds',
       );
 
       final updated = await recurringRepo.getPaymentRecords(
+        userId: testUserId,
         scheduleId: 'sched_emi',
       );
       final failed = updated.firstWhere((r) => r.id == recordId);
@@ -397,8 +497,8 @@ void main() {
           nextExecutionDate: now.subtract(const Duration(hours: 1)),
         );
 
-        await recurringRepo.createRecurring(fixedDue);
-        await recurringRepo.createRecurring(flexDue);
+        await recurringRepo.createRecurring(fixedDue, userId: testUserId);
+        await recurringRepo.createRecurring(flexDue, userId: testUserId);
 
         final count = await recurringRepo.processDueRecurringTransactions(
           userId: 'usr_demo_primary',
@@ -407,12 +507,14 @@ void main() {
 
         // Fixed due payment should be completed
         final fixedRecords = await recurringRepo.getPaymentRecords(
+          userId: testUserId,
           scheduleId: 'sched_fixed_due',
         );
         expect(fixedRecords.any((r) => r.status == 'completed'), isTrue);
 
         // Flexible due payment should be pending (ready for user to confirm actual amount)
         final flexRecords = await recurringRepo.getPaymentRecords(
+          userId: testUserId,
           scheduleId: 'sched_flex_due',
         );
         expect(flexRecords.any((r) => r.status == 'pending'), isTrue);
@@ -456,18 +558,48 @@ void main() {
           startDate: DateTime.now().subtract(const Duration(days: 30)),
           nextExecutionDate: DateTime.now().subtract(const Duration(hours: 1)),
         );
-        await recurringRepo.createRecurring(foreignSchedule);
+        await recurringRepo.createRecurring(
+          foreignSchedule,
+          userId: 'other-bill-owner',
+        );
 
         final count = await recurringRepo.processDueRecurringTransactions(
           userId: 'usr_demo_primary',
         );
         final foreignRecords = await recurringRepo.getPaymentRecords(
+          userId: 'usr_demo_primary',
+          scheduleId: foreignSchedule.id,
+        );
+        final recordsForOwner = await recurringRepo.getPaymentRecords(
+          userId: 'other-bill-owner',
           scheduleId: foreignSchedule.id,
         );
 
         expect(count, 0);
-        expect(foreignRecords, hasLength(1));
-        expect(foreignRecords.single.status, 'scheduled');
+        expect(foreignRecords, isEmpty);
+        expect(recordsForOwner, hasLength(1));
+        expect(recordsForOwner.single.status, 'scheduled');
+        await expectLater(
+          recurringRepo.executePayment(
+            recordsForOwner.single.id,
+            userId: 'usr_demo_primary',
+          ),
+          throwsStateError,
+        );
+        await expectLater(
+          recurringRepo.skipPayment(
+            recordsForOwner.single.id,
+            userId: 'usr_demo_primary',
+          ),
+          throwsStateError,
+        );
+        expect(
+          (await recurringRepo.getPaymentRecords(
+            userId: 'other-bill-owner',
+            scheduleId: foreignSchedule.id,
+          )).single.status,
+          'scheduled',
+        );
         expect(
           (await accountRepo.getAccountById('acc_other_owner'))!.currentBalance,
           10000,
@@ -478,7 +610,9 @@ void main() {
     test(
       'getPaymentAnalytics calculates accurate payment history, commitments, and status breakdown',
       () async {
-        final analytics = await recurringRepo.getPaymentAnalytics();
+        final analytics = await recurringRepo.getPaymentAnalytics(
+          userId: testUserId,
+        );
 
         expect(analytics.containsKey('completedTotal'), isTrue);
         expect(analytics.containsKey('pendingTotal'), isTrue);

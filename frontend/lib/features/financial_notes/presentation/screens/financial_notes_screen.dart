@@ -20,6 +20,9 @@ class FinancialNotesScreen extends ConsumerStatefulWidget {
 class _FinancialNotesScreenState extends ConsumerState<FinancialNotesScreen> {
   String _searchQuery = '';
 
+  bool _isCurrentOwner(String ownerId) =>
+      ref.read(authProvider).user?.id == ownerId;
+
   Future<void> _editNote(String ownerId, {FinancialNote? note}) async {
     final titleController = TextEditingController(text: note?.title ?? '');
     final contentController = TextEditingController(text: note?.content ?? '');
@@ -94,6 +97,11 @@ class _FinancialNotesScreenState extends ConsumerState<FinancialNotesScreen> {
                         saveError = null;
                       });
                       try {
+                        if (!_isCurrentOwner(ownerId)) {
+                          throw StateError(
+                            'The active user changed. Reopen notes before saving.',
+                          );
+                        }
                         final repository = ref.read(
                           financialNoteRepositoryProvider,
                         );
@@ -162,6 +170,11 @@ class _FinancialNotesScreenState extends ConsumerState<FinancialNotesScreen> {
     if (confirmed != true) return;
 
     try {
+      if (!_isCurrentOwner(ownerId)) {
+        throw StateError(
+          'The active user changed. Reopen notes before deleting.',
+        );
+      }
       await ref
           .read(financialNoteRepositoryProvider)
           .deleteNote(note.id, ownerId);
@@ -187,9 +200,19 @@ class _FinancialNotesScreenState extends ConsumerState<FinancialNotesScreen> {
 
   Future<void> _exportNotes(String ownerId) async {
     try {
+      if (!_isCurrentOwner(ownerId)) {
+        throw StateError(
+          'The active user changed. Reopen notes before exporting.',
+        );
+      }
       final notes = await ref
           .read(financialNoteRepositoryProvider)
           .getNotes(ownerId);
+      if (!_isCurrentOwner(ownerId)) {
+        throw StateError(
+          'The active user changed. Reopen notes before exporting.',
+        );
+      }
       final content = const JsonEncoder.withIndent('  ').convert({
         'format': 'personal-finance-notes',
         'version': 1,
@@ -198,6 +221,11 @@ class _FinancialNotesScreenState extends ConsumerState<FinancialNotesScreen> {
       });
       final fileName =
           'financial_notes_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.json';
+      if (!_isCurrentOwner(ownerId)) {
+        throw StateError(
+          'The active user changed. Reopen notes before exporting.',
+        );
+      }
       final result = await FilePicker.saveFile(
         dialogTitle: 'Export private notes',
         fileName: fileName,
@@ -279,9 +307,8 @@ class _FinancialNotesScreenState extends ConsumerState<FinancialNotesScreen> {
           Expanded(
             child: notes.when(
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, _) => Center(
-                child: Text('Could not load notes: $error'),
-              ),
+              error: (error, _) =>
+                  Center(child: Text('Could not load notes: $error')),
               data: (items) => items.isEmpty
                   ? Center(
                       child: Text(
