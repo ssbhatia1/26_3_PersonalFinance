@@ -8,6 +8,7 @@ import '../../../../shared/providers/database_provider.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 import '../providers/transaction_provider.dart';
 import '../../../attachments/presentation/widgets/attachment_preview_dialog.dart';
+import '../../../authentication/presentation/providers/auth_provider.dart';
 import 'transaction_form_screen.dart';
 
 class TransactionsScreen extends ConsumerStatefulWidget {
@@ -35,13 +36,23 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     );
   }
 
-  Future<void> _previewTransactionAttachments(BuildContext context, TransactionModel tx) async {
+  Future<void> _previewTransactionAttachments(
+    BuildContext context,
+    TransactionModel tx,
+  ) async {
+    final ownerId = ref.read(authProvider).user?.id;
+    if (ownerId == null || ownerId.isEmpty) return;
     final repo = ref.read(attachmentRepositoryProvider);
-    final atts = await repo.getAttachmentsByTransaction(tx.id);
+    final atts = await repo.getAttachmentsByTransaction(
+      tx.id,
+      ownerId: ownerId,
+    );
     if (!mounted) return;
     if (atts.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No attachments found for this transaction.')),
+        const SnackBar(
+          content: Text('No attachments found for this transaction.'),
+        ),
       );
       return;
     }
@@ -57,14 +68,19 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Transaction?'),
-        content: const Text('This will delete the transaction and mathematically reverse its balance effect on the linked accounts.'),
+        content: const Text(
+          'This will delete the transaction and mathematically reverse its balance effect on the linked accounts.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error, foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () {
               ref.read(transactionProvider.notifier).deleteTransaction(txId);
               Navigator.pop(ctx);
@@ -79,7 +95,9 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   Future<void> _selectDateRange() async {
     final state = ref.read(transactionProvider);
     final initialRange = DateTimeRange(
-      start: state.filter.startDate ?? DateTime.now().subtract(const Duration(days: 30)),
+      start:
+          state.filter.startDate ??
+          DateTime.now().subtract(const Duration(days: 30)),
       end: state.filter.endDate ?? DateTime.now(),
     );
 
@@ -91,7 +109,9 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     );
 
     if (picked != null) {
-      ref.read(transactionProvider.notifier).setDateRange(picked.start, picked.end);
+      ref
+          .read(transactionProvider.notifier)
+          .setDateRange(picked.start, picked.end);
     }
   }
 
@@ -116,7 +136,8 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           IconButton(
             icon: const Icon(Icons.filter_alt_off_rounded),
             tooltip: 'Reset Filters',
-            onPressed: () => ref.read(transactionProvider.notifier).resetFilters(),
+            onPressed: () =>
+                ref.read(transactionProvider.notifier).resetFilters(),
           ),
         ],
       ),
@@ -124,7 +145,10 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         children: [
           // Search & Filters Header
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 16.0,
+              vertical: 8.0,
+            ),
             child: Column(
               children: [
                 TextField(
@@ -137,7 +161,9 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                             icon: const Icon(Icons.clear_rounded),
                             onPressed: () {
                               _searchController.clear();
-                              ref.read(transactionProvider.notifier).setSearchQuery('');
+                              ref
+                                  .read(transactionProvider.notifier)
+                                  .setSearchQuery('');
                             },
                           )
                         : null,
@@ -153,11 +179,26 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                     children: [
                       _filterChip('all', 'All Types', filter.type),
                       const SizedBox(width: 8),
-                      _filterChip('expense', 'Expenses', filter.type, color: AppColors.expense),
+                      _filterChip(
+                        'expense',
+                        'Expenses',
+                        filter.type,
+                        color: AppColors.expense,
+                      ),
                       const SizedBox(width: 8),
-                      _filterChip('income', 'Income', filter.type, color: AppColors.income),
+                      _filterChip(
+                        'income',
+                        'Income',
+                        filter.type,
+                        color: AppColors.income,
+                      ),
                       const SizedBox(width: 8),
-                      _filterChip('transfer', 'Transfers', filter.type, color: AppColors.transfer),
+                      _filterChip(
+                        'transfer',
+                        'Transfers',
+                        filter.type,
+                        color: AppColors.transfer,
+                      ),
                     ],
                   ),
                 ),
@@ -171,184 +212,242 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
             child: txState.isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : transactions.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.receipt_long_outlined, size: 60, color: Colors.grey),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'No transactions found matching criteria',
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(height: 8),
-                            TextButton(
-                              onPressed: () {
-                                _searchController.clear();
-                                ref.read(transactionProvider.notifier).resetFilters();
-                              },
-                              child: const Text('Reset All Filters'),
-                            ),
-                          ],
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.receipt_long_outlined,
+                          size: 60,
+                          color: Colors.grey,
                         ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.only(bottom: 80),
-                        itemCount: transactions.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (ctx, idx) {
-                          final tx = transactions[idx];
-                          final isIncome = tx.isIncome;
-                          final isTransfer = tx.isTransfer;
+                        const SizedBox(height: 12),
+                        const Text(
+                          'No transactions found matching criteria',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextButton(
+                          onPressed: () {
+                            _searchController.clear();
+                            ref
+                                .read(transactionProvider.notifier)
+                                .resetFilters();
+                          },
+                          child: const Text('Reset All Filters'),
+                        ),
+                      ],
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.only(bottom: 80),
+                    itemCount: transactions.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (ctx, idx) {
+                      final tx = transactions[idx];
+                      final isIncome = tx.isIncome;
+                      final isTransfer = tx.isTransfer;
 
-                          Color color = isIncome
-                              ? AppColors.income
-                              : (isTransfer ? AppColors.transfer : AppColors.expense);
+                      Color color = isIncome
+                          ? AppColors.income
+                          : (isTransfer
+                                ? AppColors.transfer
+                                : AppColors.expense);
 
-                          return ListTile(
-                            onTap: () => _editTransaction(context, tx),
-                            onLongPress: () => _confirmDelete(context, tx.id),
-                            leading: CircleAvatar(
-                              backgroundColor: color.withAlpha(25),
-                              child: Icon(
-                                isIncome
-                                    ? Icons.arrow_downward_rounded
-                                    : (isTransfer ? Icons.swap_horiz_rounded : Icons.arrow_upward_rounded),
-                                color: color,
-                                size: 20,
-                              ),
-                            ),
-                            title: Row(
-                              children: [
-                                Expanded(
-                                  child: Row(
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          tx.description?.isNotEmpty == true
-                                              ? tx.description!
-                                              : (tx.categoryName ?? 'Transaction'),
-                                          style: const TextStyle(fontWeight: FontWeight.bold),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      if (tx.categoryId == 'cat_exp_emi' ||
-                                          (tx.description != null && tx.description!.toLowerCase().contains('loan'))) ...[
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                          decoration: BoxDecoration(
-                                            color: AppColors.liability.withAlpha(30),
-                                            borderRadius: BorderRadius.circular(4),
-                                          ),
-                                          child: const Text(
-                                            'LOAN',
-                                            style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: AppColors.liability),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  '${isIncome ? '+' : (isTransfer ? '' : '-')}${CurrencyFormatter.format(tx.amount, symbol: curr)}',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 15,
-                                    color: color,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            subtitle: Padding(
-                              padding: const EdgeInsets.only(top: 3),
+                      return ListTile(
+                        onTap: () => _editTransaction(context, tx),
+                        onLongPress: () => _confirmDelete(context, tx.id),
+                        leading: CircleAvatar(
+                          backgroundColor: color.withAlpha(25),
+                          child: Icon(
+                            isIncome
+                                ? Icons.arrow_downward_rounded
+                                : (isTransfer
+                                      ? Icons.swap_horiz_rounded
+                                      : Icons.arrow_upward_rounded),
+                            color: color,
+                            size: 20,
+                          ),
+                        ),
+                        title: Row(
+                          children: [
+                            Expanded(
                               child: Row(
                                 children: [
-                                  Icon(
-                                    isTransfer
-                                        ? Icons.swap_horiz_rounded
-                                        : (isIncome ? Icons.account_balance_rounded : Icons.credit_card_rounded),
-                                    size: 13,
-                                    color: Colors.grey,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Expanded(
+                                  Flexible(
                                     child: Text(
-                                      isTransfer
-                                          ? '${tx.sourceAccountName ?? "From"} → ${tx.destinationAccountName ?? "To"}'
-                                          : '${isIncome ? "Received in" : "Paid from"}: ${tx.sourceAccountName ?? "Account"} • ${tx.categoryName ?? "General"}',
-                                      style: const TextStyle(fontSize: 12),
+                                      tx.description?.isNotEmpty == true
+                                          ? tx.description!
+                                          : (tx.categoryName ?? 'Transaction'),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                      ),
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
-                                  if (tx.attachmentCount > 0) ...[
-                                    const SizedBox(width: 8),
-                                    InkWell(
-                                      onTap: () => _previewTransactionAttachments(context, tx),
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                        decoration: BoxDecoration(
-                                          color: AppColors.primary.withAlpha(25),
-                                          borderRadius: BorderRadius.circular(6),
+                                  if (tx.categoryId == 'cat_exp_emi' ||
+                                      (tx.description != null &&
+                                          tx.description!
+                                              .toLowerCase()
+                                              .contains('loan'))) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.liability.withAlpha(
+                                          30,
                                         ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(Icons.attach_file_rounded, size: 12, color: AppColors.primary),
-                                            const SizedBox(width: 2),
-                                            Text(
-                                              '${tx.attachmentCount}',
-                                              style: const TextStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.bold,
-                                                color: AppColors.primary,
-                                              ),
-                                            ),
-                                          ],
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: const Text(
+                                        'LOAN',
+                                        style: TextStyle(
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.liability,
                                         ),
                                       ),
                                     ),
                                   ],
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    DateFormatter.formatDisplay(tx.date),
-                                    style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor),
-                                  ),
                                 ],
                               ),
                             ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (tx.attachmentCount > 0)
-                                  IconButton(
-                                    icon: const Icon(Icons.attach_file_rounded, size: 18, color: AppColors.primary),
-                                    tooltip: 'Preview ${tx.attachmentCount} Attachment(s)',
-                                    onPressed: () => _previewTransactionAttachments(context, tx),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${isIncome ? '+' : (isTransfer ? '' : '-')}${CurrencyFormatter.format(tx.amount, symbol: curr)}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 15,
+                                color: color,
+                              ),
+                            ),
+                          ],
+                        ),
+                        subtitle: Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Row(
+                            children: [
+                              Icon(
+                                isTransfer
+                                    ? Icons.swap_horiz_rounded
+                                    : (isIncome
+                                          ? Icons.account_balance_rounded
+                                          : Icons.credit_card_rounded),
+                                size: 13,
+                                color: Colors.grey,
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  isTransfer
+                                      ? '${tx.sourceAccountName ?? "From"} → ${tx.destinationAccountName ?? "To"}'
+                                      : '${isIncome ? "Received in" : "Paid from"}: ${tx.sourceAccountName ?? "Account"} • ${tx.categoryName ?? "General"}',
+                                  style: const TextStyle(fontSize: 12),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (tx.attachmentCount > 0) ...[
+                                const SizedBox(width: 8),
+                                InkWell(
+                                  onTap: () => _previewTransactionAttachments(
+                                    context,
+                                    tx,
                                   ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline, size: 18, color: Colors.grey),
-                                  onPressed: () => _confirmDelete(context, tx.id),
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primary.withAlpha(25),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.attach_file_rounded,
+                                          size: 12,
+                                          color: AppColors.primary,
+                                        ),
+                                        const SizedBox(width: 2),
+                                        Text(
+                                          '${tx.attachmentCount}',
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.primary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ],
+                              const SizedBox(width: 8),
+                              Text(
+                                DateFormatter.formatDisplay(tx.date),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Theme.of(context).hintColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (tx.attachmentCount > 0)
+                              IconButton(
+                                icon: const Icon(
+                                  Icons.attach_file_rounded,
+                                  size: 18,
+                                  color: AppColors.primary,
+                                ),
+                                tooltip:
+                                    'Preview ${tx.attachmentCount} Attachment(s)',
+                                onPressed: () =>
+                                    _previewTransactionAttachments(context, tx),
+                              ),
+                            IconButton(
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                size: 18,
+                                color: Colors.grey,
+                              ),
+                              onPressed: () => _confirmDelete(context, tx.id),
                             ),
-                          );
-                        },
-                      ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
     );
   }
 
-  Widget _filterChip(String typeKey, String label, String currentType, {Color? color}) {
+  Widget _filterChip(
+    String typeKey,
+    String label,
+    String currentType, {
+    Color? color,
+  }) {
     final isSelected = currentType == typeKey;
     return FilterChip(
       label: Text(label),
       selected: isSelected,
-      onSelected: (_) => ref.read(transactionProvider.notifier).setFilterType(typeKey),
+      onSelected: (_) =>
+          ref.read(transactionProvider.notifier).setFilterType(typeKey),
       selectedColor: (color ?? AppColors.primary).withAlpha(40),
       checkmarkColor: color ?? AppColors.primary,
       labelStyle: TextStyle(

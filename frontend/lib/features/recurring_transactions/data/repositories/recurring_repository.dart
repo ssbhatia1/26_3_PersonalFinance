@@ -13,8 +13,8 @@ class RecurringRepository {
   final _uuid = const Uuid();
 
   RecurringRepository([AppDatabase? dbManager, TransactionRepository? txRepo])
-      : _dbManager = dbManager ?? AppDatabase.instance,
-        _transactionRepository = txRepo ?? TransactionRepository(dbManager);
+    : _dbManager = dbManager ?? AppDatabase.instance,
+      _transactionRepository = txRepo ?? TransactionRepository(dbManager);
 
   Future<List<RecurringTransaction>> getAllRecurring({String? userId}) async {
     final db = await _dbManager.database;
@@ -31,7 +31,8 @@ class RecurringRepository {
       }
     }
 
-    final query = '''
+    final query =
+        '''
       SELECT 
         rt.*,
         sa.name AS source_account_name,
@@ -51,7 +52,8 @@ class RecurringRepository {
 
   Future<RecurringTransaction?> getRecurringById(String id) async {
     final db = await _dbManager.database;
-    final query = '''
+    final query =
+        '''
       SELECT 
         rt.*,
         sa.name AS source_account_name,
@@ -70,7 +72,10 @@ class RecurringRepository {
     return RecurringTransaction.fromMap(rows.first);
   }
 
-  Future<void> createRecurring(RecurringTransaction item, {bool createInitialPaymentRecord = true}) async {
+  Future<void> createRecurring(
+    RecurringTransaction item, {
+    bool createInitialPaymentRecord = true,
+  }) async {
     final db = await _dbManager.database;
     final now = DateTime.now();
 
@@ -180,10 +185,13 @@ class RecurringRepository {
       whereArgs.add(endDate.toIso8601String());
     }
 
-    final whereSql = whereClauses.isNotEmpty ? 'WHERE ${whereClauses.join(' AND ')}' : '';
+    final whereSql = whereClauses.isNotEmpty
+        ? 'WHERE ${whereClauses.join(' AND ')}'
+        : '';
     final limitSql = limit != null ? 'LIMIT $limit' : '';
 
-    final query = '''
+    final query =
+        '''
       SELECT 
         pr.*,
         sa.name AS source_account_name,
@@ -207,7 +215,8 @@ class RecurringRepository {
   /// Get a single payment record by ID with joined accounts and category details
   Future<PaymentRecordModel?> getPaymentRecordById(String id) async {
     final db = await _dbManager.database;
-    final query = '''
+    final query =
+        '''
       SELECT 
         pr.*,
         sa.name AS source_account_name,
@@ -229,12 +238,22 @@ class RecurringRepository {
   }
 
   /// Get pending or upcoming scheduled payments
-  Future<List<PaymentRecordModel>> getUpcomingAndPendingPayments({int daysAhead = 30}) async {
+  Future<List<PaymentRecordModel>> getUpcomingAndPendingPayments({
+    int daysAhead = 30,
+    Set<String>? ownedAccountIds,
+  }) async {
+    if (ownedAccountIds != null && ownedAccountIds.isEmpty) return [];
     final db = await _dbManager.database;
     final now = DateTime.now();
     final futureLimit = now.add(Duration(days: daysAhead));
+    final accountFilter = ownedAccountIds == null
+        ? ''
+        : 'AND pr.source_account_id IN (${List.filled(ownedAccountIds.length, '?').join(', ')})';
+    final whereArgs = <Object?>[futureLimit.toIso8601String()];
+    if (ownedAccountIds != null) whereArgs.addAll(ownedAccountIds);
 
-    final query = '''
+    final query =
+        '''
       SELECT 
         pr.*,
         sa.name AS source_account_name,
@@ -248,10 +267,11 @@ class RecurringRepository {
       LEFT JOIN ${DatabaseTables.categories} c ON pr.category_id = c.id
       WHERE pr.status IN ('scheduled', 'pending')
         AND pr.due_date <= ?
+        $accountFilter
       ORDER BY pr.due_date ASC
     ''';
 
-    final rows = await db.rawQuery(query, [futureLimit.toIso8601String()]);
+    final rows = await db.rawQuery(query, whereArgs);
     return rows.map((r) => PaymentRecordModel.fromMap(r)).toList();
   }
 
@@ -323,19 +343,23 @@ class RecurringRepository {
       if (schedule != null) {
         if (schedule.isOneTime) {
           // One-time payment finishes
-          await updateRecurring(schedule.copyWith(
-            isActive: false,
-            lastExecutedAt: now,
-          ));
+          await updateRecurring(
+            schedule.copyWith(isActive: false, lastExecutedAt: now),
+          );
         } else {
-          final nextDate = schedule.calculateNextDate(schedule.nextExecutionDate);
-          final shouldStayActive = schedule.endDate == null || nextDate.isBefore(schedule.endDate!);
+          final nextDate = schedule.calculateNextDate(
+            schedule.nextExecutionDate,
+          );
+          final shouldStayActive =
+              schedule.endDate == null || nextDate.isBefore(schedule.endDate!);
 
-          await updateRecurring(schedule.copyWith(
-            lastExecutedAt: now,
-            nextExecutionDate: nextDate,
-            isActive: shouldStayActive,
-          ));
+          await updateRecurring(
+            schedule.copyWith(
+              lastExecutedAt: now,
+              nextExecutionDate: nextDate,
+              isActive: shouldStayActive,
+            ),
+          );
 
           if (shouldStayActive) {
             // Queue up the next scheduled payment record
@@ -420,7 +444,8 @@ class RecurringRepository {
             // Delete forward-queued record generated for the next cycle
             await txn.delete(
               DatabaseTables.paymentRecords,
-              where: "schedule_id = ? AND status IN ('scheduled', 'pending') AND due_date > ?",
+              where:
+                  "schedule_id = ? AND status IN ('scheduled', 'pending') AND due_date > ?",
               whereArgs: [schedule.id, payment.dueDate.toIso8601String()],
             );
 
@@ -457,7 +482,9 @@ class RecurringRepository {
     if (updatedRecord.isCompleted) {
       if (currentTxId != null) {
         // Update existing transaction
-        final existingTx = await _transactionRepository.getTransactionById(currentTxId);
+        final existingTx = await _transactionRepository.getTransactionById(
+          currentTxId,
+        );
         if (existingTx != null) {
           final updatedTx = existingTx.copyWith(
             amount: updatedRecord.amount,
@@ -558,16 +585,23 @@ class RecurringRepository {
       final schedule = await getRecurringById(payment.scheduleId!);
       if (schedule != null) {
         if (schedule.isOneTime) {
-          await updateRecurring(schedule.copyWith(isActive: false, lastExecutedAt: now));
+          await updateRecurring(
+            schedule.copyWith(isActive: false, lastExecutedAt: now),
+          );
         } else {
-          final nextDate = schedule.calculateNextDate(schedule.nextExecutionDate);
-          final shouldStayActive = schedule.endDate == null || nextDate.isBefore(schedule.endDate!);
+          final nextDate = schedule.calculateNextDate(
+            schedule.nextExecutionDate,
+          );
+          final shouldStayActive =
+              schedule.endDate == null || nextDate.isBefore(schedule.endDate!);
 
-          await updateRecurring(schedule.copyWith(
-            lastExecutedAt: now,
-            nextExecutionDate: nextDate,
-            isActive: shouldStayActive,
-          ));
+          await updateRecurring(
+            schedule.copyWith(
+              lastExecutedAt: now,
+              nextExecutionDate: nextDate,
+              isActive: shouldStayActive,
+            ),
+          );
 
           if (shouldStayActive) {
             final nextRecord = PaymentRecordModel(
@@ -597,7 +631,10 @@ class RecurringRepository {
   }
 
   /// Mark a payment record as failed (e.g. insufficient funds or manual mark)
-  Future<void> failPayment(String paymentRecordId, {required String failureReason}) async {
+  Future<void> failPayment(
+    String paymentRecordId, {
+    required String failureReason,
+  }) async {
     final db = await _dbManager.database;
     final now = DateTime.now();
 
@@ -615,15 +652,38 @@ class RecurringRepository {
   }
 
   /// Process due recurring transactions and scheduled payments
-  Future<int> processDueRecurringTransactions() async {
+  Future<int> processDueRecurringTransactions({required String userId}) async {
+    if (userId.trim().isEmpty) {
+      throw ArgumentError('A user is required to process due payments.');
+    }
     final db = await _dbManager.database;
     final now = DateTime.now();
+
+    final ownerClause = userId == 'usr_demo_primary'
+        ? '(user_id = ? OR user_id IS NULL)'
+        : 'user_id = ?';
+    final ownedAccountRows = await db.query(
+      DatabaseTables.accounts,
+      columns: ['id'],
+      where:
+          "account_token IS NOT NULL AND account_token != '' AND $ownerClause",
+      whereArgs: [userId],
+    );
+    final ownedAccountIds = ownedAccountRows
+        .map((row) => row['id'] as String)
+        .toSet();
+    if (ownedAccountIds.isEmpty) return 0;
+    final accountPlaceholders = List.filled(
+      ownedAccountIds.length,
+      '?',
+    ).join(', ');
 
     // 1. Find all scheduled payment records that are due (due_date <= now)
     final duePaymentRows = await db.query(
       DatabaseTables.paymentRecords,
-      where: 'status = ? AND due_date <= ?',
-      whereArgs: ['scheduled', now.toIso8601String()],
+      where:
+          'source_account_id IN ($accountPlaceholders) AND status = ? AND due_date <= ?',
+      whereArgs: [...ownedAccountIds, 'scheduled', now.toIso8601String()],
     );
 
     int processedCount = 0;
@@ -634,10 +694,7 @@ class RecurringRepository {
         // Flexible payments become 'pending' so user can review and input exact amount
         await db.update(
           DatabaseTables.paymentRecords,
-          {
-            'status': 'pending',
-            'updated_at': now.toIso8601String(),
-          },
+          {'status': 'pending', 'updated_at': now.toIso8601String()},
           where: 'id = ?',
           whereArgs: [payment.id],
         );
@@ -648,19 +705,20 @@ class RecurringRepository {
           await executePayment(payment.id);
           processedCount++;
         } catch (e) {
-          await failPayment(payment.id, failureReason: 'Auto-processing error: $e');
+          await failPayment(
+            payment.id,
+            failureReason: 'Auto-processing error: $e',
+          );
         }
       }
     }
 
     // 2. Catch up any active recurring schedule that doesn't have an active payment record
-    final activeSchedules = await db.query(
-      DatabaseTables.recurringTransactions,
-      where: 'is_active = 1',
-    );
+    final activeSchedules = (await getAllRecurring(
+      userId: userId,
+    )).where((schedule) => schedule.isActive).toList();
 
-    for (final sRow in activeSchedules) {
-      final schedule = RecurringTransaction.fromMap(sRow);
+    for (final schedule in activeSchedules) {
       final existingRecords = await db.query(
         DatabaseTables.paymentRecords,
         where: "schedule_id = ? AND status IN ('scheduled', 'pending')",
@@ -710,15 +768,22 @@ class RecurringRepository {
   }
 
   /// Aggregated analytics for Reports section
-  Future<Map<String, dynamic>> getPaymentAnalytics({DateTime? startDate, DateTime? endDate}) async {
+  Future<Map<String, dynamic>> getPaymentAnalytics({
+    DateTime? startDate,
+    DateTime? endDate,
+    String? userId,
+    Set<String>? ownedAccountIds,
+  }) async {
     final now = DateTime.now();
 
     final effectiveStart = startDate ?? DateTime(now.year, now.month, 1);
-    final effectiveEnd = endDate ?? DateTime(now.year, now.month + 1, 0, 23, 59, 59);
+    final effectiveEnd =
+        endDate ?? DateTime(now.year, now.month + 1, 0, 23, 59, 59);
 
     final allRecords = await getPaymentRecords(
       startDate: effectiveStart,
       endDate: effectiveEnd,
+      ownedAccountIds: ownedAccountIds,
     );
 
     double completedTotal = 0.0;
@@ -758,7 +823,7 @@ class RecurringRepository {
     }
 
     // Active recurring commitments breakdown by category
-    final activeSchedules = await getAllRecurring();
+    final activeSchedules = await getAllRecurring(userId: userId);
     double totalMonthlyRecurringCommitment = 0.0;
     final Map<String, double> categoryRecurringCommitment = {};
 
@@ -782,13 +847,17 @@ class RecurringRepository {
           break;
         case 'custom':
           if (s.intervalUnit == 'days') {
-            monthlyEquivalent = s.amount * (30 / (s.intervalCount > 0 ? s.intervalCount : 1));
+            monthlyEquivalent =
+                s.amount * (30 / (s.intervalCount > 0 ? s.intervalCount : 1));
           } else if (s.intervalUnit == 'weeks') {
-            monthlyEquivalent = s.amount * (4.33 / (s.intervalCount > 0 ? s.intervalCount : 1));
+            monthlyEquivalent =
+                s.amount * (4.33 / (s.intervalCount > 0 ? s.intervalCount : 1));
           } else if (s.intervalUnit == 'years') {
-            monthlyEquivalent = s.amount / (12 * (s.intervalCount > 0 ? s.intervalCount : 1));
+            monthlyEquivalent =
+                s.amount / (12 * (s.intervalCount > 0 ? s.intervalCount : 1));
           } else {
-            monthlyEquivalent = s.amount / (s.intervalCount > 0 ? s.intervalCount : 1);
+            monthlyEquivalent =
+                s.amount / (s.intervalCount > 0 ? s.intervalCount : 1);
           }
           break;
         case 'monthly':
@@ -799,22 +868,24 @@ class RecurringRepository {
 
       totalMonthlyRecurringCommitment += monthlyEquivalent;
       final cat = s.categoryName ?? 'Other';
-      categoryRecurringCommitment[cat] = (categoryRecurringCommitment[cat] ?? 0.0) + monthlyEquivalent;
+      categoryRecurringCommitment[cat] =
+          (categoryRecurringCommitment[cat] ?? 0.0) + monthlyEquivalent;
     }
 
-    final categoryCommitmentsList = categoryRecurringCommitment.entries.map((e) {
-      final pct = totalMonthlyRecurringCommitment > 0
-          ? (e.value / totalMonthlyRecurringCommitment * 100)
-          : 0.0;
-      return {
-        'categoryName': e.key,
-        'amount': e.value,
-        'percentage': pct,
-      };
-    }).toList()
-      ..sort((a, b) => (b['amount'] as double).compareTo(a['amount'] as double));
+    final categoryCommitmentsList =
+        categoryRecurringCommitment.entries.map((e) {
+          final pct = totalMonthlyRecurringCommitment > 0
+              ? (e.value / totalMonthlyRecurringCommitment * 100)
+              : 0.0;
+          return {'categoryName': e.key, 'amount': e.value, 'percentage': pct};
+        }).toList()..sort(
+          (a, b) => (b['amount'] as double).compareTo(a['amount'] as double),
+        );
 
-    final upcomingForecast = await getUpcomingAndPendingPayments(daysAhead: 30);
+    final upcomingForecast = await getUpcomingAndPendingPayments(
+      daysAhead: 30,
+      ownedAccountIds: ownedAccountIds,
+    );
 
     return {
       'completedTotal': completedTotal,

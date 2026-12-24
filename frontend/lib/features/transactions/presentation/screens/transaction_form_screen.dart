@@ -9,6 +9,7 @@ import '../../../../app/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../attachments/data/models/attachment.dart';
 import '../../../attachments/data/repositories/attachment_repository.dart';
+import '../../../authentication/presentation/providers/auth_provider.dart';
 import '../../data/models/transaction.dart';
 import '../../../accounts/presentation/providers/account_provider.dart';
 import '../../../attachments/presentation/providers/attachment_provider.dart';
@@ -115,8 +116,16 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen>
     if (widget.transactionToEdit == null) return;
     setState(() => _isLoadingAttachments = true);
     try {
+      final ownerId = ref.read(authProvider).user?.id;
+      if (ownerId == null || ownerId.isEmpty) {
+        if (mounted) setState(() => _isLoadingAttachments = false);
+        return;
+      }
       final repo = ref.read(attachmentRepositoryProvider);
-      final atts = await repo.getAttachmentsByTransaction(_transactionId);
+      final atts = await repo.getAttachmentsByTransaction(
+        _transactionId,
+        ownerId: ownerId,
+      );
       if (mounted) {
         setState(() {
           _attachments = List.from(atts);
@@ -395,6 +404,16 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen>
     final stagedAttachments = _attachments
         .where((attachment) => _stagedFiles.containsKey(attachment.id))
         .toList();
+    final attachmentOwnerId = ref.read(authProvider).user?.id;
+    if ((_removedAttachmentIds.isNotEmpty || stagedAttachments.isNotEmpty) &&
+        (attachmentOwnerId == null || attachmentOwnerId.isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sign in before managing transaction attachments.'),
+        ),
+      );
+      return;
+    }
     if (_isScheduledPayment && !isEditing && stagedAttachments.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -515,7 +534,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen>
     final attachmentFailures = <String>[];
     for (final removeId in _removedAttachmentIds) {
       try {
-        await attRepo.deleteAttachment(removeId);
+        await attRepo.deleteAttachment(removeId, ownerId: attachmentOwnerId!);
       } catch (error) {
         attachmentFailures.add('Could not remove attachment: $error');
       }
@@ -527,8 +546,10 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen>
       try {
         await attRepo.copyAndSaveAttachment(
           transactionId: _transactionId,
+          ownerId: attachmentOwnerId!,
           sourcePath: staged.path,
-          fileBytes: attachment.fileData ??
+          fileBytes:
+              attachment.fileData ??
               (staged.path == null || staged.path!.isEmpty || kIsWeb
                   ? await staged.readAsBytes()
                   : null),

@@ -12,11 +12,7 @@ class LoanState {
   final bool isLoading;
   final String? error;
 
-  const LoanState({
-    this.loans = const [],
-    this.isLoading = false,
-    this.error,
-  });
+  const LoanState({this.loans = const [], this.isLoading = false, this.error});
 
   double get totalBorrowed => loans
       .where((l) => l.isBorrowed && l.status == 'active')
@@ -32,7 +28,9 @@ class LoanState {
     required String fallbackCurrency,
   }) {
     final totals = <String, double>{};
-    for (final loan in loans.where((loan) => loan.loanType == loanType && loan.status == 'active')) {
+    for (final loan in loans.where(
+      (loan) => loan.loanType == loanType && loan.status == 'active',
+    )) {
       final currency = accountCurrencies[loan.accountId] ?? fallbackCurrency;
       totals.update(
         currency,
@@ -43,11 +41,7 @@ class LoanState {
     return totals;
   }
 
-  LoanState copyWith({
-    List<Loan>? loans,
-    bool? isLoading,
-    String? error,
-  }) {
+  LoanState copyWith({List<Loan>? loans, bool? isLoading, String? error}) {
     return LoanState(
       loans: loans ?? this.loans,
       isLoading: isLoading ?? this.isLoading,
@@ -58,24 +52,43 @@ class LoanState {
 
 class LoanNotifier extends Notifier<LoanState> {
   LoanRepository get _repository => ref.read(loanRepositoryProvider);
+  int _loadGeneration = 0;
 
   @override
   LoanState build() {
-    Future.microtask(loadLoans);
+    final userId = ref.watch(authProvider).user?.id;
+    Future.microtask(() => loadLoans(userId: userId));
     return const LoanState();
   }
 
   void reset() {
+    _loadGeneration++;
     state = const LoanState();
   }
 
   Future<void> loadLoans({String? userId}) async {
+    final activeUserId = userId ?? ref.read(authProvider).user?.id;
+    if (activeUserId == null || activeUserId.isEmpty) {
+      _loadGeneration++;
+      if (ref.mounted) state = const LoanState();
+      return;
+    }
+    final generation = ++_loadGeneration;
     state = state.copyWith(isLoading: true, error: null);
     try {
-      final activeUserId = userId ?? ref.read(authProvider).user?.id;
       final list = await _repository.getAllLoans(userId: activeUserId);
+      if (!ref.mounted ||
+          generation != _loadGeneration ||
+          ref.read(authProvider).user?.id != activeUserId) {
+        return;
+      }
       state = state.copyWith(loans: list, isLoading: false);
     } catch (e) {
+      if (!ref.mounted ||
+          generation != _loadGeneration ||
+          ref.read(authProvider).user?.id != activeUserId) {
+        return;
+      }
       state = state.copyWith(isLoading: false, error: e.toString());
     }
   }
@@ -123,10 +136,15 @@ class LoanNotifier extends Notifier<LoanState> {
   }
 }
 
-final loanProvider = NotifierProvider<LoanNotifier, LoanState>(LoanNotifier.new);
+final loanProvider = NotifierProvider<LoanNotifier, LoanState>(
+  LoanNotifier.new,
+);
 
 /// Provider for repayments history of a specific loan
-final loanRepaymentsProvider = FutureProvider.family<List<LoanRepayment>, String>((ref, loanId) async {
-  final repo = ref.watch(loanRepositoryProvider);
-  return repo.getLoanRepayments(loanId);
-});
+final loanRepaymentsProvider =
+    FutureProvider.family<List<LoanRepayment>, String>((ref, loanId) async {
+      final userId = ref.watch(authProvider).user?.id;
+      if (userId == null || userId.isEmpty) return [];
+      final repo = ref.watch(loanRepositoryProvider);
+      return repo.getLoanRepayments(loanId, userId: userId);
+    });

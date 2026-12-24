@@ -2,18 +2,31 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/models/attachment.dart';
 import '../../../../shared/providers/database_provider.dart';
+import '../../../authentication/presentation/providers/auth_provider.dart';
 import '../../../transactions/presentation/providers/transaction_provider.dart';
 
 /// Provider for loading attachments belonging to a transaction
 final transactionAttachmentsProvider =
-    FutureProvider.family<List<AttachmentModel>, String>((ref, transactionId) async {
-  if (transactionId.isEmpty) return [];
-  final repo = ref.watch(attachmentRepositoryProvider);
-  return await repo.getAttachmentsByTransaction(transactionId);
-});
+    FutureProvider.family<List<AttachmentModel>, String>((
+      ref,
+      transactionId,
+    ) async {
+      final ownerId = ref.watch(authProvider).user?.id;
+      if (transactionId.isEmpty || ownerId == null || ownerId.isEmpty) {
+        return [];
+      }
+      final repo = ref.watch(attachmentRepositoryProvider);
+      return repo.getAttachmentsByTransaction(transactionId, ownerId: ownerId);
+    });
 
-final allAttachmentsProvider = FutureProvider<List<AttachmentModel>>((ref) async {
-  return ref.watch(attachmentRepositoryProvider).getAllAttachments();
+final allAttachmentsProvider = FutureProvider<List<AttachmentModel>>((
+  ref,
+) async {
+  final ownerId = ref.watch(authProvider).user?.id;
+  if (ownerId == null || ownerId.isEmpty) return [];
+  return ref
+      .watch(attachmentRepositoryProvider)
+      .getAllAttachments(ownerId: ownerId);
 });
 
 /// Controller for mutating attachments (adding, deleting, refreshing)
@@ -22,9 +35,16 @@ class AttachmentController {
 
   AttachmentController(this._ref);
 
-  Future<void> deleteAttachment(String attachmentId, String transactionId) async {
+  Future<void> deleteAttachment(
+    String attachmentId,
+    String transactionId,
+  ) async {
     final repo = _ref.read(attachmentRepositoryProvider);
-    await repo.deleteAttachment(attachmentId);
+    final ownerId = _ref.read(authProvider).user?.id;
+    if (ownerId == null || ownerId.isEmpty) {
+      throw StateError('Sign in before managing attachments.');
+    }
+    await repo.deleteAttachment(attachmentId, ownerId: ownerId);
     _ref.invalidate(transactionAttachmentsProvider(transactionId));
     _ref.invalidate(allAttachmentsProvider);
     // Also reload transaction list to update attachment count
@@ -40,8 +60,13 @@ class AttachmentController {
     String? fileType,
   }) async {
     final repo = _ref.read(attachmentRepositoryProvider);
+    final ownerId = _ref.read(authProvider).user?.id;
+    if (ownerId == null || ownerId.isEmpty) {
+      throw StateError('Sign in before managing attachments.');
+    }
     final att = await repo.copyAndSaveAttachment(
       transactionId: transactionId,
+      ownerId: ownerId,
       sourcePath: sourcePath,
       fileBytes: fileBytes,
       fileName: fileName,

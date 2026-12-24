@@ -13,8 +13,8 @@ class LoanRepository {
   final _uuid = const Uuid();
 
   LoanRepository([AppDatabase? dbManager, TransactionRepository? txRepo])
-      : _dbManager = dbManager ?? AppDatabase.instance,
-        _txRepo = txRepo ?? TransactionRepository(dbManager);
+    : _dbManager = dbManager ?? AppDatabase.instance,
+      _txRepo = txRepo ?? TransactionRepository(dbManager);
 
   Future<List<Loan>> getAllLoans({String? status, String? userId}) async {
     final db = await _dbManager.database;
@@ -36,9 +36,12 @@ class LoanRepository {
       }
     }
 
-    final where = whereClauses.isNotEmpty ? 'WHERE ${whereClauses.join(' AND ')}' : '';
+    final where = whereClauses.isNotEmpty
+        ? 'WHERE ${whereClauses.join(' AND ')}'
+        : '';
 
-    final query = '''
+    final query =
+        '''
       SELECT 
         l.*,
         a.name AS account_name
@@ -48,7 +51,10 @@ class LoanRepository {
       ORDER BY l.start_date DESC
     ''';
 
-    final rows = await db.rawQuery(query, whereArgs.isNotEmpty ? whereArgs : null);
+    final rows = await db.rawQuery(
+      query,
+      whereArgs.isNotEmpty ? whereArgs : null,
+    );
     return rows.map((r) => Loan.fromMap(r)).toList();
   }
 
@@ -66,7 +72,8 @@ class LoanRepository {
       if (accountRows.isEmpty) throw StateError('Loan account does not exist.');
       final currency = accountRows.single['currency'] as String? ?? 'USD';
       final principalMinor = _toMinorUnits(loan.principal, currency);
-      if (principalMinor <= 0) throw ArgumentError('Principal is below the currency precision.');
+      if (principalMinor <= 0)
+        throw ArgumentError('Principal is below the currency precision.');
       final principal = _minorToMajor(principalMinor, currency);
       final loanValues = loan.toMap()
         ..['principal'] = principal
@@ -126,10 +133,14 @@ class LoanRepository {
           previous.loanType != loan.loanType ||
           previous.principal != loan.principal ||
           previous.outstandingBalance != loan.outstandingBalance) {
-        throw StateError('Account, loan type, principal, and outstanding balance are ledger-managed and cannot be edited.');
+        throw StateError(
+          'Account, loan type, principal, and outstanding balance are ledger-managed and cannot be edited.',
+        );
       }
       if (loan.status == 'closed' && loan.outstandingBalance > 0) {
-        throw StateError('A loan cannot be closed while principal remains outstanding.');
+        throw StateError(
+          'A loan cannot be closed while principal remains outstanding.',
+        );
       }
       await txn.update(
         DatabaseTables.loans,
@@ -158,15 +169,23 @@ class LoanRepository {
   }) async {
     final db = await _dbManager.database;
     await db.transaction((txn) async {
-      if (!paymentAmount.isFinite || !interestAmount.isFinite || paymentAmount <= 0 || interestAmount < 0) {
-        throw ArgumentError('Payment must be positive and interest cannot be negative.');
+      if (!paymentAmount.isFinite ||
+          !interestAmount.isFinite ||
+          paymentAmount <= 0 ||
+          interestAmount < 0) {
+        throw ArgumentError(
+          'Payment must be positive and interest cannot be negative.',
+        );
       }
-      final loanRows = await txn.rawQuery('''
+      final loanRows = await txn.rawQuery(
+        '''
         SELECT l.*, a.currency AS loan_currency, a.user_id AS loan_owner
         FROM ${DatabaseTables.loans} l
         JOIN ${DatabaseTables.accounts} a ON a.id = l.account_id
         WHERE l.id = ?
-      ''', [loan.id]);
+      ''',
+        [loan.id],
+      );
       if (loanRows.isEmpty) throw StateError('Loan not found.');
       final persistedLoan = Loan.fromMap(loanRows.single);
       final currency = (loanRows.single['loan_currency'] as String?) ?? 'USD';
@@ -179,13 +198,17 @@ class LoanRepository {
       );
       if (accountRows.isEmpty) throw StateError('Payment account not found.');
       final paymentAccount = accountRows.single;
-      if (paymentAccount['currency'] != currency || paymentAccount['user_id'] != loanRows.single['loan_owner']) {
-        throw ArgumentError('Payment account must belong to the same owner and use the loan currency.');
+      if (paymentAccount['currency'] != currency ||
+          paymentAccount['user_id'] != loanRows.single['loan_owner']) {
+        throw ArgumentError(
+          'Payment account must belong to the same owner and use the loan currency.',
+        );
       }
 
       final totalMinor = _toMinorUnits(paymentAmount, currency);
       final interestMinor = _toMinorUnits(interestAmount, currency);
-      if (interestMinor > totalMinor) throw ArgumentError('Interest cannot exceed the total payment.');
+      if (interestMinor > totalMinor)
+        throw ArgumentError('Interest cannot exceed the total payment.');
       final principalMinor = totalMinor - interestMinor;
 
       final key = idempotencyKey ?? _uuid.v4();
@@ -197,18 +220,38 @@ class LoanRepository {
       );
       if (existing.isNotEmpty) {
         final row = existing.single;
-        final sameRequest = row['loan_id'] == loan.id &&
+        final sameRequest =
+            row['loan_id'] == loan.id &&
             row['account_id'] == paymentAccountId &&
-            _toMinorUnits((row['payment_amount'] as num).toDouble(), currency) == totalMinor &&
-            _toMinorUnits((row['principal_amount'] as num).toDouble(), currency) == principalMinor &&
-            _toMinorUnits((row['interest_amount'] as num).toDouble(), currency) == interestMinor &&
+            _toMinorUnits(
+                  (row['payment_amount'] as num).toDouble(),
+                  currency,
+                ) ==
+                totalMinor &&
+            _toMinorUnits(
+                  (row['principal_amount'] as num).toDouble(),
+                  currency,
+                ) ==
+                principalMinor &&
+            _toMinorUnits(
+                  (row['interest_amount'] as num).toDouble(),
+                  currency,
+                ) ==
+                interestMinor &&
             row['notes'] == note;
-        if (!sameRequest) throw StateError('Repayment idempotency key was reused with different details.');
+        if (!sameRequest)
+          throw StateError(
+            'Repayment idempotency key was reused with different details.',
+          );
         return;
       }
 
-      if (persistedLoan.status != 'active') throw StateError('Closed loans cannot be repaid.');
-      final outstandingMinor = _toMinorUnits(persistedLoan.outstandingBalance, currency);
+      if (persistedLoan.status != 'active')
+        throw StateError('Closed loans cannot be repaid.');
+      final outstandingMinor = _toMinorUnits(
+        persistedLoan.outstandingBalance,
+        currency,
+      );
       if (principalMinor > outstandingMinor) {
         throw StateError('Principal repayment exceeds outstanding principal.');
       }
@@ -241,7 +284,8 @@ class LoanRepository {
           payeePayer: persistedLoan.borrowerLenderName,
           paymentMethod: 'Bank Transfer',
           referenceNumber: 'loan-repayment:$key',
-          notes: 'Principal: $principalValue; interest: $interestValue${note == null ? '' : '; $note'}',
+          notes:
+              'Principal: $principalValue; interest: $interestValue${note == null ? '' : '; $note'}',
           createdAt: now,
           updatedAt: now,
         ),
@@ -271,22 +315,48 @@ class LoanRepository {
     });
   }
 
-  Future<List<LoanRepayment>> getLoanRepayments(String loanId) async {
+  Future<List<LoanRepayment>> getLoanRepayments(
+    String loanId, {
+    required String userId,
+  }) async {
+    if (userId.trim().isEmpty) {
+      throw ArgumentError('A user is required to load loan repayments.');
+    }
     final db = await _dbManager.database;
-    final query = '''
+    final ownerFilter = '''
+      (loan_account.user_id = ? OR
+        (loan_account.user_id IS NULL AND ? = 'usr_demo_primary'))
+      AND
+      (a.user_id = ? OR
+        (a.user_id IS NULL AND ? = 'usr_demo_primary'))
+    ''';
+    final query =
+        '''
       SELECT 
         lr.*,
         a.name AS account_name
       FROM ${DatabaseTables.loanRepayments} lr
+      INNER JOIN ${DatabaseTables.loans} l ON lr.loan_id = l.id
+      INNER JOIN ${DatabaseTables.accounts} loan_account ON l.account_id = loan_account.id
       LEFT JOIN ${DatabaseTables.accounts} a ON lr.account_id = a.id
-      WHERE lr.loan_id = ?
+      WHERE lr.loan_id = ? AND $ownerFilter
       ORDER BY lr.payment_date DESC, lr.created_at DESC
     ''';
-    final rows = await db.rawQuery(query, [loanId]);
+    final rows = await db.rawQuery(query, [
+      loanId,
+      userId,
+      userId,
+      userId,
+      userId,
+    ]);
     return rows.map((r) => LoanRepayment.fromMap(r)).toList();
   }
 
-  Future<String?> _resolveCategoryId(DatabaseExecutor executor, String preferredId, String type) async {
+  Future<String?> _resolveCategoryId(
+    DatabaseExecutor executor,
+    String preferredId,
+    String type,
+  ) async {
     final rows = await executor.query(
       DatabaseTables.categories,
       where: 'id = ?',
@@ -339,38 +409,60 @@ class LoanRepository {
   int _toMinorUnits(double amount, String currency) {
     if (!amount.isFinite) throw ArgumentError('Amount must be finite.');
     final digits = _minorDigits(currency);
-    final factor = digits == 0 ? 1 : digits == 3 ? 1000 : 100;
+    final factor = digits == 0
+        ? 1
+        : digits == 3
+        ? 1000
+        : 100;
     return (amount * factor).round();
   }
 
   double _minorToMajor(int amount, String currency) {
     final digits = _minorDigits(currency);
-    final factor = digits == 0 ? 1 : digits == 3 ? 1000 : 100;
+    final factor = digits == 0
+        ? 1
+        : digits == 3
+        ? 1000
+        : 100;
     return amount / factor;
   }
 
   void _validateLoan(Loan loan) {
-    if (loan.borrowerLenderName.trim().isEmpty || loan.borrowerLenderName.trim().length > 200) {
-      throw ArgumentError('Borrower or lender name must contain 1 to 200 characters.');
+    if (loan.borrowerLenderName.trim().isEmpty ||
+        loan.borrowerLenderName.trim().length > 200) {
+      throw ArgumentError(
+        'Borrower or lender name must contain 1 to 200 characters.',
+      );
     }
     if (loan.loanType != 'borrowed' && loan.loanType != 'lent') {
       throw ArgumentError('Loan type must be borrowed or lent.');
     }
-    if (!loan.principal.isFinite || loan.principal <= 0 ||
-        !loan.interestRate.isFinite || loan.interestRate < 0 || loan.interestRate > 999.999999 ||
-        loan.termMonths <= 0 || !loan.emiAmount.isFinite || loan.emiAmount < 0) {
-      throw ArgumentError('Loan principal, interest rate, tenure, or EMI is invalid.');
+    if (!loan.principal.isFinite ||
+        loan.principal <= 0 ||
+        !loan.interestRate.isFinite ||
+        loan.interestRate < 0 ||
+        loan.interestRate > 999.999999 ||
+        loan.termMonths <= 0 ||
+        !loan.emiAmount.isFinite ||
+        loan.emiAmount < 0) {
+      throw ArgumentError(
+        'Loan principal, interest rate, tenure, or EMI is invalid.',
+      );
     }
     if (loan.status != 'active' && loan.status != 'closed') {
       throw ArgumentError('Loan status must be active or closed.');
     }
     if (loan.status == 'closed' && loan.outstandingBalance > 0) {
-      throw ArgumentError('A loan with outstanding principal cannot be closed.');
+      throw ArgumentError(
+        'A loan with outstanding principal cannot be closed.',
+      );
     }
     try {
       final maturityDate = loan.maturityDate;
       if (maturityDate.isBefore(loan.startDate)) {
-        throw ArgumentError('Loan maturity date is outside the supported range.');
+        throw ArgumentError(
+          'Loan maturity date is outside the supported range.',
+        );
       }
     } on RangeError {
       throw ArgumentError('Loan maturity date is outside the supported range.');

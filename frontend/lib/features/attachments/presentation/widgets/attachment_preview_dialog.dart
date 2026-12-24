@@ -11,6 +11,7 @@ import '../../../../core/utils/file_launcher.dart';
 import '../../data/models/attachment.dart';
 import '../../data/repositories/attachment_repository.dart';
 import '../../../../shared/providers/database_provider.dart';
+import '../../../authentication/presentation/providers/auth_provider.dart';
 
 class AttachmentPreviewDialog extends ConsumerStatefulWidget {
   final List<AttachmentModel> attachments;
@@ -109,9 +110,14 @@ class _AttachmentPreviewDialogState
     String? textContent;
     String? loadError;
     try {
-      sha = await repo.getSha256Checksum(att);
+      final ownerId = ref.read(authProvider).user?.id;
+      if (ownerId == null || ownerId.isEmpty) {
+        throw StateError('Sign in before viewing attachment details.');
+      }
+      sha = await repo.getSha256Checksum(att, ownerId: ownerId);
       if (att.isText) {
-        final bytes = att.fileData ??
+        final bytes =
+            att.fileData ??
             (kIsWeb
                 ? throw FileSystemException(
                     'Attachment file is unavailable.',
@@ -198,7 +204,8 @@ class _AttachmentPreviewDialogState
   Future<void> _downloadOrExport() async {
     final att = _currentAttachment;
     try {
-      final bytes = att.fileData ??
+      final bytes =
+          att.fileData ??
           (kIsWeb
               ? throw FileSystemException(
                   'Attachment file is unavailable.',
@@ -849,11 +856,7 @@ class _AttachmentPreviewDialogState
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(
-            Icons.broken_image_rounded,
-            size: 60,
-            color: Colors.grey,
-          ),
+          const Icon(Icons.broken_image_rounded, size: 60, color: Colors.grey),
           const SizedBox(height: 12),
           const Text('Unable to render this image.'),
         ],

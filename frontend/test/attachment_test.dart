@@ -13,6 +13,8 @@ import 'package:personal_finance/features/transactions/data/repositories/transac
 import 'package:personal_finance/features/settings/data/repositories/settings_repository.dart';
 import 'package:path/path.dart' as p;
 
+const testOwnerId = 'usr_demo_primary';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late AppDatabase testDb;
@@ -158,6 +160,7 @@ void main() {
         // 3. Save attachment
         final savedAtt = await attachmentRepo.copyAndSaveAttachment(
           transactionId: 'tx_with_att',
+          ownerId: testOwnerId,
           sourcePath: sourceFile.path,
           fileName: 'receipt_jan.png',
         );
@@ -180,6 +183,7 @@ void main() {
         // 4. Query attachments by transaction
         final attList = await attachmentRepo.getAttachmentsByTransaction(
           'tx_with_att',
+          ownerId: testOwnerId,
         );
         expect(attList.length, 1);
         expect(attList.first.id, savedAtt.id);
@@ -196,7 +200,10 @@ void main() {
         expect(fetchedTx!.attachmentCount, 1);
 
         // 6. Test SHA-256 Checksum calculation
-        final sha = await attachmentRepo.getSha256Checksum(savedAtt);
+        final sha = await attachmentRepo.getSha256Checksum(
+          savedAtt,
+          ownerId: testOwnerId,
+        );
         expect(sha, isNotNull);
         expect(sha!.length, 64); // SHA-256 hex string length
 
@@ -204,15 +211,20 @@ void main() {
         final exportTarget = '${tempStorageDir.path}/exported_receipt.png';
         final exportSuccess = await attachmentRepo.exportAttachment(
           attachment: savedAtt,
+          ownerId: testOwnerId,
           destinationPath: exportTarget,
         );
         expect(exportSuccess, isTrue);
         expect(await File(exportTarget).exists(), isTrue);
 
         // 8. Test deleting single attachment
-        await attachmentRepo.deleteAttachment(savedAtt.id);
+        await attachmentRepo.deleteAttachment(
+          savedAtt.id,
+          ownerId: testOwnerId,
+        );
         final remaining = await attachmentRepo.getAttachmentsByTransaction(
           'tx_with_att',
+          ownerId: testOwnerId,
         );
         expect(remaining.isEmpty, isTrue);
         expect(await File(savedAtt.filePath).exists(), isFalse);
@@ -239,13 +251,17 @@ void main() {
         final bytes = Uint8List.fromList('receipt bytes'.codeUnits);
         final saved = await attachmentRepo.saveAttachmentBytes(
           transactionId: 'tx_byte_attachment',
+          ownerId: testOwnerId,
           fileName: 'receipt.txt',
           bytes: bytes,
         );
 
         expect(saved.fileData, orderedEquals(bytes));
         expect(saved.filePath, 'web:${saved.id}');
-        expect(await attachmentRepo.getSha256Checksum(saved), isNotNull);
+        expect(
+          await attachmentRepo.getSha256Checksum(saved, ownerId: testOwnerId),
+          isNotNull,
+        );
         final stored = await (await testDb.database).query(
           DatabaseTables.attachments,
           columns: ['file_data'],
@@ -254,8 +270,93 @@ void main() {
         );
         expect(stored.single['file_data'], orderedEquals(bytes));
 
-        await attachmentRepo.deleteAttachment(saved.id);
-        expect(await attachmentRepo.getAttachmentById(saved.id), isNull);
+        await attachmentRepo.deleteAttachment(saved.id, ownerId: testOwnerId);
+        expect(
+          await attachmentRepo.getAttachmentById(
+            saved.id,
+            ownerId: testOwnerId,
+          ),
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'Attachment reads, writes, and deletes stay within the owner',
+      () async {
+        final db = await testDb.database;
+        final now = DateTime.now().toIso8601String();
+        await db.insert('users', {
+          'id': 'other-attachment-owner',
+          'email': 'other-attachment-owner@example.test',
+          'username': 'other-attachment-owner',
+          'full_name': 'Other Owner',
+          'password_hash': 'test-hash',
+          'salt': 'test-salt',
+          'created_at': now,
+          'updated_at': now,
+        });
+        await accountRepo.createAccount(
+          const Account(
+            id: 'acc_other_attachment_owner',
+            userId: 'other-attachment-owner',
+            accountToken: 'other-attachment-account-token',
+            name: 'Other Owner Account',
+            type: 'checking',
+            openingBalance: 1000,
+            currentBalance: 1000,
+          ),
+        );
+        await txRepo.createTransaction(
+          TransactionModel(
+            id: 'tx_other_attachment_owner',
+            sourceAccountId: 'acc_other_attachment_owner',
+            type: 'expense',
+            amount: 25,
+            date: DateTime.now(),
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+
+        final foreignAttachment = await attachmentRepo.saveAttachmentBytes(
+          transactionId: 'tx_other_attachment_owner',
+          ownerId: 'other-attachment-owner',
+          fileName: 'private_receipt.txt',
+          bytes: Uint8List.fromList('private data'.codeUnits),
+        );
+
+        expect(
+          await attachmentRepo.getAllAttachments(ownerId: testOwnerId),
+          isEmpty,
+        );
+        expect(
+          await attachmentRepo.getAttachmentById(
+            foreignAttachment.id,
+            ownerId: testOwnerId,
+          ),
+          isNull,
+        );
+        await attachmentRepo.deleteAttachment(
+          foreignAttachment.id,
+          ownerId: testOwnerId,
+        );
+        expect(
+          await attachmentRepo.getAttachmentById(
+            foreignAttachment.id,
+            ownerId: 'other-attachment-owner',
+          ),
+          isNotNull,
+        );
+        await expectLater(
+          attachmentRepo.saveAttachmentBytes(
+            transactionId: 'tx_other_attachment_owner',
+            ownerId: testOwnerId,
+            fileName: 'unauthorized.txt',
+            bytes: Uint8List.fromList('not allowed'.codeUnits),
+          ),
+          throwsStateError,
+        );
       },
     );
 
@@ -280,22 +381,26 @@ void main() {
 
       await attachmentRepo.copyAndSaveAttachment(
         transactionId: 'tx_multi_att',
+        ownerId: testOwnerId,
         sourcePath: f1.path,
         fileName: 'contract.pdf',
       );
       await attachmentRepo.copyAndSaveAttachment(
         transactionId: 'tx_multi_att',
+        ownerId: testOwnerId,
         sourcePath: f2.path,
         fileName: 'bill.jpg',
       );
       await attachmentRepo.copyAndSaveAttachment(
         transactionId: 'tx_multi_att',
+        ownerId: testOwnerId,
         sourcePath: f3.path,
         fileName: 'memo.txt',
       );
 
       final list = await attachmentRepo.getAttachmentsByTransaction(
         'tx_multi_att',
+        ownerId: testOwnerId,
       );
       expect(list.length, 3);
       expect(list.any((a) => a.isPdf), isTrue);
@@ -306,9 +411,13 @@ void main() {
       expect(fetched!.attachmentCount, 3);
 
       // Clean up all for transaction
-      await attachmentRepo.deleteAllForTransaction('tx_multi_att');
+      await attachmentRepo.deleteAllForTransaction(
+        'tx_multi_att',
+        ownerId: testOwnerId,
+      );
       final afterDelete = await attachmentRepo.getAttachmentsByTransaction(
         'tx_multi_att',
+        ownerId: testOwnerId,
       );
       expect(afterDelete.isEmpty, isTrue);
     });
@@ -330,12 +439,14 @@ void main() {
 
       final a1 = await attachmentRepo.copyAndSaveAttachment(
         transactionId: 'tx_collision',
+        ownerId: testOwnerId,
         sourcePath: f1.path,
         fileName: 'receipt.png',
       );
 
       final a2 = await attachmentRepo.copyAndSaveAttachment(
         transactionId: 'tx_collision',
+        ownerId: testOwnerId,
         sourcePath: f1.path,
         fileName: 'receipt.png',
       );
@@ -346,11 +457,15 @@ void main() {
 
       final list = await attachmentRepo.getAttachmentsByTransaction(
         'tx_collision',
+        ownerId: testOwnerId,
       );
       expect(list.length, 2);
 
       // Test getAttachmentById
-      final fetchedA1 = await attachmentRepo.getAttachmentById(a1.id);
+      final fetchedA1 = await attachmentRepo.getAttachmentById(
+        a1.id,
+        ownerId: testOwnerId,
+      );
       expect(fetchedA1, isNotNull);
       expect(fetchedA1!.id, a1.id);
       expect(fetchedA1.fileName, a1.fileName);
@@ -386,6 +501,7 @@ void main() {
         await expectLater(
           attachmentRepo.copyAndSaveAttachment(
             transactionId: 'tx_invalid_attachment',
+            ownerId: testOwnerId,
             sourcePath: '${tempStorageDir.path}/missing.png',
             fileName: 'missing.png',
           ),
@@ -394,6 +510,7 @@ void main() {
         await expectLater(
           attachmentRepo.copyAndSaveAttachment(
             transactionId: 'tx_invalid_attachment',
+            ownerId: testOwnerId,
             sourcePath: emptyFile.path,
             fileName: 'empty.png',
           ),
@@ -402,6 +519,7 @@ void main() {
         await expectLater(
           attachmentRepo.copyAndSaveAttachment(
             transactionId: 'tx_invalid_attachment',
+            ownerId: testOwnerId,
             sourcePath: unsupportedFile.path,
             fileName: 'attachment.exe',
           ),
@@ -410,6 +528,7 @@ void main() {
         await expectLater(
           attachmentRepo.copyAndSaveAttachment(
             transactionId: 'tx_invalid_attachment',
+            ownerId: testOwnerId,
             sourcePath: oversizedFile.path,
             fileName: 'oversized.pdf',
           ),
@@ -419,6 +538,7 @@ void main() {
         expect(
           await attachmentRepo.getAttachmentsByTransaction(
             'tx_invalid_attachment',
+            ownerId: testOwnerId,
           ),
           isEmpty,
         );
@@ -442,6 +562,7 @@ void main() {
         final bytes = Uint8List.fromList('backup receipt'.codeUnits);
         final attachment = await attachmentRepo.saveAttachmentBytes(
           transactionId: 'tx_attachment_backup',
+          ownerId: testOwnerId,
           fileName: 'receipt.txt',
           bytes: bytes,
         );
@@ -458,7 +579,10 @@ void main() {
         );
 
         await settings.importBackupJson(backup);
-        final restored = await attachmentRepo.getAttachmentById(attachment.id);
+        final restored = await attachmentRepo.getAttachmentById(
+          attachment.id,
+          ownerId: testOwnerId,
+        );
         expect(restored, isNotNull);
         expect(
           await File(restored!.filePath).readAsBytes(),
@@ -498,11 +622,17 @@ void main() {
             externalAttachment.toMap(),
           );
 
-          await attachmentRepo.deleteAttachment(externalAttachment.id);
+          await attachmentRepo.deleteAttachment(
+            externalAttachment.id,
+            ownerId: testOwnerId,
+          );
 
           expect(await externalFile.exists(), isTrue);
           expect(
-            await attachmentRepo.getAttachmentById(externalAttachment.id),
+            await attachmentRepo.getAttachmentById(
+              externalAttachment.id,
+              ownerId: testOwnerId,
+            ),
             isNull,
           );
         } finally {

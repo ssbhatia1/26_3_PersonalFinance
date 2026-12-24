@@ -29,7 +29,9 @@ final financialCalendarEventsProvider =
       final loanRepository = ref.watch(loanRepositoryProvider);
       final loans = await loanRepository.getAllLoans(userId: ownerId);
       final repaymentLists = await Future.wait(
-        loans.map((loan) => loanRepository.getLoanRepayments(loan.id)),
+        loans.map(
+          (loan) => loanRepository.getLoanRepayments(loan.id, userId: ownerId),
+        ),
       );
       final repayments = repaymentLists
           .expand<LoanRepayment>((items) => items)

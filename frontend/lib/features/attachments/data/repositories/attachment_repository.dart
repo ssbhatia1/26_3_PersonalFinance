@@ -39,7 +39,9 @@ class AttachmentRepository {
   /// Returns the root attachments directory inside app storage
   Future<Directory> getAttachmentsDirectory() async {
     if (kIsWeb) {
-      throw UnsupportedError('Web attachments are stored in the local database.');
+      throw UnsupportedError(
+        'Web attachments are stored in the local database.',
+      );
     }
     if (_customStorageDir != null) {
       if (!await _customStorageDir.exists()) {
@@ -59,13 +61,14 @@ class AttachmentRepository {
 
   /// Get all attachments for a specific transaction
   Future<List<AttachmentModel>> getAttachmentsByTransaction(
-    String transactionId,
-  ) async {
+    String transactionId, {
+    required String ownerId,
+  }) async {
     final db = await _dbManager.database;
     final rows = await db.query(
       DatabaseTables.attachments,
-      where: 'transaction_id = ?',
-      whereArgs: [transactionId],
+      where: 'transaction_id = ? AND ${_ownerWhere('attachments')}',
+      whereArgs: [transactionId, ..._ownerArgs(ownerId)],
       orderBy: 'uploaded_at ASC',
     );
 
@@ -81,10 +84,14 @@ class AttachmentRepository {
   }
 
   /// Gets all locally stored attachments for the attachment-management screen.
-  Future<List<AttachmentModel>> getAllAttachments() async {
+  Future<List<AttachmentModel>> getAllAttachments({
+    required String ownerId,
+  }) async {
     final db = await _dbManager.database;
     final rows = await db.query(
       DatabaseTables.attachments,
+      where: _ownerWhere('attachments'),
+      whereArgs: _ownerArgs(ownerId),
       orderBy: 'uploaded_at DESC',
     );
     if (kIsWeb) return rows.map(AttachmentModel.fromMap).toList();
@@ -99,12 +106,15 @@ class AttachmentRepository {
   }
 
   /// Get attachment by ID
-  Future<AttachmentModel?> getAttachmentById(String id) async {
+  Future<AttachmentModel?> getAttachmentById(
+    String id, {
+    required String ownerId,
+  }) async {
     final db = await _dbManager.database;
     final rows = await db.query(
       DatabaseTables.attachments,
-      where: 'id = ?',
-      whereArgs: [id],
+      where: 'id = ? AND ${_ownerWhere('attachments')}',
+      whereArgs: [id, ..._ownerArgs(ownerId)],
       limit: 1,
     );
     if (rows.isEmpty) return null;
@@ -118,7 +128,10 @@ class AttachmentRepository {
   }
 
   /// Insert an attachment record into SQLite
-  Future<AttachmentModel> addAttachment(AttachmentModel attachment) async {
+  Future<AttachmentModel> addAttachment(
+    AttachmentModel attachment, {
+    required String ownerId,
+  }) async {
     if ((attachment.transactionId == null ||
             attachment.transactionId!.trim().isEmpty) &&
         (attachment.accountId == null ||
@@ -127,12 +140,18 @@ class AttachmentRepository {
         'An attachment must belong to a transaction or account.',
       );
     }
+    final db = await _dbManager.database;
+    await _verifyAssociationOwnership(
+      db,
+      transactionId: attachment.transactionId,
+      accountId: attachment.accountId,
+      ownerId: ownerId,
+    );
     if (attachment.fileData != null) {
       _validateFileBytes(
         fileName: attachment.fileName,
         bytes: attachment.fileData!,
       );
-      final db = await _dbManager.database;
       final storedAttachment = attachment.copyWith(
         filePath: 'web:${attachment.id}',
         fileSize: attachment.fileData!.length,
@@ -165,7 +184,6 @@ class AttachmentRepository {
     if (size <= 0 || size > maxAttachmentSizeBytes) {
       throw ArgumentError('Managed attachment file size is invalid.');
     }
-    final db = await _dbManager.database;
     final storedAttachment = attachment.copyWith(
       filePath: p.relative(fullPath, from: p.normalize(attachmentsDir.path)),
     );
@@ -202,15 +220,13 @@ class AttachmentRepository {
     }
   }
 
-  void validateFileBytes({
-    required Uint8List bytes,
-    required String fileName,
-  }) {
+  void validateFileBytes({required Uint8List bytes, required String fileName}) {
     _validateFileBytes(fileName: fileName, bytes: bytes);
   }
 
   Future<AttachmentModel> saveAttachmentBytes({
     required String transactionId,
+    required String ownerId,
     required String fileName,
     required Uint8List bytes,
     String? fileType,
@@ -220,16 +236,11 @@ class AttachmentRepository {
       throw ArgumentError('A transaction is required for this attachment.');
     }
     final db = await _dbManager.database;
-    final transactionRows = await db.query(
-      DatabaseTables.transactions,
-      columns: ['id'],
-      where: 'id = ? AND is_deleted = 0',
-      whereArgs: [transactionId],
-      limit: 1,
+    await _verifyAssociationOwnership(
+      db,
+      transactionId: transactionId,
+      ownerId: ownerId,
     );
-    if (transactionRows.isEmpty) {
-      throw StateError('Transaction not found for this attachment.');
-    }
     final cleanFileName = _sanitizeFileName(fileName);
     final detectedType = _detectMimeType(cleanFileName);
     if (fileType != null &&
@@ -247,12 +258,13 @@ class AttachmentRepository {
       uploadedAt: DateTime.now(),
       fileData: bytes,
     );
-    return addAttachment(attachment);
+    return addAttachment(attachment, ownerId: ownerId);
   }
 
   /// Copies an external file into the app's persistent attachments folder and records it in SQLite
   Future<AttachmentModel> copyAndSaveAttachment({
     required String transactionId,
+    required String ownerId,
     String? sourcePath,
     Uint8List? fileBytes,
     required String fileName,
@@ -262,6 +274,7 @@ class AttachmentRepository {
     if (fileBytes != null) {
       return saveAttachmentBytes(
         transactionId: transactionId,
+        ownerId: ownerId,
         fileName: fileName,
         bytes: fileBytes,
         fileType: fileType,
@@ -275,16 +288,11 @@ class AttachmentRepository {
       throw ArgumentError('A transaction is required for this attachment.');
     }
     final db = await _dbManager.database;
-    final transactionRows = await db.query(
-      DatabaseTables.transactions,
-      columns: ['id'],
-      where: 'id = ? AND is_deleted = 0',
-      whereArgs: [transactionId],
-      limit: 1,
+    await _verifyAssociationOwnership(
+      db,
+      transactionId: transactionId,
+      ownerId: ownerId,
     );
-    if (transactionRows.isEmpty) {
-      throw StateError('Transaction not found for this attachment.');
-    }
 
     final sourceFile = File(sourcePath);
     final attachmentsDir = await getAttachmentsDirectory();
@@ -316,7 +324,7 @@ class AttachmentRepository {
     try {
       await sourceFile.copy(temporaryPath);
       await File(temporaryPath).rename(destPath);
-      return await addAttachment(attachment);
+      return await addAttachment(attachment, ownerId: ownerId);
     } catch (_) {
       final temporaryFile = File(temporaryPath);
       if (await temporaryFile.exists()) await temporaryFile.delete();
@@ -327,12 +335,15 @@ class AttachmentRepository {
   }
 
   /// Delete an attachment record and remove the file from storage
-  Future<void> deleteAttachment(String attachmentId) async {
+  Future<void> deleteAttachment(
+    String attachmentId, {
+    required String ownerId,
+  }) async {
     final db = await _dbManager.database;
     final rows = await db.query(
       DatabaseTables.attachments,
-      where: 'id = ?',
-      whereArgs: [attachmentId],
+      where: 'id = ? AND ${_ownerWhere('attachments')}',
+      whereArgs: [attachmentId, ..._ownerArgs(ownerId)],
       limit: 1,
     );
 
@@ -341,8 +352,8 @@ class AttachmentRepository {
     if (kIsWeb || model.fileData != null) {
       await db.delete(
         DatabaseTables.attachments,
-        where: 'id = ?',
-        whereArgs: [attachmentId],
+        where: 'id = ? AND ${_ownerWhere('attachments')}',
+        whereArgs: [attachmentId, ..._ownerArgs(ownerId)],
       );
       return;
     }
@@ -370,8 +381,8 @@ class AttachmentRepository {
     try {
       await db.delete(
         DatabaseTables.attachments,
-        where: 'id = ?',
-        whereArgs: [attachmentId],
+        where: 'id = ? AND ${_ownerWhere('attachments')}',
+        whereArgs: [attachmentId, ..._ownerArgs(ownerId)],
       );
     } catch (_) {
       final tombstone = tombstonePath == null ? null : File(tombstonePath);
@@ -387,28 +398,42 @@ class AttachmentRepository {
   }
 
   /// Delete all attachments and files for a transaction
-  Future<void> deleteAllForTransaction(String transactionId) async {
-    final attachments = await getAttachmentsByTransaction(transactionId);
+  Future<void> deleteAllForTransaction(
+    String transactionId, {
+    required String ownerId,
+  }) async {
+    final attachments = await getAttachmentsByTransaction(
+      transactionId,
+      ownerId: ownerId,
+    );
     for (final attachment in attachments) {
-      await deleteAttachment(attachment.id);
+      await deleteAttachment(attachment.id, ownerId: ownerId);
     }
   }
 
   /// Exports an attachment by copying it to the given destination path
   Future<bool> exportAttachment({
     required AttachmentModel attachment,
+    required String ownerId,
     required String destinationPath,
   }) async {
-    if (kIsWeb || attachment.fileData != null) {
+    final ownedAttachment = await getAttachmentById(
+      attachment.id,
+      ownerId: ownerId,
+    );
+    if (ownedAttachment == null) {
+      throw StateError('Attachment not found for this user.');
+    }
+    if (kIsWeb || ownedAttachment.fileData != null) {
       throw UnsupportedError(
         'Use the attachment preview to download this attachment.',
       );
     }
-    final source = File(attachment.filePath);
+    final source = File(ownedAttachment.filePath);
     if (!await source.exists()) {
       throw FileSystemException(
         'Attachment file was not found.',
-        attachment.filePath,
+        ownedAttachment.filePath,
       );
     }
     final destination = File(destinationPath);
@@ -433,24 +458,34 @@ class AttachmentRepository {
   }
 
   /// Computes the SHA-256 checksum of an attachment file
-  Future<String?> getSha256Checksum(AttachmentModel attachment) async {
-    if (attachment.fileData != null) {
-      if (attachment.fileData!.length > maxAttachmentSizeBytes) {
+  Future<String?> getSha256Checksum(
+    AttachmentModel attachment, {
+    required String ownerId,
+  }) async {
+    final ownedAttachment = await getAttachmentById(
+      attachment.id,
+      ownerId: ownerId,
+    );
+    if (ownedAttachment == null) {
+      throw StateError('Attachment not found for this user.');
+    }
+    if (ownedAttachment.fileData != null) {
+      if (ownedAttachment.fileData!.length > maxAttachmentSizeBytes) {
         throw ArgumentError('Attachment is too large to checksum safely.');
       }
-      return sha256.convert(attachment.fileData!).toString();
+      return sha256.convert(ownedAttachment.fileData!).toString();
     }
     if (kIsWeb) {
       throw FileSystemException(
         'Attachment file is unavailable.',
-        attachment.filePath,
+        ownedAttachment.filePath,
       );
     }
-    final file = File(attachment.filePath);
+    final file = File(ownedAttachment.filePath);
     if (!await file.exists()) {
       throw FileSystemException(
         'Attachment file was not found.',
-        attachment.filePath,
+        ownedAttachment.filePath,
       );
     }
     final size = await file.length();
@@ -458,6 +493,83 @@ class AttachmentRepository {
       throw ArgumentError('Attachment is too large to checksum safely.');
     }
     return sha256.convert(await file.readAsBytes()).toString();
+  }
+
+  String _ownerWhere(String attachmentAlias) {
+    final transactionOwner = _accountOwnerWhere('transaction_account');
+    final directAccountOwner = _accountOwnerWhere('direct_account');
+    return '''
+      ($attachmentAlias.transaction_id IS NULL OR EXISTS (
+        SELECT 1
+        FROM ${DatabaseTables.transactions} owned_transaction
+        INNER JOIN ${DatabaseTables.accounts} transaction_account
+          ON transaction_account.id = owned_transaction.source_account_id
+        WHERE owned_transaction.id = $attachmentAlias.transaction_id
+          AND owned_transaction.is_deleted = 0
+          AND $transactionOwner
+      ))
+      AND ($attachmentAlias.account_id IS NULL OR EXISTS (
+        SELECT 1
+        FROM ${DatabaseTables.accounts} direct_account
+        WHERE direct_account.id = $attachmentAlias.account_id
+          AND $directAccountOwner
+      ))
+      AND ($attachmentAlias.transaction_id IS NOT NULL OR $attachmentAlias.account_id IS NOT NULL)
+    ''';
+  }
+
+  String _accountOwnerWhere(String accountAlias) =>
+      '($accountAlias.user_id = ? OR ($accountAlias.user_id IS NULL AND ? = \'usr_demo_primary\'))';
+
+  Future<void> _verifyAssociationOwnership(
+    DatabaseExecutor db, {
+    String? transactionId,
+    String? accountId,
+    required String ownerId,
+  }) async {
+    if (ownerId.trim().isEmpty) {
+      throw ArgumentError('An attachment owner is required.');
+    }
+    final ownerWhere = ownerId == 'usr_demo_primary'
+        ? '(user_id = ? OR user_id IS NULL)'
+        : 'user_id = ?';
+    if (transactionId != null && transactionId.trim().isNotEmpty) {
+      final rows = await db.rawQuery(
+        '''
+        SELECT owned_transaction.id
+        FROM ${DatabaseTables.transactions} owned_transaction
+        INNER JOIN ${DatabaseTables.accounts} owned_account
+          ON owned_account.id = owned_transaction.source_account_id
+        WHERE owned_transaction.id = ?
+          AND owned_transaction.is_deleted = 0
+          AND $ownerWhere
+        LIMIT 1
+        ''',
+        [transactionId, ownerId],
+      );
+      if (rows.isEmpty) {
+        throw StateError('Transaction not found for this user.');
+      }
+    }
+    if (accountId != null && accountId.trim().isNotEmpty) {
+      final rows = await db.query(
+        DatabaseTables.accounts,
+        columns: ['id'],
+        where: 'id = ? AND $ownerWhere',
+        whereArgs: [accountId, ownerId],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw StateError('Account not found for this user.');
+      }
+    }
+  }
+
+  List<String> _ownerArgs(String ownerId) {
+    if (ownerId.trim().isEmpty) {
+      throw ArgumentError('An attachment owner is required.');
+    }
+    return [ownerId, ownerId, ownerId, ownerId];
   }
 
   void _validateFileBytes({
