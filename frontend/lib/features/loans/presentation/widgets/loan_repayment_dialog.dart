@@ -100,8 +100,14 @@ class _LoanRepaymentDialogState extends ConsumerState<LoanRepaymentDialog> {
   Widget build(BuildContext context) {
     final accounts = ref.watch(accountProvider).accounts;
     final settings = ref.watch(settingsProvider);
-    final curr = settings.currency;
     final loan = widget.loan;
+    var curr = settings.currency;
+    for (final account in accounts) {
+      if (account.id == loan.accountId) {
+        curr = account.currency;
+        break;
+      }
+    }
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final totalPayment = double.tryParse(_amountController.text.trim()) ?? 0.0;

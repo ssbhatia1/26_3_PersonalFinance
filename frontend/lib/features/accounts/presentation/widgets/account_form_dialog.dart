@@ -4,7 +4,9 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/services/crypto_utils.dart';
+import '../../../../core/utils/currency_metrics.dart';
 import '../../data/models/account.dart';
+import '../../data/models/account_validation.dart';
 import '../providers/account_provider.dart';
 
 class AccountFormDialog extends ConsumerStatefulWidget {
@@ -35,66 +37,56 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
   DateTime _openedDate = DateTime.now();
   bool _isSaving = false;
 
-  final List<String> _accountTypes = [
-    'Bank Account',
-    'Savings Account',
-    'Current Account',
-    'Salary Account',
-    'Cash',
-    'Credit Card',
-    'Debit Card',
-    'UPI / Digital Wallet',
-    'Fixed Deposit',
-    'Recurring Deposit',
-    'Investment Account',
-    'Loan Account',
-    'Money Lent',
-    'Money Borrowed',
-    'Other',
-  ];
-
-  final List<String> _currencies = [
-    'INR',
-    'USD',
-    'EUR',
-    'GBP',
-    'AED',
-    'CAD',
-    'AUD',
-    'JPY',
-    'SGD',
-    'CHF',
-  ];
+  late final List<String> _accountTypes;
+  late final List<String> _currencies;
 
   @override
   void initState() {
     super.initState();
+    _accountTypes = AccountValidation.displayAccountTypes;
     final acc = widget.accountToEdit;
+
+    final baseCurrencies = List<String>.from(AccountValidation.commonCurrencies);
+    if (acc != null &&
+        acc.currency.trim().isNotEmpty &&
+        !baseCurrencies.contains(acc.currency.trim().toUpperCase())) {
+      baseCurrencies.add(acc.currency.trim().toUpperCase());
+    }
+    _currencies = baseCurrencies;
+
+    if (acc != null && acc.currency.trim().isNotEmpty) {
+      _selectedCurrency = acc.currency.trim().toUpperCase();
+    }
+    final digits = AccountValidation.decimalDigitsForCurrency(_selectedCurrency);
+
     _nameController = TextEditingController(text: acc?.name ?? '');
     _institutionController = TextEditingController(text: acc?.institution ?? '');
     _referenceController = TextEditingController(text: acc?.maskedReference ?? '');
     _currentBalanceController = TextEditingController(
-      text: acc != null ? acc.currentBalance.toStringAsFixed(2) : '0.0',
+      text: acc != null ? acc.currentBalance.toStringAsFixed(digits) : (digits == 0 ? '0' : '0.00'),
     );
     _openingBalanceController = TextEditingController(
-      text: acc != null ? acc.openingBalance.toStringAsFixed(2) : '0.0',
+      text: acc != null ? acc.openingBalance.toStringAsFixed(digits) : (digits == 0 ? '0' : '0.00'),
     );
     _limitController = TextEditingController(
-      text: acc != null ? acc.creditLimit.toStringAsFixed(2) : '0.0',
+      text: acc != null ? acc.creditLimit.toStringAsFixed(digits) : (digits == 0 ? '0' : '0.00'),
     );
     _interestController = TextEditingController(
-      text: acc != null ? acc.interestRate.toStringAsFixed(2) : '0.0',
+      text: acc != null ? acc.interestRate.toStringAsFixed(2) : '0.00',
     );
     _notesController = TextEditingController(text: acc?.notes ?? '');
 
-    if (acc != null && _accountTypes.contains(acc.type)) {
-      _selectedType = acc.type;
-    }
-    if (acc != null && ['active', 'inactive', 'closed', 'frozen'].contains(acc.status.toLowerCase())) {
-      _selectedStatus = acc.status.toLowerCase();
-    }
-    if (acc != null && acc.currency.isNotEmpty) {
-      _selectedCurrency = acc.currency;
+    if (acc != null) {
+      try {
+        _selectedType = AccountValidation.canonicalizeType(acc.type);
+      } catch (_) {
+        _selectedType = _accountTypes.first;
+      }
+      try {
+        _selectedStatus = AccountValidation.normalizeStatus(acc.status);
+      } catch (_) {
+        _selectedStatus = 'active';
+      }
     }
     if (acc?.openedAt != null) {
       _openedDate = acc!.openedAt!;
@@ -132,32 +124,87 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
     setState(() => _isSaving = true);
 
     try {
-      final name = _nameController.text.trim();
-      final institution = _institutionController.text.trim();
-      final reference = _referenceController.text.trim();
-      final currentBal = double.tryParse(_currentBalanceController.text.trim()) ?? 0.0;
-      final openingBal = double.tryParse(_openingBalanceController.text.trim()) ?? 0.0;
-      final limit = double.tryParse(_limitController.text.trim()) ?? 0.0;
-      final interest = double.tryParse(_interestController.text.trim()) ?? 0.0;
+      final name = AccountValidation.validateName(_nameController.text);
+      final institution = AccountValidation.validateOptionalText(
+        _institutionController.text,
+        AccountValidation.maxInstitutionLength,
+        'Institution',
+      );
+      final reference = AccountValidation.validateOptionalText(
+        _referenceController.text,
+        AccountValidation.maxReferenceLength,
+        'Account / card reference',
+      );
+      final currency = AccountValidation.validateCurrencyCode(_selectedCurrency);
+      final openingBal = AccountValidation.parseFinancialAmount(
+        _openingBalanceController.text,
+        currency,
+      );
+      if (openingBal == null) {
+        throw const AccountValidationException(
+          'Opening balance must be a valid financial amount.',
+        );
+      }
+
+      final currentBal = widget.accountToEdit != null
+          ? AccountValidation.parseFinancialAmount(
+              _currentBalanceController.text,
+              currency,
+            )
+          : openingBal;
+      if (currentBal == null) {
+        throw const AccountValidationException(
+          'Current balance must be a valid financial amount.',
+        );
+      }
+
+      final isCredit = _selectedType == 'Credit Card';
+      final limit = isCredit
+          ? AccountValidation.parseFinancialAmount(_limitController.text, currency)
+          : 0.0;
+      if (limit == null || limit < 0) {
+        throw const AccountValidationException(
+          'Credit limit must be a non-negative amount.',
+        );
+      }
+
+      final interestRaw = double.tryParse(_interestController.text.trim());
+      if (interestRaw == null) {
+        throw const AccountValidationException(
+          'Interest rate must be a valid number.',
+        );
+      }
+      final interest = AccountValidation.validateInterestRate(interestRaw);
       final notes = _notesController.text.trim();
 
-      final tokenRes = reference.isNotEmpty ? CryptoUtils.tokenizeSensitiveReference(reference) : null;
-      final effectiveMaskedRef = tokenRes?['maskedDisplay'] ?? (reference.isNotEmpty ? reference : null);
+      final tokenRes = reference != null
+          ? CryptoUtils.tokenizeSensitiveReference(reference)
+          : null;
+      final effectiveMaskedRef = tokenRes?['maskedDisplay'] ?? reference;
 
       if (widget.accountToEdit != null) {
         final oldAcc = widget.accountToEdit!;
-        final balanceChanged = (currentBal - oldAcc.currentBalance).abs() > 0.001;
-        final assignedToken = oldAcc.accountToken ?? tokenRes?['surrogateToken'] ?? oldAcc.token;
+        final minorBefore = AccountValidation.toMinorUnits(
+          oldAcc.currentBalance,
+          oldAcc.currency,
+        );
+        final minorAfter = AccountValidation.toMinorUnits(
+          currentBal,
+          oldAcc.currency,
+        );
+        final balanceChanged = minorAfter != minorBefore;
+        final assignedToken =
+            oldAcc.accountToken ?? tokenRes?['surrogateToken'] ?? oldAcc.token;
 
         final updated = oldAcc.copyWith(
           name: name,
           type: _selectedType,
           accountToken: assignedToken,
-          institution: institution.isNotEmpty ? institution : null,
+          institution: institution,
           maskedReference: effectiveMaskedRef,
-          openingBalance: openingBal,
+          openingBalance: oldAcc.openingBalance,
           currentBalance: oldAcc.currentBalance,
-          currency: _selectedCurrency,
+          currency: oldAcc.currency,
           status: _selectedStatus,
           creditLimit: limit,
           interestRate: interest,
@@ -168,6 +215,11 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
         await ref.read(accountProvider.notifier).updateAccount(updated);
 
         if (balanceChanged) {
+          if (_selectedStatus != 'active') {
+            throw const AccountValidationException(
+              'Balance adjustments require an active account.',
+            );
+          }
           await ref.read(accountProvider.notifier).adjustAccountBalance(
             accountId: oldAcc.id,
             newBalance: currentBal,
@@ -175,18 +227,19 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
           );
         }
       } else {
-        final assignedToken = tokenRes?['surrogateToken'] ?? CryptoUtils.generateAccountToken();
+        final assignedToken =
+            tokenRes?['surrogateToken'] ?? CryptoUtils.generateAccountToken();
 
         final newAcc = Account(
           id: _uuid.v4(),
           accountToken: assignedToken,
           name: name,
           type: _selectedType,
-          institution: institution.isNotEmpty ? institution : null,
+          institution: institution,
           maskedReference: effectiveMaskedRef,
           openingBalance: openingBal,
           currentBalance: openingBal,
-          currency: _selectedCurrency,
+          currency: currency,
           status: _selectedStatus,
           creditLimit: limit,
           interestRate: interest,
@@ -200,7 +253,10 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save account: $e'), backgroundColor: AppColors.error),
+          SnackBar(
+            content: Text('Failed to save account: $e'),
+            backgroundColor: AppColors.error,
+          ),
         );
       }
     } finally {
@@ -213,11 +269,13 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
     final isCredit = _selectedType == 'Credit Card';
     final isEditing = widget.accountToEdit != null;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final symbol = CurrencyMetricsCalculator.symbolForCode(_selectedCurrency, '₹');
+    final maxDecimals = AccountValidation.decimalDigitsForCurrency(_selectedCurrency);
 
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 720),
+        constraints: const BoxConstraints(maxWidth: 540, maxHeight: 740),
         child: Padding(
           padding: const EdgeInsets.all(24.0),
           child: Form(
@@ -236,7 +294,9 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Icon(
-                        isEditing ? Icons.manage_accounts_rounded : Icons.account_balance_wallet_rounded,
+                        isEditing
+                            ? Icons.manage_accounts_rounded
+                            : Icons.account_balance_wallet_rounded,
                         color: AppColors.primary,
                         size: 24,
                       ),
@@ -248,12 +308,15 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                         children: [
                           Text(
                             isEditing ? 'Edit Account Data' : 'Add New Account',
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                           Text(
                             isEditing
-                                ? 'Update account details, ledger balance, and settings'
-                                : 'Configure a new account or financial wallet',
+                                ? 'Update account metadata, lifecycle status, or reconcile balance'
+                                : 'Configure a new local-first account or financial wallet',
                             style: TextStyle(
                               fontSize: 12,
                               color: isDark ? Colors.grey[400] : Colors.grey[600],
@@ -281,12 +344,23 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                         // Account Name
                         TextFormField(
                           controller: _nameController,
+                          maxLength: AccountValidation.maxNameLength,
                           decoration: const InputDecoration(
                             labelText: 'Account Name *',
-                            hintText: 'e.g., Primary Salary, Personal Cash, Axis Credit',
+                            hintText:
+                                'e.g., Primary Salary, Personal Cash, Axis Credit',
                             prefixIcon: Icon(Icons.badge_outlined),
+                            counterText: '',
                           ),
-                          validator: (v) => (v == null || v.trim().isEmpty) ? 'Please enter account name' : null,
+                          validator: (v) {
+                            if (v == null || v.trim().isEmpty) {
+                              return 'Please enter account name';
+                            }
+                            if (v.trim().length > AccountValidation.maxNameLength) {
+                              return 'Name cannot exceed ${AccountValidation.maxNameLength} characters';
+                            }
+                            return null;
+                          },
                         ),
                         const SizedBox(height: 14),
 
@@ -296,15 +370,29 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                             Expanded(
                               flex: 3,
                               child: DropdownButtonFormField<String>(
-                                value: _accountTypes.contains(_selectedType) ? _selectedType : _accountTypes.first,
+                                value: _accountTypes.contains(_selectedType)
+                                    ? _selectedType
+                                    : _accountTypes.first,
                                 isExpanded: true,
                                 decoration: const InputDecoration(
                                   labelText: 'Account Type',
                                   prefixIcon: Icon(Icons.category_outlined),
                                 ),
-                                items: _accountTypes.map((t) => DropdownMenuItem(value: t, child: Text(t, overflow: TextOverflow.ellipsis))).toList(),
+                                items: _accountTypes
+                                    .map(
+                                      (t) => DropdownMenuItem(
+                                        value: t,
+                                        child: Text(
+                                          t,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
                                 onChanged: (v) {
-                                  if (v != null) setState(() => _selectedType = v);
+                                  if (v != null) {
+                                    setState(() => _selectedType = v);
+                                  }
                                 },
                               ),
                             ),
@@ -313,18 +401,38 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                               flex: 2,
                               child: DropdownButtonFormField<String>(
                                 value: _selectedStatus,
+                                isExpanded: true,
                                 decoration: const InputDecoration(
                                   labelText: 'Status',
                                   prefixIcon: Icon(Icons.toggle_on_outlined),
                                 ),
                                 items: const [
-                                  DropdownMenuItem(value: 'active', child: Text('Active')),
-                                  DropdownMenuItem(value: 'inactive', child: Text('Inactive')),
-                                  DropdownMenuItem(value: 'closed', child: Text('Closed')),
-                                  DropdownMenuItem(value: 'frozen', child: Text('Frozen')),
+                                  DropdownMenuItem(
+                                    value: 'active',
+                                    child: Text(
+                                      'Active',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'frozen',
+                                    child: Text(
+                                      'Frozen',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'closed',
+                                    child: Text(
+                                      'Closed / Archived',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
                                 ],
                                 onChanged: (v) {
-                                  if (v != null) setState(() => _selectedStatus = v);
+                                  if (v != null) {
+                                    setState(() => _selectedStatus = v);
+                                  }
                                 },
                               ),
                             ),
@@ -338,10 +446,12 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                             Expanded(
                               child: TextFormField(
                                 controller: _institutionController,
+                                maxLength: AccountValidation.maxInstitutionLength,
                                 decoration: const InputDecoration(
                                   labelText: 'Institution / Bank',
                                   hintText: 'e.g. HDFC, SBI, Chase',
                                   prefixIcon: Icon(Icons.account_balance_outlined),
+                                  counterText: '',
                                 ),
                               ),
                             ),
@@ -349,10 +459,12 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                             Expanded(
                               child: TextFormField(
                                 controller: _referenceController,
+                                maxLength: AccountValidation.maxReferenceLength,
                                 decoration: const InputDecoration(
                                   labelText: 'Acct / Card # (Ref)',
                                   hintText: 'e.g. •••• 4242',
                                   prefixIcon: Icon(Icons.pin_outlined),
+                                  counterText: '',
                                 ),
                               ),
                             ),
@@ -365,45 +477,86 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                           Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                              color: isDark
+                                  ? const Color(0xFF0F172A)
+                                  : const Color(0xFFF8FAFC),
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                                color: isDark
+                                    ? const Color(0xFF334155)
+                                    : const Color(0xFFE2E8F0),
                               ),
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
+                                const Row(
                                   children: [
-                                    const Icon(Icons.account_balance_wallet_outlined, size: 18, color: AppColors.primary),
-                                    const SizedBox(width: 8),
-                                    const Text(
+                                    Icon(
+                                      Icons.account_balance_wallet_outlined,
+                                      size: 18,
+                                      color: AppColors.primary,
+                                    ),
+                                    SizedBox(width: 8),
+                                    Text(
                                       'Account Balance Management',
-                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
+                                      ),
                                     ),
                                   ],
                                 ),
                                 const SizedBox(height: 10),
                                 TextFormField(
                                   controller: _currentBalanceController,
-                                  keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                                  enabled: _selectedStatus == 'active',
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                        signed: true,
+                                      ),
                                   decoration: InputDecoration(
-                                    labelText: isCredit ? 'Current Outstanding (Negative if debt)' : 'Current Ledger Balance',
-                                    hintText: '0.0',
-                                    prefixIcon: const Icon(Icons.currency_rupee_rounded),
-                                    helperText: 'Modifying this updates and reconciles the account balance',
-                                    helperStyle: TextStyle(fontSize: 11, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+                                    labelText: isCredit
+                                        ? 'Current Outstanding (Negative if debt)'
+                                        : 'Current Ledger Balance',
+                                    prefixText: '$symbol ',
+                                    helperText: _selectedStatus == 'active'
+                                        ? 'Modifying this records a tracked balance adjustment'
+                                        : 'Reactivate account before adjusting balance',
+                                    helperStyle: TextStyle(
+                                      fontSize: 11,
+                                      color: isDark
+                                          ? Colors.grey[400]
+                                          : Colors.grey[600],
+                                    ),
                                   ),
+                                  validator: (v) {
+                                    if (v == null || v.trim().isEmpty) {
+                                      return 'Enter current balance';
+                                    }
+                                    if (AccountValidation.parseFinancialAmount(
+                                          v,
+                                          _selectedCurrency,
+                                        ) ==
+                                        null) {
+                                      return 'Enter valid amount (max $maxDecimals decimals)';
+                                    }
+                                    return null;
+                                  },
                                 ),
                                 const SizedBox(height: 10),
                                 TextFormField(
                                   controller: _openingBalanceController,
-                                  keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                                  readOnly: true,
+                                  enabled: false,
                                   decoration: const InputDecoration(
-                                    labelText: 'Initial Opening Balance',
-                                    hintText: '0.0',
-                                    prefixIcon: Icon(Icons.history_toggle_off_rounded),
+                                    labelText: 'Opening Balance (Immutable)',
+                                    prefixIcon: Icon(
+                                      Icons.history_toggle_off_rounded,
+                                    ),
+                                    helperText:
+                                        'Fixed after creation to keep ledger reconciliation accurate',
                                   ),
                                 ),
                               ],
@@ -412,12 +565,33 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                         ] else ...[
                           TextFormField(
                             controller: _openingBalanceController,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                            decoration: InputDecoration(
-                              labelText: isCredit ? 'Initial Outstanding (Negative if debt)' : 'Opening Balance',
-                              hintText: '0.0',
-                              prefixIcon: const Icon(Icons.account_balance_wallet_outlined),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                              signed: true,
                             ),
+                            decoration: InputDecoration(
+                              labelText: isCredit
+                                  ? 'Initial Outstanding (Negative if debt) *'
+                                  : 'Opening Balance *',
+                              prefixText: '$symbol ',
+                              hintText: maxDecimals == 0 ? '0' : '0.00',
+                              prefixIcon: const Icon(
+                                Icons.account_balance_wallet_outlined,
+                              ),
+                            ),
+                            validator: (v) {
+                              if (v == null || v.trim().isEmpty) {
+                                return 'Please enter opening balance';
+                              }
+                              if (AccountValidation.parseFinancialAmount(
+                                    v,
+                                    _selectedCurrency,
+                                  ) ==
+                                  null) {
+                                return 'Enter valid amount (max $maxDecimals decimals for $_selectedCurrency)';
+                              }
+                              return null;
+                            },
                           ),
                         ],
                         const SizedBox(height: 14),
@@ -426,12 +600,29 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                         if (isCredit) ...[
                           TextFormField(
                             controller: _limitController,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: const InputDecoration(
-                              labelText: 'Credit Limit',
-                              hintText: 'e.g. 100000',
-                              prefixIcon: Icon(Icons.credit_score_outlined),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
                             ),
+                            decoration: InputDecoration(
+                              labelText: 'Credit Limit',
+                              prefixText: '$symbol ',
+                              hintText: 'e.g. 100000',
+                              prefixIcon: const Icon(Icons.credit_score_outlined),
+                            ),
+                            validator: (v) {
+                              if (v == null || v.trim().isEmpty) {
+                                return 'Enter credit limit (0 if none)';
+                              }
+                              final parsed =
+                                  AccountValidation.parseFinancialAmount(
+                                    v,
+                                    _selectedCurrency,
+                                  );
+                              if (parsed == null || parsed < 0) {
+                                return 'Credit limit must be a non-negative amount';
+                              }
+                              return null;
+                            },
                           ),
                           const SizedBox(height: 14),
                         ],
@@ -441,27 +632,60 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                           children: [
                             Expanded(
                               child: DropdownButtonFormField<String>(
-                                value: _currencies.contains(_selectedCurrency) ? _selectedCurrency : _currencies.first,
-                                decoration: const InputDecoration(
-                                  labelText: 'Currency',
-                                  prefixIcon: Icon(Icons.currency_exchange_rounded),
+                                value: _currencies.contains(_selectedCurrency)
+                                    ? _selectedCurrency
+                                    : _currencies.first,
+                                isExpanded: true,
+                                decoration: InputDecoration(
+                                  labelText: isEditing
+                                      ? 'Currency (Immutable)'
+                                      : 'Currency *',
+                                  prefixIcon: const Icon(
+                                    Icons.currency_exchange_rounded,
+                                  ),
                                 ),
-                                items: _currencies.map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
-                                onChanged: (v) {
-                                  if (v != null) setState(() => _selectedCurrency = v);
-                                },
+                                items: _currencies
+                                    .map(
+                                      (c) => DropdownMenuItem(
+                                        value: c,
+                                        child: Text(c),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: isEditing
+                                    ? null
+                                    : (v) {
+                                        if (v != null) {
+                                          setState(() => _selectedCurrency = v);
+                                        }
+                                      },
                               ),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
                               child: TextFormField(
                                 controller: _interestController,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
                                 decoration: const InputDecoration(
                                   labelText: 'Interest Rate (%)',
                                   hintText: 'e.g. 3.5',
                                   prefixIcon: Icon(Icons.percent_rounded),
                                 ),
+                                validator: (v) {
+                                  final parsed = double.tryParse(
+                                    (v ?? '').trim(),
+                                  );
+                                  if (parsed == null ||
+                                      !parsed.isFinite ||
+                                      parsed < 0 ||
+                                      parsed > 999.999999) {
+                                    return '0% – 999.999999%';
+                                  }
+                                  return null;
+                                },
                               ),
                             ),
                           ],
@@ -476,7 +700,10 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                             decoration: const InputDecoration(
                               labelText: 'Opening Date',
                               prefixIcon: Icon(Icons.calendar_today_rounded),
-                              suffixIcon: Icon(Icons.edit_calendar_rounded, size: 20),
+                              suffixIcon: Icon(
+                                Icons.edit_calendar_rounded,
+                                size: 20,
+                              ),
                             ),
                             child: Text(
                               DateFormat('dd MMMM yyyy').format(_openedDate),
@@ -517,14 +744,22 @@ class _AccountFormDialogState extends ConsumerState<AccountFormDialog> {
                     ElevatedButton(
                       onPressed: _isSaving ? null : _save,
                       style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                       child: _isSaving
                           ? const SizedBox(
                               width: 18,
                               height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
                             )
                           : Text(isEditing ? 'Save Changes' : 'Create Account'),
                     ),

@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../data/models/budget.dart';
+import '../../data/repositories/budget_repository.dart';
 import '../providers/budget_provider.dart';
 import '../../../categories/presentation/providers/category_provider.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
@@ -144,6 +145,12 @@ class _BudgetFormDialogState extends ConsumerState<BudgetFormDialog> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    if (widget.budgetToEdit?.syncStatus == BudgetSyncStatus.legacyUnresolved) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Review and resolve this legacy budget before editing it.')),
+      );
+      return;
+    }
 
     final limit = double.tryParse(_limitController.text.trim()) ?? 0.0;
     if (limit <= 0) return;
@@ -156,6 +163,10 @@ class _BudgetFormDialogState extends ConsumerState<BudgetFormDialog> {
     }
 
     final customName = _nameController.text.trim();
+    final currencyCode = widget.budgetToEdit?.currencyCode ?? ref.read(settingsProvider).currency;
+    final exponent = BudgetRepository.currencyExponent(currencyCode);
+    final multiplier = List<int>.filled(exponent, 10).fold<int>(1, (value, digit) => value * digit);
+    final limitMinor = (limit * multiplier).round();
 
     if (widget.budgetToEdit != null) {
       final updated = widget.budgetToEdit!.copyWith(
@@ -164,6 +175,8 @@ class _BudgetFormDialogState extends ConsumerState<BudgetFormDialog> {
         scope: _scope,
         periodType: _periodType,
         amountLimit: limit,
+        currencyCode: widget.budgetToEdit!.currencyCode ?? currencyCode,
+        amountLimitMinor: (limit * multiplier).round(),
         startDate: _startDate,
         endDate: _endDate,
         isRecurring: _isRecurring,
@@ -177,6 +190,8 @@ class _BudgetFormDialogState extends ConsumerState<BudgetFormDialog> {
         scope: _scope,
         periodType: _periodType,
         amountLimit: limit,
+        currencyCode: currencyCode,
+        amountLimitMinor: limitMinor,
         startDate: _startDate,
         endDate: _endDate,
         isRecurring: _isRecurring,

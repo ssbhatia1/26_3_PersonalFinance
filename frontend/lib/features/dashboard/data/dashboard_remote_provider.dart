@@ -5,6 +5,14 @@ import '../../../core/sync/backend_sync_client.dart';
 import '../../../shared/providers/database_provider.dart';
 import '../../authentication/presentation/providers/auth_provider.dart';
 
+class DashboardBackendSessionMissing implements Exception {
+  const DashboardBackendSessionMissing();
+}
+
+class DashboardIdentityMismatch implements Exception {
+  const DashboardIdentityMismatch();
+}
+
 class DashboardDateRange {
   final DateTime startDate;
   final DateTime endDate;
@@ -45,16 +53,36 @@ final dashboardRemoteProvider = FutureProvider.family<DashboardRemoteSnapshot, D
     return const DashboardRemoteSnapshot(linked: false);
   }
 
+  final db = await ref.read(appDatabaseProvider).database;
+  final links = await db.query(
+    'sync_account_links',
+    where: 'local_owner_id = ?',
+    whereArgs: [localOwnerId],
+    limit: 1,
+  );
+  if (links.isEmpty) return const DashboardRemoteSnapshot(linked: false);
+  final link = links.single;
+  final remoteOwnerId = link['remote_owner_id'] as String?;
+  if (remoteOwnerId == null || remoteOwnerId.isEmpty) {
+    throw const DashboardIdentityMismatch();
+  }
+
   final storage = ref.read(backendSessionStorageProvider);
   final session = await storage.readSession(localOwnerId);
-  if (session == null || session.localOwnerId != localOwnerId) {
-    return const DashboardRemoteSnapshot(linked: false);
+  if (session == null) throw const DashboardBackendSessionMissing();
+  final linkedBaseUrl = link['backend_base_url'] as String?;
+  if (session.localOwnerId != localOwnerId ||
+      session.remoteOwnerId != remoteOwnerId ||
+      (linkedBaseUrl != null && linkedBaseUrl != session.baseUrl)) {
+    throw const DashboardIdentityMismatch();
   }
 
   final client = BackendSyncClient.forSession(
     initialSession: session,
     sessionStorage: storage,
   );
+  final profile = await client.getMyProfile();
+  if (profile['id'] != remoteOwnerId) throw const DashboardIdentityMismatch();
   final response = await client.dashboardSummary(
     startDate: range.startDate,
     endDate: range.endDate,

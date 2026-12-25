@@ -18,6 +18,15 @@ class DatabaseTables {
   static const String loanRepayments = 'loan_repayments';
   static const String investments = 'investments';
   static const String accountAdjustments = 'account_adjustments';
+  static const String financialNotes = 'financial_notes';
+  static const String taxCategoryTags = 'tax_category_tags';
+  static const String households = 'households';
+  static const String householdMembers = 'household_members';
+  static const String householdAccountShares = 'household_account_shares';
+  static const String automationRules = 'automation_rules';
+  static const String automationRuleExecutions = 'automation_rule_executions';
+  static const String localNotifications = 'local_notifications';
+  static const String supportRequests = 'support_requests';
 
   static const List<String> createTableStatements = [
     '''
@@ -225,6 +234,7 @@ class DatabaseTables {
       file_type TEXT NOT NULL,
       file_size INTEGER NOT NULL DEFAULT 0,
       uploaded_at TEXT NOT NULL,
+      file_data BLOB,
       FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
       FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
     );

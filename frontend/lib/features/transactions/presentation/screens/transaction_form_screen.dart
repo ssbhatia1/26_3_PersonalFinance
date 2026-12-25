@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
@@ -7,9 +8,11 @@ import 'package:uuid/uuid.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../attachments/data/models/attachment.dart';
+import '../../../attachments/data/repositories/attachment_repository.dart';
 import '../../data/models/transaction.dart';
 import '../../../accounts/presentation/providers/account_provider.dart';
 import '../../../attachments/presentation/providers/attachment_provider.dart';
+import '../../../authentication/presentation/providers/auth_provider.dart';
 import '../../../categories/presentation/providers/category_provider.dart';
 import '../../../../shared/providers/database_provider.dart';
 import '../../../../core/utils/date_formatter.dart';
@@ -47,7 +50,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
 
   late final String _transactionId;
   List<AttachmentModel> _attachments = [];
-  final List<PlatformFile> _stagedFiles = [];
+  final Map<String, PlatformFile> _stagedFiles = {};
   final List<String> _removedAttachmentIds = [];
   bool _isLoadingAttachments = false;
 
@@ -105,8 +108,16 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
     if (widget.transactionToEdit == null) return;
     setState(() => _isLoadingAttachments = true);
     try {
+      final ownerId = ref.read(authProvider).user?.id;
+      if (ownerId == null || ownerId.isEmpty) {
+        if (mounted) setState(() => _isLoadingAttachments = false);
+        return;
+      }
       final repo = ref.read(attachmentRepositoryProvider);
-      final atts = await repo.getAttachmentsByTransaction(_transactionId);
+      final atts = await repo.getAttachmentsByTransaction(
+        _transactionId,
+        ownerId: ownerId,
+      );
       if (mounted) {
         setState(() {
           _attachments = List.from(atts);
@@ -124,31 +135,75 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
     try {
       final result = await FilePicker.pickFiles(
         allowMultiple: true,
-        type: FileType.any,
+        type: FileType.custom,
+        allowedExtensions: AttachmentRepository.supportedExtensions.toList(),
       );
 
-      if (result.isNotEmpty) {
-        setState(() {
-          for (final file in result) {
-            if (file.path != null && file.path!.isNotEmpty) {
-              final fileName = file.name;
-              final detectedType = _detectMimeType(fileName);
-              final diskFile = File(file.path!);
-              final size = diskFile.existsSync() ? diskFile.lengthSync() : 0;
-              final newAttachment = AttachmentModel(
-                id: _uuid.v4(),
+      if (result.isEmpty) return;
+      final repository = ref.read(attachmentRepositoryProvider);
+      final acceptedAttachments = <AttachmentModel>[];
+      final acceptedFiles = <String, PlatformFile>{};
+      final rejectedFiles = <String>[];
+      for (final file in result) {
+        try {
+          final path = file.path;
+          final isByteBacked = kIsWeb || path == null || path.isEmpty;
+          if (isByteBacked) {
+            final bytes = await file.readAsBytes();
+            repository.validateFileBytes(bytes: bytes, fileName: file.name);
+            final id = _uuid.v4();
+            acceptedAttachments.add(
+              AttachmentModel(
+                id: id,
                 transactionId: _transactionId,
-                fileName: fileName,
-                filePath: file.path!,
-                fileType: detectedType,
-                fileSize: size,
+                fileName: file.name,
+                filePath: 'staged:$id',
+                fileType: _detectMimeType(file.name),
+                fileSize: bytes.length,
                 uploadedAt: DateTime.now(),
-              );
-              _attachments.add(newAttachment);
-              _stagedFiles.add(file);
-            }
+                fileData: bytes,
+              ),
+            );
+            acceptedFiles[id] = file;
+          } else {
+            await repository.validateSourceFile(
+              sourcePath: path,
+              fileName: file.name,
+            );
+            final id = _uuid.v4();
+            acceptedAttachments.add(
+              AttachmentModel(
+                id: id,
+                transactionId: _transactionId,
+                fileName: file.name,
+                filePath: path,
+                fileType: _detectMimeType(file.name),
+                fileSize: await file.length(),
+                uploadedAt: DateTime.now(),
+              ),
+            );
+            acceptedFiles[id] = file;
           }
+        } catch (error) {
+          rejectedFiles.add('${file.name}: $error');
+        }
+      }
+
+      if (mounted && acceptedFiles.isNotEmpty) {
+        setState(() {
+          _attachments.addAll(acceptedAttachments);
+          _stagedFiles.addAll(acceptedFiles);
         });
+      }
+      if (mounted && rejectedFiles.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Some attachments were rejected: ${rejectedFiles.join('; ')}',
+            ),
+            backgroundColor: AppColors.error,
+          ),
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -178,8 +233,8 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
   void _removeAttachment(AttachmentModel att) {
     setState(() {
       _attachments.removeWhere((a) => a.id == att.id);
-      _stagedFiles.removeWhere((f) => f.path == att.filePath);
-      if (widget.transactionToEdit != null && !_stagedFiles.any((f) => f.path == att.filePath)) {
+      final wasStaged = _stagedFiles.remove(att.id) != null;
+      if (widget.transactionToEdit != null && !wasStaged) {
         _removedAttachmentIds.add(att.id);
       }
     });
@@ -211,6 +266,10 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
         return 'application/msword';
       case '.docx':
         return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      case '.xls':
+        return 'application/vnd.ms-excel';
+      case '.xlsx':
+        return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
       default:
         return 'application/octet-stream';
     }
@@ -320,6 +379,62 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
             ? _selectedCategoryId
             : (categories.isNotEmpty ? categories.first.id : null));
 
+    final attRepo = ref.read(attachmentRepositoryProvider);
+    final stagedAttachments = _attachments
+        .where((attachment) => _stagedFiles.containsKey(attachment.id))
+        .toList();
+    final attachmentOwnerId = ref.read(authProvider).user?.id;
+    if ((_removedAttachmentIds.isNotEmpty || stagedAttachments.isNotEmpty) &&
+        (attachmentOwnerId == null || attachmentOwnerId.isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sign in before managing transaction attachments.'),
+        ),
+      );
+      return;
+    }
+    if (_isScheduledPayment && !isEditing && stagedAttachments.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Attachments can be added after a scheduled payment is recorded.',
+          ),
+        ),
+      );
+      return;
+    }
+    try {
+      for (final attachment in stagedAttachments) {
+        final staged = _stagedFiles[attachment.id]!;
+        if (attachment.fileData != null) {
+          attRepo.validateFileBytes(
+            bytes: attachment.fileData!,
+            fileName: attachment.fileName,
+          );
+        } else if (staged.path != null && staged.path!.isNotEmpty) {
+          await attRepo.validateSourceFile(
+            sourcePath: staged.path!,
+            fileName: staged.name,
+          );
+        } else {
+          attRepo.validateFileBytes(
+            bytes: await staged.readAsBytes(),
+            fileName: staged.name,
+          );
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('An attachment is no longer available: $error'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+      return;
+    }
+
     if (_isScheduledPayment && !isEditing) {
       final title = _descriptionController.text.trim().isNotEmpty
           ? _descriptionController.text.trim()
@@ -357,58 +472,78 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
       return;
     }
 
-    if (isEditing) {
-      final updated = widget.transactionToEdit!.copyWith(
-        sourceAccountId: finalSourceId,
-        destinationAccountId: finalDestId,
-        type: type,
-        categoryId: finalCategoryId,
-        amount: amount,
-        date: _selectedDate,
-        description: _descriptionController.text.trim(),
-        payeePayer: _payeeController.text.trim(),
-        notes: _notesController.text.trim(),
-        updatedAt: now,
-      );
-      await ref.read(transactionProvider.notifier).updateTransaction(updated);
-    } else {
-      final newTx = TransactionModel(
-        id: _transactionId,
-        sourceAccountId: finalSourceId,
-        destinationAccountId: finalDestId,
-        type: type,
-        categoryId: finalCategoryId,
-        amount: amount,
-        date: _selectedDate,
-        description: _descriptionController.text.trim(),
-        payeePayer: _payeeController.text.trim(),
-        notes: _notesController.text.trim(),
-        createdAt: now,
-        updatedAt: now,
-      );
-      await ref.read(transactionProvider.notifier).createTransaction(newTx);
+    try {
+      if (isEditing) {
+        final updated = widget.transactionToEdit!.copyWith(
+          sourceAccountId: finalSourceId,
+          destinationAccountId: finalDestId,
+          type: type,
+          categoryId: finalCategoryId,
+          amount: amount,
+          date: _selectedDate,
+          description: _descriptionController.text.trim(),
+          payeePayer: _payeeController.text.trim(),
+          notes: _notesController.text.trim(),
+          updatedAt: now,
+        );
+        await ref.read(transactionProvider.notifier).updateTransaction(updated);
+      } else {
+        final newTx = TransactionModel(
+          id: _transactionId,
+          sourceAccountId: finalSourceId,
+          destinationAccountId: finalDestId,
+          type: type,
+          categoryId: finalCategoryId,
+          amount: amount,
+          date: _selectedDate,
+          description: _descriptionController.text.trim(),
+          payeePayer: _payeeController.text.trim(),
+          notes: _notesController.text.trim(),
+          createdAt: now,
+          updatedAt: now,
+        );
+        await ref.read(transactionProvider.notifier).createTransaction(newTx);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Unable to save transaction: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+      return;
     }
 
     // Process attachments
-    final attRepo = ref.read(attachmentRepositoryProvider);
-
     // 1. Delete removed attachments
+    final attachmentFailures = <String>[];
     for (final removeId in _removedAttachmentIds) {
-      await attRepo.deleteAttachment(removeId);
+      try {
+        await attRepo.deleteAttachment(removeId, ownerId: attachmentOwnerId!);
+      } catch (error) {
+        attachmentFailures.add('Could not remove attachment: $error');
+      }
     }
 
     // 2. Save newly staged attachments
-    for (final staged in _stagedFiles) {
-      if (staged.path != null && _attachments.any((a) => a.filePath == staged.path)) {
-        final diskFile = File(staged.path!);
-        final size = diskFile.existsSync() ? diskFile.lengthSync() : 0;
+    for (final attachment in stagedAttachments) {
+      final staged = _stagedFiles[attachment.id]!;
+      try {
         await attRepo.copyAndSaveAttachment(
           transactionId: _transactionId,
-          sourcePath: staged.path!,
+          ownerId: attachmentOwnerId!,
+          sourcePath: staged.path,
+          fileBytes:
+              attachment.fileData ??
+              (staged.path == null || staged.path!.isEmpty || kIsWeb
+                  ? await staged.readAsBytes()
+                  : null),
           fileName: staged.name,
-          fileSize: size,
-          fileType: _detectMimeType(staged.name),
         );
+      } catch (error) {
+        attachmentFailures.add('${staged.name}: $error');
       }
     }
 
@@ -416,15 +551,77 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
     ref.invalidate(transactionAttachmentsProvider(_transactionId));
     await ref.read(transactionProvider.notifier).loadTransactions();
 
-    if (mounted) Navigator.pop(context);
+    if (mounted) {
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context);
+      if (attachmentFailures.isNotEmpty) {
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Transaction saved, but some attachments could not be updated: '
+              '${attachmentFailures.join('; ')}',
+            ),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _buildAttachmentThumbnail(AttachmentModel attachment) {
+    if (attachment.isImage && attachment.fileData != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Image.memory(
+          attachment.fileData!,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const Icon(
+            Icons.image_rounded,
+            color: AppColors.primary,
+            size: 20,
+          ),
+        ),
+      );
+    }
+    if (attachment.isImage &&
+        !kIsWeb &&
+        attachment.filePath.isNotEmpty &&
+        File(attachment.filePath).existsSync()) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Image.file(
+          File(attachment.filePath),
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const Icon(
+            Icons.image_rounded,
+            color: AppColors.primary,
+            size: 20,
+          ),
+        ),
+      );
+    }
+    return Icon(
+      attachment.isPdf
+          ? Icons.picture_as_pdf_rounded
+          : (attachment.isText
+                ? Icons.description_rounded
+                : Icons.insert_drive_file_rounded),
+      color: attachment.isPdf ? AppColors.expense : AppColors.transfer,
+      size: 20,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final accounts = ref.watch(accountProvider).accounts;
+    final allAccounts = ref.watch(accountProvider).accounts;
+    final isEditing = widget.transactionToEdit != null;
+    final accounts = isEditing
+        ? allAccounts
+        : allAccounts
+              .where((a) => a.status.toLowerCase() == 'active')
+              .toList();
     final settings = ref.watch(settingsProvider);
     final curr = settings.currency;
-    final isEditing = widget.transactionToEdit != null;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final categoriesAsync = ref.watch(categoriesProvider(_currentType));
@@ -867,28 +1064,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                                     .withAlpha(25),
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: att.isImage && File(att.filePath).existsSync()
-                                  ? ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Image.file(
-                                        File(att.filePath),
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) => const Icon(
-                                          Icons.image_rounded,
-                                          color: AppColors.primary,
-                                          size: 20,
-                                        ),
-                                      ),
-                                    )
-                                  : Icon(
-                                      att.isPdf
-                                          ? Icons.picture_as_pdf_rounded
-                                          : (att.isText
-                                              ? Icons.description_rounded
-                                              : Icons.insert_drive_file_rounded),
-                                      color: att.isPdf ? AppColors.expense : AppColors.transfer,
-                                      size: 20,
-                                    ),
+                              child: _buildAttachmentThumbnail(att),
                             ),
                             const SizedBox(width: 12),
 

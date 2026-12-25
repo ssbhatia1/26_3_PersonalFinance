@@ -1,7 +1,7 @@
 package com.personalfinance.features.users.dto;
 
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Size;
+import com.fasterxml.jackson.databind.JsonNode;
 
-public record UpdateProfileRequest(@NotBlank @Size(max = 200) String fullName) {
+/** Null means omitted; an explicit JSON null is represented by NullNode and rejected. */
+public record UpdateProfileRequest(JsonNode fullName, JsonNode email, JsonNode username) {
 }

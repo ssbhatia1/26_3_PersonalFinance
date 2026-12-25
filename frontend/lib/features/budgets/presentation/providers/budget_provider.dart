@@ -60,6 +60,17 @@ class BudgetState {
     }
   }
 
+  List<Budget> budgetsForCurrency(String currencyCode) => budgets.where((budget) =>
+      budget.syncStatus != BudgetSyncStatus.legacyUnresolved &&
+      budget.currencyCode?.toUpperCase() == currencyCode.toUpperCase()).toList();
+
+  double totalBudgetedForCurrency(String currencyCode) =>
+      budgetsForCurrency(currencyCode).fold(0.0, (sum, budget) => sum + budget.amountLimit);
+  double totalSpentForCurrency(String currencyCode) =>
+      budgetsForCurrency(currencyCode).fold(0.0, (sum, budget) => sum + budget.spentAmount);
+  double totalRemainingForCurrency(String currencyCode) =>
+      totalBudgetedForCurrency(currencyCode) - totalSpentForCurrency(currencyCode);
+
   double get totalBudgeted => budgets.fold(0.0, (sum, b) => sum + b.amountLimit);
   double get totalSpent => budgets.fold(0.0, (sum, b) => sum + b.spentAmount);
   double get totalRemaining => totalBudgeted - totalSpent;
@@ -262,6 +273,15 @@ class BudgetNotifier extends Notifier<BudgetState> {
 
   Future<void> deleteBudget(String budgetId) async {
     await _repository.deleteBudget(budgetId);
+    await loadBudgets();
+  }
+
+  Future<void> resolveLegacyBudget({required String budgetId, required String currencyCode, String? accountId}) async {
+    await _repository.resolveLegacyBudget(
+      budgetId: budgetId,
+      currencyCode: currencyCode,
+      accountId: accountId,
+    );
     await loadBudgets();
   }
 

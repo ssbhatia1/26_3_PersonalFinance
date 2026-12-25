@@ -46,6 +46,24 @@ class PostgresMigrationIntegrationTest {
             String txA = "tx-a-" + suffix;
             insertUser(connection, userA);
             insertUser(connection, userB);
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "INSERT INTO users (id, email, full_name, username) VALUES (?, ?, ?, ?)")) {
+                statement.setString(1, "profile-" + suffix);
+                statement.setString(2, "profile-" + suffix + "@example.test");
+                statement.setString(3, "Profile User");
+                statement.setString(4, "profile_" + suffix.substring(0, 8));
+                statement.executeUpdate();
+            }
+            assertThrows(SQLException.class, () -> {
+                try (PreparedStatement duplicate = connection.prepareStatement(
+                        "INSERT INTO users (id, email, full_name, username) VALUES (?, ?, ?, ?)")) {
+                    duplicate.setString(1, "profile-duplicate-" + suffix);
+                    duplicate.setString(2, "profile-duplicate-" + suffix + "@example.test");
+                    duplicate.setString(3, "Duplicate Profile");
+                    duplicate.setString(4, "PROFILE_" + suffix.substring(0, 8).toUpperCase());
+                    duplicate.executeUpdate();
+                }
+            });
             insertDevice(connection, userA, deviceA);
             insertAccount(connection, userA, accountA, "USD");
             insertAccount(connection, userA, accountB, "USD");

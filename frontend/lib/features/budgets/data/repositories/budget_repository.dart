@@ -11,6 +11,64 @@ class BudgetRepository {
 
   BudgetRepository([AppDatabase? dbManager]) : _dbManager = dbManager ?? AppDatabase.instance;
 
+  static int currencyExponent(String code) {
+    if (!RegExp(r'^[A-Z]{3}$').hasMatch(code)) {
+      throw ArgumentError.value(code, 'code', 'Expected an uppercase ISO currency code');
+    }
+    const zeroDecimal = {'BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'};
+    const threeDecimal = {'BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND'};
+    if (zeroDecimal.contains(code)) return 0;
+    if (threeDecimal.contains(code)) return 3;
+    return 2;
+  }
+
+  Future<void> resolveLegacyBudget({
+    required String budgetId,
+    required String currencyCode,
+    String? accountId,
+  }) async {
+    final db = await _dbManager.database;
+    final exponent = currencyExponent(currencyCode);
+    await db.transaction((txn) async {
+      final rows = await txn.query(DatabaseTables.budgets,
+          where: "id = ? AND sync_status = 'legacy_unresolved' AND is_deleted = 0",
+          whereArgs: [budgetId], limit: 1);
+      if (rows.isEmpty) throw StateError('Budget is no longer unresolved or is unavailable');
+      final row = rows.single;
+      final scope = row['scope'] as String? ?? 'category';
+      if (scope == 'account' && (accountId == null || accountId.trim().isEmpty)) {
+        throw ArgumentError('Account-scoped budgets require a selected account');
+      }
+      if (scope != 'account' && accountId != null) {
+        throw ArgumentError('Only account-scoped budgets can be linked to an account');
+      }
+      if (accountId != null) {
+        final account = await txn.query(DatabaseTables.accounts, columns: ['currency', 'is_deleted'],
+            where: 'id = ?', whereArgs: [accountId], limit: 1);
+        if (account.isEmpty || account.single['is_deleted'] == 1) {
+          throw ArgumentError('Select an active account');
+        }
+        if (account.single['currency'] != currencyCode) {
+          throw ArgumentError('Budget currency must match the selected account');
+        }
+      }
+      final originalAmount = (row['amount_limit'] as num).toDouble();
+      if (!originalAmount.isFinite || originalAmount <= 0) {
+        throw ArgumentError('Legacy budget amount must be a positive finite value');
+      }
+      final multiplier = List<int>.filled(exponent, 10).fold<int>(1, (value, digit) => value * digit);
+      final minorAmount = (originalAmount * multiplier).round();
+      if (minorAmount <= 0) throw ArgumentError('Converted amount must be positive');
+      final updated = await txn.update(DatabaseTables.budgets, {
+        'currency_code': currencyCode,
+        'account_id': accountId,
+        'amount_limit_minor': minorAmount,
+        'sync_status': 'local_only',
+      }, where: "id = ? AND sync_status = 'legacy_unresolved'", whereArgs: [budgetId]);
+      if (updated != 1) throw StateError('Budget resolution did not persist');
+    });
+  }
+
   /// Retrieves all active budgets overlapping with the specified month,
   /// along with their dynamically calculated spent amounts.
   Future<List<Budget>> getBudgetsForMonth(DateTime month) async {
@@ -33,11 +91,15 @@ class BudgetRepository {
           (
             SELECT SUM(t.amount) 
             FROM ${DatabaseTables.transactions} t 
-            INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id AND sa.account_token IS NOT NULL AND sa.account_token != ''
+            INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id AND sa.is_deleted = 0
             WHERE t.is_deleted = 0 
               AND t.type = 'expense'
+              AND t.status = 'completed'
+              AND b.sync_status != 'legacy_unresolved'
+              AND b.currency_code IS NOT NULL AND sa.currency = b.currency_code
               AND (
                 (b.scope = 'category' AND t.category_id = b.category_id)
+                OR (b.scope = 'account' AND t.source_account_id = b.account_id)
                 OR (b.scope = 'overall')
               )
               AND t.date >= b.start_date 
@@ -60,17 +122,21 @@ class BudgetRepository {
 
   /// Retrieves individual expense transactions associated with this budget's category and date range
   Future<List<TransactionModel>> getTransactionsForBudget(Budget budget) async {
+    if (budget.syncStatus == BudgetSyncStatus.legacyUnresolved || budget.currencyCode == null) return [];
     final db = await _dbManager.database;
-    final List<dynamic> args = [
-      budget.startDate.toIso8601String(),
-      budget.endDate.toIso8601String(),
-    ];
+    final List<dynamic> args = [budget.currencyCode];
 
     String categoryClause = '';
     if (budget.scope == 'category' && budget.categoryId != null) {
       categoryClause = 'AND t.category_id = ?';
-      args.insert(0, budget.categoryId);
+      args.add(budget.categoryId);
     }
+    var scopeClause = '';
+    if (budget.scope == 'account') {
+      scopeClause = 'AND t.source_account_id = ?';
+      args.add(budget.accountId);
+    }
+    args.addAll([budget.startDate.toIso8601String(), budget.endDate.toIso8601String()]);
 
     final query = '''
       SELECT 
@@ -81,11 +147,14 @@ class BudgetRepository {
         c.icon AS category_icon,
         c.color AS category_color
       FROM ${DatabaseTables.transactions} t
-      INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id AND sa.account_token IS NOT NULL AND sa.account_token != ''
+      INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id AND sa.is_deleted = 0
       LEFT JOIN ${DatabaseTables.accounts} da ON t.destination_account_id = da.id
       LEFT JOIN ${DatabaseTables.categories} c ON t.category_id = c.id
       WHERE t.is_deleted = 0 
         AND t.type = 'expense'
+        AND t.status = 'completed'
+        AND sa.currency = ?
+        $scopeClause
         $categoryClause
         AND t.date >= ? 
         AND t.date <= ?
@@ -120,13 +189,19 @@ class BudgetRepository {
         COALESCE(
           (
             SELECT SUM(t.amount) 
-            FROM ${DatabaseTables.transactions} t 
-            WHERE t.is_deleted = 0 
+            FROM ${DatabaseTables.transactions} t
+            INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id
+            WHERE t.is_deleted = 0
               AND t.type = 'expense'
+              AND t.status = 'completed'
+              AND b.sync_status != 'legacy_unresolved'
+              AND b.currency_code IS NOT NULL AND sa.currency = b.currency_code
               AND (
                 (b.scope = 'category' AND t.category_id = b.category_id)
+                OR (b.scope = 'account' AND t.source_account_id = b.account_id)
                 OR (b.scope = 'overall')
               )
+              AND (b.scope != 'account' OR t.source_account_id = b.account_id)
               AND t.date >= b.start_date 
               AND t.date <= b.end_date
           ), 0.0
@@ -157,13 +232,19 @@ class BudgetRepository {
         COALESCE(
           (
             SELECT SUM(t.amount) 
-            FROM ${DatabaseTables.transactions} t 
-            WHERE t.is_deleted = 0 
+            FROM ${DatabaseTables.transactions} t
+            INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id
+            WHERE t.is_deleted = 0
               AND t.type = 'expense'
+              AND t.status = 'completed'
+              AND b.sync_status != 'legacy_unresolved'
+              AND b.currency_code IS NOT NULL AND sa.currency = b.currency_code
               AND (
                 (b.scope = 'category' AND t.category_id = b.category_id)
+                OR (b.scope = 'account' AND t.source_account_id = b.account_id)
                 OR (b.scope = 'overall')
               )
+              AND (b.scope != 'account' OR t.source_account_id = b.account_id)
               AND t.date >= b.start_date 
               AND t.date <= b.end_date
           ), 0.0
@@ -184,61 +265,72 @@ class BudgetRepository {
   /// without modifying past periods.
   Future<int> checkAndRenewRecurringBudgets(DateTime targetMonth) async {
     final db = await _dbManager.database;
-    final recurringRows = await db.query(
-      DatabaseTables.budgets,
-      where: 'is_recurring = 1 AND is_deleted = 0',
-    );
-
-    if (recurringRows.isEmpty) return 0;
-
-    int createdCount = 0;
     final targetMonthStart = DateTime(targetMonth.year, targetMonth.month, 1);
     final targetMonthEnd = DateTime(targetMonth.year, targetMonth.month + 1, 0, 23, 59, 59);
-
-    for (final row in recurringRows) {
+    return db.transaction((txn) async {
+      final recurringRows = await txn.query(
+        DatabaseTables.budgets,
+        where: "is_recurring = 1 AND is_deleted = 0 AND sync_status != 'legacy_unresolved'",
+      );
+      var createdCount = 0;
+      for (final row in recurringRows) {
       final periodType = (row['period_type'] as String?) ?? 'monthly';
       final categoryId = row['category_id'] as String?;
+      final accountId = row['account_id'] as String?;
+      final currencyCode = row['currency_code'] as String?;
       final scope = (row['scope'] as String?) ?? 'category';
       final name = row['name'] as String?;
       final limit = (row['amount_limit'] as num).toDouble();
       final startDate = DateTime.parse(row['start_date'] as String);
+      final occurrenceCutoff = periodType == 'weekly'
+          ? DateTime(targetMonth.year, targetMonth.month, targetMonth.day, 23, 59, 59)
+          : targetMonthEnd;
 
-      DateTime newStart;
-      DateTime newEnd;
-
+      DateTime nextStart;
       if (periodType == 'monthly') {
-        newStart = targetMonthStart;
-        newEnd = targetMonthEnd;
+        nextStart = DateTime(startDate.year, startDate.month + 1, 1);
       } else if (periodType == 'yearly') {
-        newStart = DateTime(targetMonth.year, 1, 1);
-        newEnd = DateTime(targetMonth.year, 12, 31, 23, 59, 59);
+        nextStart = DateTime(startDate.year + 1, 1, 1);
       } else if (periodType == 'weekly') {
-        // Find weekly start relative to targetMonth
-        newStart = targetMonthStart;
-        newEnd = targetMonthStart.add(const Duration(days: 6, hours: 23, minutes: 59, seconds: 59));
+        final currentWeekStart = DateTime(startDate.year, startDate.month, startDate.day)
+            .subtract(Duration(days: startDate.weekday - 1));
+        nextStart = currentWeekStart.add(const Duration(days: 7));
       } else {
         continue;
       }
-
-      // If the recurring template itself is for the same or later date, don't duplicate
-      if (startDate.isAtSameMomentAs(newStart) || startDate.isAfter(newStart)) {
-        continue;
-      }
-
-      // Check if an instance already exists for this period
-      final existing = await db.query(
-        DatabaseTables.budgets,
-        where: 'is_deleted = 0 AND start_date = ? AND end_date = ? AND '
-            '((category_id IS NULL AND ? IS NULL) OR category_id = ?) AND scope = ?',
-        whereArgs: [newStart.toIso8601String(), newEnd.toIso8601String(), categoryId, categoryId, scope],
-        limit: 1,
-      );
-
-      if (existing.isEmpty) {
+      while (nextStart.isBefore(occurrenceCutoff) || nextStart.isAtSameMomentAs(occurrenceCutoff)) {
+        final newStart = periodType == 'weekly'
+            ? nextStart
+            : periodType == 'monthly'
+                ? DateTime(nextStart.year, nextStart.month, 1)
+                : DateTime(nextStart.year, 1, 1);
+        final newEnd = periodType == 'weekly'
+            ? newStart.add(const Duration(days: 6, hours: 23, minutes: 59, seconds: 59))
+            : periodType == 'monthly'
+                ? DateTime(newStart.year, newStart.month + 1, 0, 23, 59, 59)
+                : DateTime(newStart.year, 12, 31, 23, 59, 59);
+        if (newStart.isAfter(occurrenceCutoff)) break;
+        final existing = await txn.query(
+          DatabaseTables.budgets,
+          where: 'is_deleted = 0 AND start_date = ? AND end_date = ? AND '
+              '${categoryId == null ? 'category_id IS NULL' : 'category_id = ?'} AND '
+              '${accountId == null ? 'account_id IS NULL' : 'account_id = ?'} AND '
+              '${currencyCode == null ? 'currency_code IS NULL' : 'currency_code = ?'} AND scope = ?',
+          whereArgs: [newStart.toIso8601String(), newEnd.toIso8601String(),
+            if (categoryId != null) categoryId, if (accountId != null) accountId,
+            if (currencyCode != null) currencyCode, scope],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
         final newBudget = Budget(
           id: _uuid.v4(),
+          ownerId: row['owner_id'] as String?,
           name: name,
           categoryId: categoryId,
+          accountId: accountId,
+          currencyCode: currencyCode,
+          amountLimitMinor: (row['amount_limit_minor'] as num?)?.toInt(),
+          syncStatus: BudgetSyncStatus.localOnly,
           scope: scope,
           periodType: periodType,
           amountLimit: limit,
@@ -246,12 +338,18 @@ class BudgetRepository {
           endDate: newEnd,
           isRecurring: true,
         );
-        await db.insert(DatabaseTables.budgets, newBudget.toMap());
+        await txn.insert(DatabaseTables.budgets, newBudget.toMap());
         createdCount++;
       }
+        nextStart = periodType == 'weekly'
+            ? nextStart.add(const Duration(days: 7))
+            : periodType == 'monthly'
+                ? DateTime(nextStart.year, nextStart.month + 1, 1)
+                : DateTime(nextStart.year + 1, 1, 1);
+      }
     }
-
-    return createdCount;
+      return createdCount;
+    });
   }
 
   Future<void> createBudget(Budget budget) async {

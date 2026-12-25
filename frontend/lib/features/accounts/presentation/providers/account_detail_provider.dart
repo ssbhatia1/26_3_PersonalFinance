@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/models/account.dart';
+import '../../data/models/account_validation.dart';
 import '../../../categories/data/models/category.dart';
 import '../../../transactions/data/models/transaction.dart';
 import '../../data/repositories/account_repository.dart';
+import '../../../authentication/presentation/providers/auth_provider.dart';
 import '../../../categories/data/repositories/category_repository.dart';
 import '../../../transactions/data/repositories/transaction_repository.dart';
 import 'account_provider.dart';
@@ -10,6 +12,7 @@ import '../../../../shared/providers/database_provider.dart';
 
 class AccountDetailState {
   final Account? account;
+  final AccountReconciliation? reconciliation;
   final List<TransactionModel> transactions;
   final List<Category> categories;
 
@@ -42,6 +45,7 @@ class AccountDetailState {
 
   const AccountDetailState({
     this.account,
+    this.reconciliation,
     this.transactions = const [],
     this.categories = const [],
     this.searchQuery = '',
@@ -68,6 +72,7 @@ class AccountDetailState {
 
   AccountDetailState copyWith({
     Account? account,
+    AccountReconciliation? reconciliation,
     List<TransactionModel>? transactions,
     List<Category>? categories,
     String? searchQuery,
@@ -96,24 +101,33 @@ class AccountDetailState {
   }) {
     return AccountDetailState(
       account: account ?? this.account,
+      reconciliation: reconciliation ?? this.reconciliation,
       transactions: transactions ?? this.transactions,
       categories: categories ?? this.categories,
       searchQuery: searchQuery ?? this.searchQuery,
       typeFilter: typeFilter ?? this.typeFilter,
-      categoryIdFilter: clearCategoryIdFilter ? null : (categoryIdFilter ?? this.categoryIdFilter),
-      startDateFilter: clearStartDateFilter ? null : (startDateFilter ?? this.startDateFilter),
-      endDateFilter: clearEndDateFilter ? null : (endDateFilter ?? this.endDateFilter),
+      categoryIdFilter: clearCategoryIdFilter
+          ? null
+          : (categoryIdFilter ?? this.categoryIdFilter),
+      startDateFilter: clearStartDateFilter
+          ? null
+          : (startDateFilter ?? this.startDateFilter),
+      endDateFilter: clearEndDateFilter
+          ? null
+          : (endDateFilter ?? this.endDateFilter),
       sortBy: sortBy ?? this.sortBy,
       totalCredits: totalCredits ?? this.totalCredits,
       totalDebits: totalDebits ?? this.totalDebits,
       netImpact: netImpact ?? this.netImpact,
       spendingPeriodType: spendingPeriodType ?? this.spendingPeriodType,
-      spendingReferenceDate: spendingReferenceDate ?? this.spendingReferenceDate,
+      spendingReferenceDate:
+          spendingReferenceDate ?? this.spendingReferenceDate,
       spendingStartDate: spendingStartDate ?? this.spendingStartDate,
       spendingEndDate: spendingEndDate ?? this.spendingEndDate,
       totalSpending: totalSpending ?? this.totalSpending,
       spendingTxCount: spendingTxCount ?? this.spendingTxCount,
-      averagePerTransaction: averagePerTransaction ?? this.averagePerTransaction,
+      averagePerTransaction:
+          averagePerTransaction ?? this.averagePerTransaction,
       categoryBreakdown: categoryBreakdown ?? this.categoryBreakdown,
       spendingTrend: spendingTrend ?? this.spendingTrend,
       isLoading: isLoading ?? this.isLoading,
@@ -149,9 +163,12 @@ class AccountDetailNotifier extends Notifier<AccountDetailState> {
 
   /// Helper to calculate balance impact of a transaction specifically on this account
   static double getBalanceImpact(TransactionModel tx, String accountId) {
-    if (tx.isIncome) {
+    if (tx.status.toLowerCase() != 'completed') {
+      return 0.0;
+    }
+    if (tx.isIncome || tx.isRefund || tx.isAdjustment) {
       return tx.sourceAccountId == accountId ? tx.amount : 0.0;
-    } else if (tx.isExpense) {
+    } else if (tx.isExpense || tx.isReversal) {
       return tx.sourceAccountId == accountId ? -tx.amount : 0.0;
     } else if (tx.isTransfer) {
       if (tx.sourceAccountId == accountId) {
@@ -159,8 +176,6 @@ class AccountDetailNotifier extends Notifier<AccountDetailState> {
       } else if (tx.destinationAccountId == accountId) {
         return tx.amount;
       }
-    } else if (tx.isReversal || tx.isAdjustment) {
-      return tx.sourceAccountId == accountId ? tx.amount : 0.0;
     }
     return 0.0;
   }
@@ -168,7 +183,24 @@ class AccountDetailNotifier extends Notifier<AccountDetailState> {
   Future<void> loadAll() async {
     state = state.copyWith(isLoading: true, error: null);
     try {
-      final account = await _accountRepo.getAccountById(accountId);
+      String? activeUserId;
+      try {
+        activeUserId = ref.read(authProvider).user?.id;
+      } catch (_) {}
+      final account = await _accountRepo.getAccountById(
+        accountId,
+        userId: activeUserId,
+        includeDeleted: false,
+      );
+      if (account == null) {
+        if (!ref.mounted) return;
+        state = state.copyWith(isLoading: false);
+        return;
+      }
+      final reconciliation = await _accountRepo.reconcileAccount(
+        accountId,
+        userId: activeUserId,
+      );
       final categories = await _categoryRepo.getAllCategories();
 
       // Load filtered & sorted transactions
@@ -207,17 +239,26 @@ class AccountDetailNotifier extends Notifier<AccountDetailState> {
         referenceDate: state.spendingReferenceDate,
       );
 
+      if (!ref.mounted) return;
       state = state.copyWith(
         account: account,
+        reconciliation: reconciliation,
         categories: categories,
         transactions: txList,
         totalCredits: credits,
         totalDebits: debits,
         netImpact: credits - debits,
-        totalSpending: (spendingSummary['totalSpending'] as num?)?.toDouble() ?? 0.0,
-        spendingTxCount: (spendingSummary['transactionCount'] as num?)?.toInt() ?? 0,
-        averagePerTransaction: (spendingSummary['averagePerTransaction'] as num?)?.toDouble() ?? 0.0,
-        categoryBreakdown: (spendingSummary['categoryBreakdown'] as List<dynamic>?)?.cast<Map<String, dynamic>>() ?? [],
+        totalSpending:
+            (spendingSummary['totalSpending'] as num?)?.toDouble() ?? 0.0,
+        spendingTxCount:
+            (spendingSummary['transactionCount'] as num?)?.toInt() ?? 0,
+        averagePerTransaction:
+            (spendingSummary['averagePerTransaction'] as num?)?.toDouble() ??
+            0.0,
+        categoryBreakdown:
+            (spendingSummary['categoryBreakdown'] as List<dynamic>?)
+                ?.cast<Map<String, dynamic>>() ??
+            [],
         spendingTrend: spendingTrend,
         isLoading: false,
       );
@@ -276,7 +317,10 @@ class AccountDetailNotifier extends Notifier<AccountDetailState> {
 
   void setDateRange(DateTime? start, DateTime? end) {
     if (start == null && end == null) {
-      state = state.copyWith(clearStartDateFilter: true, clearEndDateFilter: true);
+      state = state.copyWith(
+        clearStartDateFilter: true,
+        clearEndDateFilter: true,
+      );
     } else {
       state = state.copyWith(startDateFilter: start, endDateFilter: end);
     }
@@ -341,15 +385,27 @@ class AccountDetailNotifier extends Notifier<AccountDetailState> {
     _reloadSpending();
   }
 
-  (DateTime, DateTime) _calculateDateRange(String periodType, DateTime refDate) {
+  (DateTime, DateTime) _calculateDateRange(
+    String periodType,
+    DateTime refDate,
+  ) {
     if (periodType == 'daily') {
       final start = DateTime(refDate.year, refDate.month, refDate.day, 0, 0, 0);
-      final end = DateTime(refDate.year, refDate.month, refDate.day, 23, 59, 59);
+      final end = DateTime(
+        refDate.year,
+        refDate.month,
+        refDate.day,
+        23,
+        59,
+        59,
+      );
       return (start, end);
     } else if (periodType == 'weekly') {
       final monday = refDate.subtract(Duration(days: refDate.weekday - 1));
       final start = DateTime(monday.year, monday.month, monday.day, 0, 0, 0);
-      final end = start.add(const Duration(days: 6, hours: 23, minutes: 59, seconds: 59));
+      final end = start.add(
+        const Duration(days: 6, hours: 23, minutes: 59, seconds: 59),
+      );
       return (start, end);
     } else if (periodType == 'yearly') {
       final start = DateTime(refDate.year, 1, 1, 0, 0, 0);
@@ -378,10 +434,17 @@ class AccountDetailNotifier extends Notifier<AccountDetailState> {
       );
 
       state = state.copyWith(
-        totalSpending: (spendingSummary['totalSpending'] as num?)?.toDouble() ?? 0.0,
-        spendingTxCount: (spendingSummary['transactionCount'] as num?)?.toInt() ?? 0,
-        averagePerTransaction: (spendingSummary['averagePerTransaction'] as num?)?.toDouble() ?? 0.0,
-        categoryBreakdown: (spendingSummary['categoryBreakdown'] as List<dynamic>?)?.cast<Map<String, dynamic>>() ?? [],
+        totalSpending:
+            (spendingSummary['totalSpending'] as num?)?.toDouble() ?? 0.0,
+        spendingTxCount:
+            (spendingSummary['transactionCount'] as num?)?.toInt() ?? 0,
+        averagePerTransaction:
+            (spendingSummary['averagePerTransaction'] as num?)?.toDouble() ??
+            0.0,
+        categoryBreakdown:
+            (spendingSummary['categoryBreakdown'] as List<dynamic>?)
+                ?.cast<Map<String, dynamic>>() ??
+            [],
         spendingTrend: spendingTrend,
       );
     } catch (e) {
@@ -398,5 +461,5 @@ class AccountDetailNotifier extends Notifier<AccountDetailState> {
 
 final accountDetailProvider =
     NotifierProvider.family<AccountDetailNotifier, AccountDetailState, String>(
-  (accountId) => AccountDetailNotifier(accountId),
-);
+      (accountId) => AccountDetailNotifier(accountId),
+    );

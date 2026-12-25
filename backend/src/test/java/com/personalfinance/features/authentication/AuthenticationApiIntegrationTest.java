@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -141,5 +142,129 @@ private static final String TEST_JWT_SECRET = Base64.getEncoder()
                         .contentType(MediaType.APPLICATION_JSON).content(requestBody))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
+
+    @Test
+    void registrationRejectsDuplicateUsernameCaseInsensitively() throws Exception {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
+        String username = "unique_" + suffix.substring(0, 8);
+        registerForProfileTest("username-first-" + suffix + "@example.test", username,
+                "username-device-a-" + suffix);
+        String body = objectMapper.createObjectNode()
+                .put("email", "username-second-" + suffix + "@example.test")
+                .put("username", username.toUpperCase(java.util.Locale.ROOT))
+                .put("password", "profile-password-123")
+                .put("fullName", "Second Username Test")
+                .set("device", objectMapper.createObjectNode()
+                        .put("deviceId", "username-device-b-" + suffix)
+                        .put("platform", "windows")).toString();
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
+
+    @Test
+    void profileUpdateSupportsPartialFieldsAndPasswordChangeRevokesRefreshTokens() throws Exception {
+        String email = "profile-" + java.util.UUID.randomUUID() + "@example.test";
+        String username = "profile_" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        String originalPassword = "original-profile-password-123";
+        String registration = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.createObjectNode().put("email", email)
+                                .put("username", username).put("password", originalPassword)
+                                .put("fullName", "Profile User")
+                                .set("device", objectMapper.createObjectNode()
+                                        .put("deviceId", "profile-device-" + java.util.UUID.randomUUID())
+                                        .put("platform", "windows")).toString()))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode auth = objectMapper.readTree(registration).path("data");
+        String accessToken = auth.path("accessToken").asText();
+        String refreshToken = auth.path("refreshToken").asText();
+        String bearer = "Bearer " + accessToken;
+
+        mockMvc.perform(get("/api/v1/users/me").header("Authorization", bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.username").value(username));
+        mockMvc.perform(put("/api/v1/users/me").header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Updated Profile\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fullName").value("Updated Profile"))
+                .andExpect(jsonPath("$.data.email").value(email));
+
+        String changedEmail = "changed-" + java.util.UUID.randomUUID() + "@example.test";
+        String changedUsername = "changed_" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        mockMvc.perform(put("/api/v1/users/me").header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.createObjectNode().put("email", changedEmail)
+                                .put("username", changedUsername).toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.email").value(changedEmail))
+                .andExpect(jsonPath("$.data.username").value(changedUsername));
+
+        mockMvc.perform(post("/api/v1/users/me/password").header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"wrong-current-password\",\"newPassword\":\"new-profile-password-456\",\"confirmPassword\":\"new-profile-password-456\"}"))
+                .andExpect(status().isUnprocessableEntity());
+        mockMvc.perform(post("/api/v1/users/me/password").header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.createObjectNode().put("currentPassword", originalPassword)
+                                .put("newPassword", "new-profile-password-456")
+                                .put("confirmPassword", "different-profile-password-789").toString()))
+                .andExpect(status().isUnprocessableEntity());
+        String nextPassword = "new-profile-password-456";
+        mockMvc.perform(post("/api/v1/users/me/password").header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.createObjectNode().put("currentPassword", originalPassword)
+                                .put("newPassword", nextPassword).put("confirmPassword", nextPassword).toString()))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/auth/refresh").contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.createObjectNode().put("refreshToken", refreshToken).toString()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.createObjectNode().put("email", changedEmail)
+                                .put("password", nextPassword).set("device", objectMapper.createObjectNode()
+                                        .put("deviceId", "profile-device-" + java.util.UUID.randomUUID())
+                                        .put("platform", "windows")).toString()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void profileEmailAndUsernameConflictsReturnConflictWithoutChangingTheProfile() throws Exception {
+        String suffix = java.util.UUID.randomUUID().toString().replace("-", "");
+        String firstEmail = "first-" + suffix + "@example.test";
+        String firstUsername = "first_" + suffix.substring(0, 8);
+        String secondEmail = "second-" + suffix + "@example.test";
+        String secondUsername = "second_" + suffix.substring(0, 8);
+        String firstToken = registerForProfileTest(firstEmail, firstUsername, "profile-device-a-" + suffix);
+        registerForProfileTest(secondEmail, secondUsername, "profile-device-b-" + suffix);
+
+        mockMvc.perform(put("/api/v1/users/me").header("Authorization", "Bearer " + firstToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.createObjectNode().put("email", secondEmail).toString()))
+                .andExpect(status().isConflict());
+        mockMvc.perform(put("/api/v1/users/me").header("Authorization", "Bearer " + firstToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.createObjectNode().put("username", secondUsername).toString()))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer " + firstToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.email").value(firstEmail))
+                .andExpect(jsonPath("$.data.username").value(firstUsername));
+    }
+
+    private String registerForProfileTest(String email, String username, String deviceId) throws Exception {
+        String body = objectMapper.createObjectNode().put("email", email)
+                .put("username", username).put("password", "profile-password-123")
+                .put("fullName", "Profile Test")
+                .set("device", objectMapper.createObjectNode().put("deviceId", deviceId)
+                        .put("platform", "windows")).toString();
+        String response = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return objectMapper.readTree(response).path("data").path("accessToken").asText();
     }
 }

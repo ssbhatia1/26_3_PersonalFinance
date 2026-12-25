@@ -7,6 +7,7 @@ import '../../../../core/services/crypto_utils.dart';
 import '../../../../core/sync/sync_outbox_repository.dart';
 import '../models/account.dart';
 import '../models/account_adjustment.dart';
+import '../models/account_validation.dart';
 
 class AccountRepository {
   final AppDatabase _dbManager;
@@ -23,6 +24,7 @@ class AccountRepository {
     bool includeDeleted = false,
     String? userId,
     String? sessionToken,
+    String? statusFilter,
   }) async {
     final db = await _dbManager.database;
     final whereClauses = <String>[];
@@ -37,7 +39,9 @@ class AccountRepository {
 
     // Resolve userId from sessionToken if provided
     String? effectiveUserId = userId;
-    if (effectiveUserId == null && sessionToken != null && sessionToken.isNotEmpty) {
+    if (effectiveUserId == null &&
+        sessionToken != null &&
+        sessionToken.isNotEmpty) {
       final sessionMaps = await db.query(
         DatabaseTables.userSessions,
         columns: ['user_id'],
@@ -60,6 +64,12 @@ class AccountRepository {
       }
     }
 
+    if (statusFilter != null && statusFilter.trim().isNotEmpty) {
+      final normalizedStatus = AccountValidation.normalizeStatus(statusFilter);
+      whereClauses.add('LOWER(status) = ?');
+      whereArgs.add(normalizedStatus);
+    }
+
     final where = whereClauses.isNotEmpty ? whereClauses.join(' AND ') : null;
     final maps = await db.query(
       DatabaseTables.accounts,
@@ -70,12 +80,35 @@ class AccountRepository {
     return maps.map((m) => Account.fromMap(m)).toList();
   }
 
-  Future<Account?> getAccountById(String id) async {
+  Future<Account?> getAccountById(
+    String id, {
+    String? userId,
+    bool includeDeleted = true,
+  }) async {
     final db = await _dbManager.database;
+    final whereClauses = <String>[
+      'id = ?',
+      "account_token IS NOT NULL AND account_token != ''",
+    ];
+    final whereArgs = <dynamic>[id];
+
+    if (!includeDeleted) {
+      whereClauses.add('is_deleted = 0');
+    }
+    if (userId != null) {
+      if (userId == 'usr_demo_primary') {
+        whereClauses.add('(user_id = ? OR user_id IS NULL)');
+        whereArgs.add(userId);
+      } else {
+        whereClauses.add('user_id = ?');
+        whereArgs.add(userId);
+      }
+    }
+
     final maps = await db.query(
       DatabaseTables.accounts,
-      where: "id = ? AND account_token IS NOT NULL AND account_token != ''",
-      whereArgs: [id],
+      where: whereClauses.join(' AND '),
+      whereArgs: whereArgs,
       limit: 1,
     );
     if (maps.isEmpty) return null;
@@ -83,14 +116,31 @@ class AccountRepository {
   }
 
   /// Finds an account by its unique cryptographic security token or ID
-  Future<Account?> getAccountByToken(String token) async {
+  Future<Account?> getAccountByToken(String token, {String? userId}) async {
     final db = await _dbManager.database;
     final cleanToken = token.trim();
     if (cleanToken.isEmpty) return null;
+
+    final whereClauses = <String>[
+      "(account_token = ? OR id = ?)",
+      "account_token IS NOT NULL AND account_token != ''",
+    ];
+    final whereArgs = <dynamic>[cleanToken, cleanToken];
+
+    if (userId != null) {
+      if (userId == 'usr_demo_primary') {
+        whereClauses.add('(user_id = ? OR user_id IS NULL)');
+        whereArgs.add(userId);
+      } else {
+        whereClauses.add('user_id = ?');
+        whereArgs.add(userId);
+      }
+    }
+
     final maps = await db.query(
       DatabaseTables.accounts,
-      where: "(account_token = ? OR id = ?) AND account_token IS NOT NULL AND account_token != ''",
-      whereArgs: [cleanToken, cleanToken],
+      where: whereClauses.join(' AND '),
+      whereArgs: whereArgs,
       limit: 1,
     );
     if (maps.isEmpty) return null;
@@ -103,254 +153,365 @@ class AccountRepository {
   }
 
   Future<void> createAccount(Account account) async {
+    final validated = _validateForCreate(account);
     final db = await _dbManager.database;
-    final token = (account.accountToken != null && account.accountToken!.isNotEmpty)
-        ? account.accountToken!
-        : (account.maskedReference != null && account.maskedReference!.isNotEmpty
-            ? CryptoUtils.tokenizeSensitiveReference(account.maskedReference!)['surrogateToken']!
-            : CryptoUtils.generateAccountToken());
+    final token =
+        (validated.accountToken != null && validated.accountToken!.isNotEmpty)
+        ? validated.accountToken!
+        : (validated.maskedReference != null &&
+                  validated.maskedReference!.isNotEmpty
+              ? CryptoUtils.tokenizeSensitiveReference(
+                  validated.maskedReference!,
+                )['surrogateToken']!
+              : CryptoUtils.generateAccountToken());
 
-    final accountWithToken = account.copyWith(accountToken: token);
+    final accountWithToken = validated.copyWith(accountToken: token);
 
     await db.transaction((txn) async {
       final existing = await txn.query(
         DatabaseTables.accounts,
         columns: ['id'],
         where: 'id = ?',
-        whereArgs: [account.id],
+        whereArgs: [accountWithToken.id],
         limit: 1,
       );
+      if (existing.isNotEmpty) {
+        throw const AccountValidationException(
+          'An account with this ID already exists.',
+        );
+      }
       await txn.insert(
         DatabaseTables.accounts,
         accountWithToken.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
+        conflictAlgorithm: ConflictAlgorithm.abort,
       );
 
       await _syncOutbox.enqueueLinkedMutation(
         transaction: txn,
-        localOwnerId: account.userId,
+        localOwnerId: accountWithToken.userId,
         entityType: 'account',
-        entityId: account.id,
-        operation: existing.isEmpty ? 'create' : 'update',
+        entityId: accountWithToken.id,
+        operation: 'create',
         payload: _accountSyncPayload(accountWithToken),
       );
 
+      await txn.insert(DatabaseTables.auditLogs, {
+        'id': _uuid.v4(),
+        'entity_type': 'ACCOUNT',
+        'entity_id': accountWithToken.id,
+        'action': 'CREATE',
+        'previous_value_json': null,
+        'new_value_json': jsonEncode(accountWithToken.toMap()),
+        'timestamp': DateTime.now().toIso8601String(),
+      });
+
       try {
         final tokenId = _uuid.v4();
-        await txn.insert(
-          DatabaseTables.sensitiveTokens,
-          {
-            'token_id': tokenId,
-            'user_id': account.userId ?? 'usr_demo_primary',
-            'masked_value': account.maskedReference ?? '•••• ${account.id.substring(account.id.length >= 4 ? account.id.length - 4 : 0)}',
-            'tokenized_surrogate': token,
-            'created_at': DateTime.now().toIso8601String(),
-          },
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
+        await txn.insert(DatabaseTables.sensitiveTokens, {
+          'token_id': tokenId,
+          'user_id': accountWithToken.userId ?? 'usr_demo_primary',
+          'masked_value':
+              accountWithToken.maskedReference ??
+              '•••• ${accountWithToken.id.substring(accountWithToken.id.length >= 4 ? accountWithToken.id.length - 4 : 0)}',
+          'tokenized_surrogate': token,
+          'created_at': DateTime.now().toIso8601String(),
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
       } catch (_) {}
     });
   }
 
-  Future<void> updateAccount(Account account) async {
+  Future<void> updateAccount(Account account, {String? userId}) async {
     final db = await _dbManager.database;
-    final token = (account.accountToken != null && account.accountToken!.isNotEmpty)
-        ? account.accountToken!
-        : account.token;
-
-    final accountWithToken = account.copyWith(accountToken: token);
 
     await db.transaction((txn) async {
-      final existing = await txn.query(
+      final ownerClause = _ownerClause(userId);
+      final existingRows = await txn.query(
         DatabaseTables.accounts,
-        where: 'id = ?',
-        whereArgs: [account.id],
+        where: 'id = ? AND is_deleted = 0$ownerClause',
+        whereArgs: [account.id, ..._ownerArgs(userId)],
         limit: 1,
       );
+      if (existingRows.isEmpty) {
+        if (userId != null) {
+          throw const AccountValidationException('Account not found.');
+        }
+        return;
+      }
+
+      final existingAcc = Account.fromMap(existingRows.single);
+      final token =
+          (account.accountToken != null && account.accountToken!.isNotEmpty)
+          ? account.accountToken!
+          : existingAcc.token;
+
+      // Preserve immutable currency, opening balance, and current balance
+      // during metadata updates so ledger reconciliation stays intact.
+      final validated = _validateForUpdate(account, existingAcc, token);
+
       final updatedCount = await txn.update(
         DatabaseTables.accounts,
-        accountWithToken.toMap(),
+        validated.toMap(),
         where: 'id = ?',
-        whereArgs: [account.id],
+        whereArgs: [validated.id],
       );
       if (updatedCount == 0) return;
 
-      final hasSyncState = account.userId == null
+      final hasSyncState = validated.userId == null
           ? false
           : (await txn.query(
               'sync_state',
               columns: ['entity_id'],
-              where:
-                  'owner_id = ? AND entity_type = ? AND entity_id = ?',
-              whereArgs: [account.userId, 'account', account.id],
+              where: 'owner_id = ? AND entity_type = ? AND entity_id = ?',
+              whereArgs: [validated.userId, 'account', validated.id],
               limit: 1,
             )).isNotEmpty;
       final payloadChanged =
-          existing.isNotEmpty &&
-          jsonEncode(_accountSyncPayload(Account.fromMap(existing.single))) !=
-              jsonEncode(_accountSyncPayload(accountWithToken));
-      if (existing.isNotEmpty && (!hasSyncState || payloadChanged)) {
+          jsonEncode(_accountSyncPayload(existingAcc)) !=
+          jsonEncode(_accountSyncPayload(validated));
+      if (!hasSyncState || payloadChanged) {
         await _syncOutbox.enqueueLinkedMutation(
           transaction: txn,
-          localOwnerId: account.userId,
+          localOwnerId: validated.userId,
           entityType: 'account',
-          entityId: account.id,
+          entityId: validated.id,
           operation: 'update',
-          payload: _accountSyncPayload(accountWithToken),
+          payload: _accountSyncPayload(validated),
         );
       }
 
+      await txn.insert(DatabaseTables.auditLogs, {
+        'id': _uuid.v4(),
+        'entity_type': 'ACCOUNT',
+        'entity_id': validated.id,
+        'action': 'UPDATE',
+        'previous_value_json': jsonEncode(existingAcc.toMap()),
+        'new_value_json': jsonEncode(validated.toMap()),
+        'timestamp': DateTime.now().toIso8601String(),
+      });
+
       try {
-        await txn.insert(
-          DatabaseTables.sensitiveTokens,
-          {
-            'token_id': 'tok_id_${account.id}',
-            'user_id': account.userId ?? 'usr_demo_primary',
-            'masked_value': account.maskedReference ?? '•••• ${account.id.substring(account.id.length >= 4 ? account.id.length - 4 : 0)}',
-            'tokenized_surrogate': token,
-            'created_at': DateTime.now().toIso8601String(),
-          },
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
+        await txn.insert(DatabaseTables.sensitiveTokens, {
+          'token_id': 'tok_id_${validated.id}',
+          'user_id': validated.userId ?? 'usr_demo_primary',
+          'masked_value':
+              validated.maskedReference ??
+              '•••• ${validated.id.substring(validated.id.length >= 4 ? validated.id.length - 4 : 0)}',
+          'tokenized_surrogate': token,
+          'created_at': DateTime.now().toIso8601String(),
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
       } catch (_) {}
     });
   }
 
+  /// Updates an account's operational status ('active', 'frozen', 'closed')
+  /// without modifying or deleting any historical transactions or balances.
+  Future<void> updateAccountStatus(
+    String id,
+    String status, {
+    String? userId,
+  }) async {
+    final normalizedStatus = AccountValidation.normalizeStatus(status);
+    final db = await _dbManager.database;
+
+    await db.transaction((txn) async {
+      final ownerClause = _ownerClause(userId);
+      final existingRows = await txn.query(
+        DatabaseTables.accounts,
+        where: 'id = ? AND is_deleted = 0$ownerClause',
+        whereArgs: [id, ..._ownerArgs(userId)],
+        limit: 1,
+      );
+      if (existingRows.isEmpty) {
+        throw const AccountValidationException('Account not found.');
+      }
+      final existingAcc = Account.fromMap(existingRows.single);
+      final updatedAcc = existingAcc.copyWith(status: normalizedStatus);
+
+      await txn.update(
+        DatabaseTables.accounts,
+        {'status': normalizedStatus},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+
+      await _syncOutbox.enqueueLinkedMutation(
+        transaction: txn,
+        localOwnerId: existingAcc.userId,
+        entityType: 'account',
+        entityId: id,
+        operation: 'update',
+        payload: _accountSyncPayload(updatedAcc),
+      );
+
+      await txn.insert(DatabaseTables.auditLogs, {
+        'id': _uuid.v4(),
+        'entity_type': 'ACCOUNT',
+        'entity_id': id,
+        'action': normalizedStatus == 'closed' ? 'ARCHIVE' : 'STATUS_UPDATE',
+        'previous_value_json': jsonEncode({'status': existingAcc.status}),
+        'new_value_json': jsonEncode({'status': normalizedStatus}),
+        'timestamp': DateTime.now().toIso8601String(),
+      });
+    });
+  }
+
+  /// Archives an account by setting its status to 'closed' while preserving all history.
+  Future<void> archiveAccount(String id, {String? userId}) async {
+    await updateAccountStatus(id, 'closed', userId: userId);
+  }
+
   /// Rotates the cryptographic security token of an existing account
-  Future<Account> rotateAccountToken(String accountId) async {
-    final account = await getAccountById(accountId);
-    if (account == null) throw Exception('Account not found');
+  Future<Account> rotateAccountToken(String accountId, {String? userId}) async {
+    final account = await getAccountById(accountId, userId: userId);
+    if (account == null) {
+      throw const AccountValidationException('Account not found');
+    }
 
     final newToken = CryptoUtils.generateAccountToken();
     final updated = account.copyWith(accountToken: newToken);
-    await updateAccount(updated);
+    await updateAccount(updated, userId: userId);
     return updated;
   }
 
-  /// Get stats about an account prior to deletion (total transactions and balance)
-  Future<Map<String, dynamic>> getAccountTransactionStats(String id) async {
-    final db = await _dbManager.database;
-    final res = await db.rawQuery(
-      '''
-      SELECT COUNT(*) AS count 
-      FROM ${DatabaseTables.transactions} 
-      WHERE is_deleted = 0 AND (source_account_id = ? OR destination_account_id = ?)
-      ''',
-      [id, id],
+  Future<Map<String, int>> _queryReferenceBreakdown(
+    DatabaseExecutor executor,
+    String accountId,
+  ) async {
+    Future<int> count(String sql, List<Object?> args) async {
+      final rows = await executor.rawQuery(sql, args);
+      return (rows.first.values.first as num?)?.toInt() ?? 0;
+    }
+
+    final transactions = await count(
+      'SELECT COUNT(*) FROM ${DatabaseTables.transactions} '
+      'WHERE is_deleted = 0 AND (source_account_id = ? OR destination_account_id = ?)',
+      [accountId, accountId],
     );
-    final count = (res.first['count'] as num?)?.toInt() ?? 0;
-    final account = await getAccountById(id);
+    final recurring = await count(
+      'SELECT COUNT(*) FROM ${DatabaseTables.recurringTransactions} '
+      'WHERE is_active = 1 AND (source_account_id = ? OR destination_account_id = ?)',
+      [accountId, accountId],
+    );
+    final budgets = await count(
+      'SELECT COUNT(*) FROM ${DatabaseTables.budgets} '
+      'WHERE is_deleted = 0 AND account_id = ?',
+      [accountId],
+    );
+    final loans = await count(
+      'SELECT COUNT(*) FROM ${DatabaseTables.loans} WHERE account_id = ?',
+      [accountId],
+    );
+    final loanRepayments = await count(
+      'SELECT COUNT(*) FROM ${DatabaseTables.loanRepayments} WHERE account_id = ?',
+      [accountId],
+    );
+    final paymentRecords = await count(
+      'SELECT COUNT(*) FROM ${DatabaseTables.paymentRecords} '
+      'WHERE source_account_id = ? OR destination_account_id = ?',
+      [accountId, accountId],
+    );
+    final financialGoals = await count(
+      'SELECT COUNT(*) FROM ${DatabaseTables.financialGoals} WHERE linked_account_id = ?',
+      [accountId],
+    );
+    final investments = await count(
+      'SELECT COUNT(*) FROM ${DatabaseTables.investments} '
+      'WHERE is_deleted = 0 AND account_id = ?',
+      [accountId],
+    );
+    final attachments = await count(
+      'SELECT COUNT(*) FROM ${DatabaseTables.attachments} WHERE account_id = ?',
+      [accountId],
+    );
+    final adjustments = await count(
+      'SELECT COUNT(*) FROM ${DatabaseTables.accountAdjustments} WHERE account_id = ?',
+      [accountId],
+    );
+    final householdShares = await count(
+      'SELECT COUNT(*) FROM ${DatabaseTables.householdAccountShares} '
+      'WHERE account_id = ? AND revoked_at IS NULL',
+      [accountId],
+    );
 
     return {
-      'transactionCount': count,
+      'transactions': transactions,
+      'recurringTransactions': recurring,
+      'budgets': budgets,
+      'loans': loans,
+      'loanRepayments': loanRepayments,
+      'paymentRecords': paymentRecords,
+      'financialGoals': financialGoals,
+      'investments': investments,
+      'attachments': attachments,
+      'adjustments': adjustments,
+      'householdShares': householdShares,
+    };
+  }
+
+  Future<bool> hasActiveReferences(String accountId) async {
+    final db = await _dbManager.database;
+    final breakdown = await _queryReferenceBreakdown(db, accountId);
+    return breakdown.values.any((count) => count > 0);
+  }
+
+  /// Get stats about an account prior to deletion or archiving.
+  Future<Map<String, dynamic>> getAccountTransactionStats(
+    String id, {
+    String? userId,
+  }) async {
+    final db = await _dbManager.database;
+    final account = await getAccountById(
+      id,
+      userId: userId,
+      includeDeleted: false,
+    );
+    if (account == null) {
+      throw const AccountValidationException('Account not found.');
+    }
+    final breakdown = await _queryReferenceBreakdown(db, id);
+    final txCount = breakdown['transactions'] ?? 0;
+    final totalReferences = breakdown.values.fold<int>(0, (a, b) => a + b);
+    return {
+      'transactionCount': txCount,
+      'totalReferenceCount': totalReferences,
+      'hasActiveReferences': totalReferences > 0,
+      'referenceBreakdown': breakdown,
       'currentBalance': account?.currentBalance ?? 0.0,
+      'currency': account?.currency ?? 'INR',
       'accountName': account?.name ?? 'Account',
     };
   }
 
-  /// Atomically soft-deletes an account and handles all associated transactions and references cleanly
-  Future<void> deleteAccount(String id) async {
+  /// Safely soft-deletes an account ONLY when no active financial history exists.
+  /// Matches the backend contract (`409 CONFLICT`): accounts with active financial
+  /// references throw [AccountHasHistoryException] and must be archived instead,
+  /// ensuring associated transactions and paired balances are never silently deleted.
+  Future<void> deleteAccount(String id, {String? userId}) async {
     final db = await _dbManager.database;
 
     await db.transaction((txn) async {
+      final ownerClause = _ownerClause(userId);
       final accountMaps = await txn.query(
         DatabaseTables.accounts,
-        where: 'id = ?',
-        whereArgs: [id],
+        where: 'id = ? AND is_deleted = 0$ownerClause',
+        whereArgs: [id, ..._ownerArgs(userId)],
         limit: 1,
       );
 
       if (accountMaps.isEmpty) return;
       final acc = Account.fromMap(accountMaps.first);
 
-      // 1. Fetch active transactions linked to this account
-      final txRows = await txn.query(
-        DatabaseTables.transactions,
-        where: 'is_deleted = 0 AND (source_account_id = ? OR destination_account_id = ?)',
-        whereArgs: [id, id],
-      );
-      for (final row in txRows) {
-        final sourceAccountRows = await txn.query(
-          DatabaseTables.accounts,
-          columns: ['user_id'],
-          where: 'id = ?',
-          whereArgs: [row['source_account_id']],
-          limit: 1,
-        );
-        if (sourceAccountRows.isEmpty ||
-            sourceAccountRows.single['user_id'] != acc.userId) {
-          continue;
-        }
-        await _syncOutbox.enqueueLinkedMutation(
-          transaction: txn,
-          localOwnerId: acc.userId,
-          entityType: 'transaction',
-          entityId: row['id'] as String,
-          operation: 'delete',
-          payload: {'id': row['id'] as String},
+      final breakdown = await _queryReferenceBreakdown(txn, id);
+      final hasHistory = breakdown.values.any((count) => count > 0);
+      if (hasHistory) {
+        throw AccountHasHistoryException(
+          id,
+          'Account "${acc.name}" has existing financial history and cannot be '
+          'deleted. Archive (close) the account instead to preserve ledger history.',
         );
       }
 
-      // 2. Adjust paired transfer accounts to preserve ledger mathematical consistency
-      for (final row in txRows) {
-        final type = row['type'] as String?;
-        final amount = (row['amount'] as num?)?.toDouble() ?? 0.0;
-        final src = row['source_account_id'] as String?;
-        final dest = row['destination_account_id'] as String?;
-
-        if (type == 'transfer' && amount > 0) {
-          if (src == id && dest != null && dest != id) {
-            // Money was transferred to dest account; reverse the credit from dest
-            await txn.rawUpdate(
-              'UPDATE ${DatabaseTables.accounts} SET current_balance = current_balance - ? WHERE id = ?',
-              [amount, dest],
-            );
-          } else if (dest == id && src != null && src != id) {
-            // Money was transferred from src account; restore the debit to src
-            await txn.rawUpdate(
-              'UPDATE ${DatabaseTables.accounts} SET current_balance = current_balance + ? WHERE id = ?',
-              [amount, src],
-            );
-          }
-        }
-      }
-
-      // 3. Mark all associated transactions as deleted
-      await txn.update(
-        DatabaseTables.transactions,
-        {
-          'is_deleted': 1,
-          'updated_at': DateTime.now().toIso8601String(),
-        },
-        where: 'source_account_id = ? OR destination_account_id = ?',
-        whereArgs: [id, id],
-      );
-
-      // 4. Deactivate recurring transactions linked to this account
-      await txn.update(
-        DatabaseTables.recurringTransactions,
-        {'is_active': 0},
-        where: 'source_account_id = ? OR destination_account_id = ?',
-        whereArgs: [id, id],
-      );
-
-      // 5. Unlink financial goals referencing this account
-      await txn.update(
-        DatabaseTables.financialGoals,
-        {'linked_account_id': null},
-        where: 'linked_account_id = ?',
-        whereArgs: [id],
-      );
-
-      // 6. Close associated loans
-      await txn.update(
-        DatabaseTables.loans,
-        {'status': 'closed'},
-        where: 'account_id = ?',
-        whereArgs: [id],
-      );
-
-      // 7. Mark the account itself as deleted
+      // Safe soft-delete for unreferenced accounts only
       await txn.update(
         DatabaseTables.accounts,
         {'is_deleted': 1, 'status': 'closed'},
@@ -366,27 +527,100 @@ class AccountRepository {
         payload: {'id': id},
       );
 
-      // 9. Record in audit logs
-      await txn.insert(
-        DatabaseTables.auditLogs,
-        {
-          'id': _uuid.v4(),
-          'entity_type': 'ACCOUNT',
-          'entity_id': id,
-          'action': 'DELETE',
-          'previous_value_json': jsonEncode(acc.toMap()),
-          'new_value_json': null,
-          'timestamp': DateTime.now().toIso8601String(),
-        },
-      );
+      await txn.insert(DatabaseTables.auditLogs, {
+        'id': _uuid.v4(),
+        'entity_type': 'ACCOUNT',
+        'entity_id': id,
+        'action': 'DELETE',
+        'previous_value_json': jsonEncode(acc.toMap()),
+        'new_value_json': null,
+        'timestamp': DateTime.now().toIso8601String(),
+      });
     });
   }
 
-  Future<void> softDeleteAccount(String id) async {
-    await deleteAccount(id);
+  Future<void> softDeleteAccount(String id, {String? userId}) async {
+    await deleteAccount(id, userId: userId);
   }
 
-  /// Calculates total net worth: Total Assets - Total Liabilities
+  /// Computes local SQLite ledger reconciliation against completed transactions.
+  Future<AccountReconciliation> reconcileAccount(
+    String accountId, {
+    String? userId,
+  }) async {
+    final db = await _dbManager.database;
+    final ownerClause = _ownerClause(userId);
+    final accMaps = await db.query(
+      DatabaseTables.accounts,
+      where: 'id = ? AND is_deleted = 0$ownerClause',
+      whereArgs: [accountId, ..._ownerArgs(userId)],
+      limit: 1,
+    );
+    if (accMaps.isEmpty) {
+      throw const AccountValidationException('Account not found.');
+    }
+    final acc = Account.fromMap(accMaps.single);
+    final rows = await db.rawQuery(
+      '''
+      SELECT
+        COALESCE(SUM(CASE
+          WHEN status != 'completed' THEN 0.0
+          WHEN type IN ('income', 'refund', 'adjustment') AND source_account_id = ? THEN amount
+          WHEN type IN ('expense', 'reversal') AND source_account_id = ? THEN -amount
+          WHEN type = 'transfer' AND source_account_id = ? THEN -amount
+          WHEN type = 'transfer' AND destination_account_id = ? THEN amount
+          ELSE 0.0
+        END), 0.0) AS ledger_delta,
+        COUNT(*) AS active_tx_count
+      FROM ${DatabaseTables.transactions}
+      WHERE is_deleted = 0
+        AND (source_account_id = ? OR destination_account_id = ?)
+      ''',
+      [accountId, accountId, accountId, accountId, accountId, accountId],
+    );
+
+    final adjRows = await db.rawQuery(
+      'SELECT COUNT(*) AS cnt FROM ${DatabaseTables.accountAdjustments} WHERE account_id = ?',
+      [accountId],
+    );
+
+    final rawDelta = (rows.first['ledger_delta'] as num?)?.toDouble() ?? 0.0;
+    final ledgerDelta = AccountValidation.roundForCurrency(
+      rawDelta,
+      acc.currency,
+    );
+    final expected = AccountValidation.roundForCurrency(
+      acc.openingBalance + ledgerDelta,
+      acc.currency,
+    );
+    final stored = AccountValidation.roundForCurrency(
+      acc.currentBalance,
+      acc.currency,
+    );
+    final discrepancy = AccountValidation.roundForCurrency(
+      stored - expected,
+      acc.currency,
+    );
+    final isReconciled =
+        AccountValidation.toMinorUnits(discrepancy, acc.currency) == 0;
+
+    return AccountReconciliation(
+      accountId: acc.id,
+      currencyCode: acc.currency,
+      openingBalance: acc.openingBalance,
+      storedCurrentBalance: stored,
+      ledgerDelta: ledgerDelta,
+      expectedCurrentBalance: expected,
+      discrepancy: discrepancy,
+      isReconciled: isReconciled,
+      activeTransactionCount:
+          (rows.first['active_tx_count'] as num?)?.toInt() ?? 0,
+      adjustmentCount: (adjRows.first['cnt'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// Calculates per-currency and combined net worth metrics:
+  /// Total Assets - Total Liabilities across active non-deleted accounts.
   Future<Map<String, double>> getNetWorthSummary({String? userId}) async {
     final accounts = await getAllAccounts(userId: userId);
     double totalAssets = 0.0;
@@ -398,7 +632,6 @@ class AccountRepository {
     for (final acc in accounts) {
       final bal = acc.currentBalance;
       if (acc.isCreditCard) {
-        // Any credit card balance represents liability
         totalLiabilities += bal.abs();
       } else if (acc.isLoan) {
         if (acc.type.toLowerCase().contains('lent')) {
@@ -407,19 +640,25 @@ class AccountRepository {
           totalLiabilities += bal.abs();
         }
       } else {
-        // Standard bank/cash/investment accounts
         if (bal >= 0) {
           totalAssets += bal;
         } else {
-          // Negative balance (overdraft) is liability
           totalLiabilities += bal.abs();
         }
         final t = acc.type.toLowerCase();
         if (t.contains('cash')) {
           totalCash += bal > 0 ? bal : 0;
-        } else if (t.contains('bank') || t.contains('savings') || t.contains('current') || t.contains('salary') || t.contains('upi') || t.contains('wallet')) {
+        } else if (t.contains('bank') ||
+            t.contains('savings') ||
+            t.contains('current') ||
+            t.contains('salary') ||
+            t.contains('debit') ||
+            t.contains('upi') ||
+            t.contains('wallet')) {
           totalBank += bal > 0 ? bal : 0;
-        } else if (t.contains('fixed') || t.contains('deposit') || t.contains('investment')) {
+        } else if (t.contains('fixed') ||
+            t.contains('deposit') ||
+            t.contains('investment')) {
           totalInvestments += bal > 0 ? bal : 0;
         }
       }
@@ -432,10 +671,12 @@ class AccountRepository {
 
     if (userId != null) {
       if (userId == 'usr_demo_primary') {
-        invWhere += ' AND (account_id IN (SELECT id FROM ${DatabaseTables.accounts} WHERE user_id = ? OR user_id IS NULL) OR account_id IS NULL)';
+        invWhere +=
+            ' AND (account_id IN (SELECT id FROM ${DatabaseTables.accounts} WHERE user_id = ? OR user_id IS NULL) OR account_id IS NULL)';
         invArgs.add(userId);
       } else {
-        invWhere += ' AND (account_id IN (SELECT id FROM ${DatabaseTables.accounts} WHERE user_id = ?) OR account_id IS NULL)';
+        invWhere +=
+            ' AND (account_id IN (SELECT id FROM ${DatabaseTables.accounts} WHERE user_id = ?) OR account_id IS NULL)';
         invArgs.add(userId);
       }
     }
@@ -457,21 +698,27 @@ class AccountRepository {
 
     if (userId != null) {
       if (userId == 'usr_demo_primary') {
-        loanWhere += ' AND (a.user_id = ? OR a.user_id IS NULL OR l.account_id IS NULL)';
+        loanWhere +=
+            ' AND (a.user_id = ? OR a.user_id IS NULL OR l.account_id IS NULL)';
         loanArgs.add(userId);
       } else {
-        loanWhere += ' AND (a.user_id = ? OR a.user_id IS NULL OR l.account_id IS NULL)';
+        loanWhere +=
+            ' AND (a.user_id = ? OR a.user_id IS NULL OR l.account_id IS NULL)';
         loanArgs.add(userId);
       }
     }
 
-    final loanQuery = '''
+    final loanQuery =
+        '''
       SELECT l.* FROM ${DatabaseTables.loans} l
       LEFT JOIN ${DatabaseTables.accounts} a ON l.account_id = a.id
       WHERE $loanWhere
     ''';
 
-    final loanMaps = await db.rawQuery(loanQuery, loanArgs.isNotEmpty ? loanArgs : null);
+    final loanMaps = await db.rawQuery(
+      loanQuery,
+      loanArgs.isNotEmpty ? loanArgs : null,
+    );
     for (final lMap in loanMaps) {
       final loanType = (lMap['loan_type'] as String?)?.toLowerCase() ?? '';
       final outBal = (lMap['outstanding_balance'] as num?)?.toDouble() ?? 0.0;
@@ -483,85 +730,120 @@ class AccountRepository {
     }
 
     return {
-      'netWorth': totalAssets - totalLiabilities,
       'totalAssets': totalAssets,
       'totalLiabilities': totalLiabilities,
+      'netWorth': totalAssets - totalLiabilities,
       'totalBank': totalBank,
       'totalCash': totalCash,
       'totalInvestments': totalInvestments,
     };
   }
 
-  /// Adjusts an account's balance to target newBalance without deleting/altering original transactions.
-  /// Records an entry in account_adjustments and a transaction of type 'adjustment'
-  /// so it appears in transaction history and reports.
+  /// Adjusts an active account's balance to [newBalance] without deleting/altering
+  /// original transactions. Inserts a completed ledger transaction ('adjustment' or
+  /// 'reversal') plus an [account_adjustments] audit row atomically.
   Future<AccountAdjustment> adjustAccountBalance({
     required String accountId,
     required double newBalance,
     required String reason,
     DateTime? timestamp,
+    String? userId,
   }) async {
+    final trimmedReason = reason.trim();
+    if (trimmedReason.isEmpty || trimmedReason.length > 1000) {
+      throw const AccountValidationException(
+        'Adjustment reason must contain 1 to 1000 characters.',
+      );
+    }
+
     final db = await _dbManager.database;
     final now = timestamp ?? DateTime.now();
     final adjustmentId = _uuid.v4();
     final txId = _uuid.v4();
 
     return await db.transaction((txn) async {
+      final ownerClause = _ownerClause(userId);
       final accRows = await txn.query(
         DatabaseTables.accounts,
-        where: 'id = ?',
-        whereArgs: [accountId],
+        where: 'id = ? AND is_deleted = 0$ownerClause',
+        whereArgs: [accountId, ..._ownerArgs(userId)],
         limit: 1,
       );
       if (accRows.isEmpty) {
-        throw Exception('Account with ID $accountId not found');
+        throw AccountValidationException(
+          'Account with ID $accountId not found',
+        );
       }
       final acc = Account.fromMap(accRows.first);
-      final prevBalance = acc.currentBalance;
-      final diff = newBalance - prevBalance;
-      final adjustmentType = diff >= 0 ? 'increase' : 'decrease';
-      final absAmount = diff.abs();
+      final normalizedStatus = AccountValidation.normalizeStatus(acc.status);
+      if (normalizedStatus != 'active') {
+        throw AccountValidationException(
+          'Balance adjustments require an active account (current status: $normalizedStatus).',
+        );
+      }
 
-      // 1. Update account current_balance
-      await txn.update(
-        DatabaseTables.accounts,
-        {'current_balance': newBalance},
-        where: 'id = ?',
-        whereArgs: [accountId],
+      final roundedTarget = AccountValidation.roundForCurrency(
+        newBalance,
+        acc.currency,
+      );
+      final prevBalance = AccountValidation.roundForCurrency(
+        acc.currentBalance,
+        acc.currency,
+      );
+      final diff = AccountValidation.roundForCurrency(
+        roundedTarget - prevBalance,
+        acc.currency,
+      );
+      final adjustmentType = diff >= 0 ? 'increase' : 'decrease';
+      final absAmount = AccountValidation.roundForCurrency(
+        diff.abs(),
+        acc.currency,
       );
 
-      // If difference is effectively zero, return without creating redundant transaction/adjustment records
-      if (absAmount < 0.001) {
+      if (AccountValidation.toMinorUnits(absAmount, acc.currency) == 0) {
         return AccountAdjustment(
           id: adjustmentId,
           accountId: accountId,
           previousBalance: prevBalance,
-          newBalance: newBalance,
+          newBalance: prevBalance,
           adjustmentAmount: 0.0,
           adjustmentType: 'increase',
-          reason: reason,
+          reason: trimmedReason,
           createdAt: now,
           transactionId: null,
         );
       }
 
-      // 2. Insert transaction FIRST so foreign key constraint in account_adjustments succeeds
-      final formattedDiff = diff >= 0 ? '+${diff.toStringAsFixed(2)}' : '-${absAmount.toStringAsFixed(2)}';
+      await txn.update(
+        DatabaseTables.accounts,
+        {'current_balance': roundedTarget},
+        where: 'id = ?',
+        whereArgs: [accountId],
+      );
+
+      final isPositive = diff >= 0;
+      final ledgerTxType = isPositive ? 'adjustment' : 'reversal';
+      final digits = AccountValidation.decimalDigitsForCurrency(acc.currency);
+      final formattedDiff = isPositive
+          ? '+${absAmount.toStringAsFixed(digits)}'
+          : '-${absAmount.toStringAsFixed(digits)}';
+
       final txMap = {
         'id': txId,
         'source_account_id': accountId,
         'destination_account_id': null,
-        'type': 'adjustment',
+        'type': ledgerTxType,
         'category_id': null,
         'amount': absAmount,
         'date': now.toIso8601String(),
         'description': 'Balance Adjustment ($formattedDiff)',
         'payee_payer': 'Account Adjustment',
         'payment_method': 'adjustment',
-        'reference_number': null,
+        'reference_number': 'acc-adj:$adjustmentId',
         'status': 'completed',
         'is_recurring_instance_of': null,
-        'notes': 'Balance adjusted: $reason. Prior: $prevBalance, New: $newBalance',
+        'notes':
+            'Balance adjusted: $trimmedReason. Prior: $prevBalance, New: $roundedTarget',
         'is_reconciled': 1,
         'created_at': now.toIso8601String(),
         'updated_at': now.toIso8601String(),
@@ -570,7 +852,7 @@ class AccountRepository {
       await txn.insert(
         DatabaseTables.transactions,
         txMap,
-        conflictAlgorithm: ConflictAlgorithm.replace,
+        conflictAlgorithm: ConflictAlgorithm.abort,
       );
       await _syncOutbox.enqueueLinkedMutation(
         transaction: txn,
@@ -580,42 +862,68 @@ class AccountRepository {
         operation: 'create',
         payload: {
           'id': txId,
-          'type': diff >= 0 ? 'adjustment' : 'reversal',
+          'type': ledgerTxType,
           'sourceAccountId': accountId,
           'destinationAccountId': null,
           'categoryId': null,
-          'amountDecimal': absAmount.toString(),
+          'amountDecimal': absAmount.toStringAsFixed(digits),
+          'amountMinor': AccountValidation.toMinorUnits(
+            absAmount,
+            acc.currency,
+          ),
           'currencyCode': acc.currency,
           'localDate': SyncOutboxRepository.localDate(now),
-          if (now.isUtc) 'occurredAtUtc': now.toIso8601String(),
+          'occurredAtUtc': now.toUtc().toIso8601String(),
+          'timezoneId': 'UTC',
           'description': txMap['description'],
+          'payeePayer': 'Account Adjustment',
+          'paymentMethod': 'adjustment',
+          'referenceNumber': 'acc-adj:$adjustmentId',
           'status': 'completed',
+          'notes': txMap['notes'],
         },
       );
 
-      // 3. Now insert into account_adjustments referencing the existing transaction
       final adjustment = AccountAdjustment(
         id: adjustmentId,
         accountId: accountId,
         previousBalance: prevBalance,
-        newBalance: newBalance,
+        newBalance: roundedTarget,
         adjustmentAmount: absAmount,
         adjustmentType: adjustmentType,
-        reason: reason,
+        reason: trimmedReason,
         createdAt: now,
         transactionId: txId,
       );
-      await txn.insert(
-        DatabaseTables.accountAdjustments,
-        adjustment.toMap(),
-      );
+      await txn.insert(DatabaseTables.accountAdjustments, adjustment.toMap());
+
+      await txn.insert(DatabaseTables.auditLogs, {
+        'id': _uuid.v4(),
+        'entity_type': 'ACCOUNT_ADJUSTMENT',
+        'entity_id': adjustmentId,
+        'action': 'CREATE',
+        'previous_value_json': jsonEncode({'current_balance': prevBalance}),
+        'new_value_json': jsonEncode(adjustment.toMap()),
+        'timestamp': now.toIso8601String(),
+      });
 
       return adjustment;
     });
   }
 
-  Future<List<AccountAdjustment>> getAccountAdjustments(String accountId) async {
+  Future<List<AccountAdjustment>> getAccountAdjustments(
+    String accountId, {
+    String? userId,
+  }) async {
     final db = await _dbManager.database;
+    final account = await getAccountById(
+      accountId,
+      userId: userId,
+      includeDeleted: false,
+    );
+    if (account == null) {
+      throw const AccountValidationException('Account not found.');
+    }
     final maps = await db.query(
       DatabaseTables.accountAdjustments,
       where: 'account_id = ?',
@@ -624,6 +932,16 @@ class AccountRepository {
     );
     return maps.map((m) => AccountAdjustment.fromMap(m)).toList();
   }
+
+  String _ownerClause(String? userId) {
+    if (userId == null) return '';
+    return userId == 'usr_demo_primary'
+        ? ' AND (user_id = ? OR user_id IS NULL)'
+        : ' AND user_id = ?';
+  }
+
+  List<Object?> _ownerArgs(String? userId) =>
+      userId == null ? const [] : [userId];
 
   Future<List<AccountAdjustment>> getAllAdjustments() async {
     final db = await _dbManager.database;
@@ -634,30 +952,223 @@ class AccountRepository {
     return maps.map((m) => AccountAdjustment.fromMap(m)).toList();
   }
 
-  Map<String, Object?> _accountSyncPayload(Account account) => {
-    'id': account.id,
-    'name': account.name,
-    'type': account.type,
-    'currencyCode': account.currency,
-    // Keep decimal compatibility fields for older sync consumers while the
-    // canonical financial value remains the integer minor-unit field.
-    'openingBalanceDecimal': account.openingBalance.toStringAsFixed(2),
-    'currentBalanceDecimal': account.currentBalance.toStringAsFixed(2),
-    'openingBalanceMinor': _toMinorUnits(account.openingBalance, account.currency),
-    'status': account.status,
-    if (account.institution != null) 'institution': account.institution,
-    if (account.openedAt != null)
-      'openedAt': account.openedAt!.toIso8601String().substring(0, 10),
-    if (account.notes != null) 'notes': account.notes,
-  };
+  /// Returns per-account sync status badges ('local_only', 'pending', 'retry',
+  /// 'blocked', 'conflict', 'synced') by inspecting local SQLite sync tables.
+  Future<Map<String, String>> getAccountSyncStatuses({String? userId}) async {
+    final db = await _dbManager.database;
+    final effectiveUserId = userId ?? 'usr_demo_primary';
 
-  int _toMinorUnits(double amount, String currency) {
-    const zeroDigits = {'JPY', 'KRW', 'VND'};
-    const threeDigits = {'BHD', 'JOD', 'KWD', 'OMR', 'TND'};
-    final digits = zeroDigits.contains(currency) ? 0 : threeDigits.contains(currency) ? 3 : 2;
-    final factor = digits == 0 ? 1 : digits == 3 ? 1000 : 100;
-    return (amount * factor).round();
+    final linkRows = await db.query(
+      'sync_account_links',
+      columns: ['local_owner_id'],
+      where: 'local_owner_id = ?',
+      whereArgs: [effectiveUserId],
+      limit: 1,
+    );
+    if (linkRows.isEmpty) {
+      return const {};
+    }
+
+    final result = <String, String>{};
+
+    final stateRows = await db.query(
+      'sync_state',
+      columns: ['entity_id', 'server_revision'],
+      where: "owner_id = ? AND entity_type = 'account'",
+      whereArgs: [effectiveUserId],
+    );
+    for (final row in stateRows) {
+      final entityId = row['entity_id'] as String?;
+      final rev = (row['server_revision'] as num?)?.toInt() ?? 0;
+      if (entityId != null && rev > 0) {
+        result[entityId] = 'synced';
+      }
+    }
+
+    final outboxRows = await db.query(
+      'sync_outbox',
+      columns: ['entity_id', 'status'],
+      where:
+          "owner_id = ? AND entity_type = 'account' AND status != 'acknowledged'",
+      whereArgs: [effectiveUserId],
+      orderBy: 'rowid ASC',
+    );
+    for (final row in outboxRows) {
+      final entityId = row['entity_id'] as String?;
+      final status = row['status'] as String?;
+      if (entityId != null && status != null) {
+        result[entityId] = status;
+      }
+    }
+
+    final conflictRows = await db.query(
+      'sync_conflicts',
+      columns: ['entity_id'],
+      where: "owner_id = ? AND entity_type = 'account' AND status = 'open'",
+      whereArgs: [effectiveUserId],
+    );
+    for (final row in conflictRows) {
+      final entityId = row['entity_id'] as String?;
+      if (entityId != null) {
+        result[entityId] = 'conflict';
+      }
+    }
+
+    return result;
   }
 
-}
+  Account _validateForCreate(Account account) {
+    final name = AccountValidation.validateName(account.name);
+    final type = AccountValidation.canonicalizeType(account.type);
+    final currency = AccountValidation.validateCurrencyCode(account.currency);
+    final status = AccountValidation.normalizeStatus(account.status);
+    final institution = AccountValidation.validateOptionalText(
+      account.institution,
+      AccountValidation.maxInstitutionLength,
+      'Institution',
+    );
+    final maskedReference = AccountValidation.validateOptionalText(
+      account.maskedReference,
+      AccountValidation.maxReferenceLength,
+      'Masked reference',
+    );
+    final opening = AccountValidation.roundForCurrency(
+      account.openingBalance,
+      currency,
+    );
+    final current = AccountValidation.roundForCurrency(
+      account.currentBalance,
+      currency,
+    );
+    final creditLimit = AccountValidation.validateCreditLimit(
+      account.creditLimit,
+      currency,
+    );
+    final interestRate = AccountValidation.validateInterestRate(
+      account.interestRate,
+    );
 
+    return account.copyWith(
+      name: name,
+      type: type,
+      currency: currency,
+      status: status,
+      institution: institution,
+      maskedReference: maskedReference,
+      openingBalance: opening,
+      currentBalance: current,
+      creditLimit: creditLimit,
+      interestRate: interestRate,
+      notes: account.notes?.trim().isEmpty == true
+          ? null
+          : account.notes?.trim(),
+    );
+  }
+
+  Account _validateForUpdate(Account incoming, Account existing, String token) {
+    final incomingCurrency = AccountValidation.validateCurrencyCode(
+      incoming.currency,
+    );
+    if (incomingCurrency != existing.currency.toUpperCase()) {
+      throw const AccountValidationException(
+        'Account currency is immutable after creation.',
+      );
+    }
+    if (AccountValidation.toMinorUnits(
+          incoming.openingBalance,
+          existing.currency,
+        ) !=
+        AccountValidation.toMinorUnits(
+          existing.openingBalance,
+          existing.currency,
+        )) {
+      throw const AccountValidationException(
+        'Opening balance is immutable after creation.',
+      );
+    }
+    if (AccountValidation.toMinorUnits(
+          incoming.currentBalance,
+          existing.currency,
+        ) !=
+        AccountValidation.toMinorUnits(
+          existing.currentBalance,
+          existing.currency,
+        )) {
+      throw const AccountValidationException(
+        'Current balance cannot be edited directly; record a transaction or balance adjustment instead.',
+      );
+    }
+
+    final name = AccountValidation.validateName(incoming.name);
+    final type = AccountValidation.canonicalizeType(incoming.type);
+    final status = AccountValidation.normalizeStatus(incoming.status);
+    final institution = AccountValidation.validateOptionalText(
+      incoming.institution,
+      AccountValidation.maxInstitutionLength,
+      'Institution',
+    );
+    final maskedReference = AccountValidation.validateOptionalText(
+      incoming.maskedReference,
+      AccountValidation.maxReferenceLength,
+      'Masked reference',
+    );
+    final creditLimit = AccountValidation.validateCreditLimit(
+      incoming.creditLimit,
+      existing.currency,
+    );
+    final interestRate = AccountValidation.validateInterestRate(
+      incoming.interestRate,
+    );
+
+    return Account(
+      id: existing.id,
+      userId: existing.userId ?? incoming.userId,
+      accountToken: token,
+      name: name,
+      type: type,
+      institution: institution,
+      maskedReference: maskedReference,
+      openingBalance: existing.openingBalance,
+      currentBalance: existing.currentBalance,
+      currency: existing.currency,
+      status: status,
+      creditLimit: creditLimit,
+      interestRate: interestRate,
+      openedAt: incoming.openedAt ?? existing.openedAt,
+      notes: incoming.notes?.trim().isEmpty == true
+          ? null
+          : incoming.notes?.trim(),
+      isDeleted: existing.isDeleted,
+    );
+  }
+
+  Map<String, Object?> _accountSyncPayload(Account account) {
+    final digits = AccountValidation.decimalDigitsForCurrency(account.currency);
+    final canonicalType = AccountValidation.canonicalizeType(account.type);
+    final normalizedStatus = AccountValidation.normalizeStatus(account.status);
+    return {
+      'id': account.id,
+      'name': account.name,
+      'type': canonicalType,
+      'currencyCode': account.currency,
+      'openingBalanceDecimal': account.openingBalance.toStringAsFixed(digits),
+      'currentBalanceDecimal': account.currentBalance.toStringAsFixed(digits),
+      'openingBalanceMinor': AccountValidation.toMinorUnits(
+        account.openingBalance,
+        account.currency,
+      ),
+      'status': normalizedStatus,
+      'creditLimitMinor': AccountValidation.toMinorUnits(
+        account.creditLimit,
+        account.currency,
+      ),
+      'interestRate': account.interestRate,
+      if (account.institution != null) 'institution': account.institution,
+      if (account.maskedReference != null)
+        'maskedReference': account.maskedReference,
+      if (account.openedAt != null)
+        'openedAt': account.openedAt!.toIso8601String().substring(0, 10),
+      if (account.notes != null) 'notes': account.notes,
+    };
+  }
+}

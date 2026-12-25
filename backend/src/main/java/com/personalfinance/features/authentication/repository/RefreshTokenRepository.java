@@ -18,4 +18,5 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshTokenEntity
     List<RefreshTokenEntity> findAllByFamilyIdAndRevokedAtIsNull(String familyId);
     List<RefreshTokenEntity> findAllByOwnerIdAndDeviceIdAndRevokedAtIsNull(String ownerId, String deviceId);
     Optional<RefreshTokenEntity> findByTokenHash(String tokenHash);
+    List<RefreshTokenEntity> findAllByOwnerIdAndRevokedAtIsNull(String ownerId);
 }

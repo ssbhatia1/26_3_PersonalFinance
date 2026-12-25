@@ -15,6 +15,18 @@ public interface TransactionRepository extends JpaRepository<TransactionEntity, 
     boolean existsByOwnerIdAndReferenceNumberAndDeletedAtIsNull(String ownerId, String referenceNumber);
     List<TransactionEntity> findAllByOwnerIdAndDeletedAtIsNullOrderByOccurredAtUtcDescIdDesc(String ownerId);
     Optional<TransactionEntity> findByIdAndOwnerIdAndDeletedAtIsNull(String id, String ownerId);
+    Optional<TransactionEntity> findByIdAndDeletedAtIsNull(String id);
+
+    @Query("""
+            select t
+            from TransactionEntity t
+            where t.deletedAt is null
+              and (t.sourceAccountId in :accountIds
+                   or t.destinationAccountId in :accountIds)
+            order by t.occurredAtUtc desc, t.id desc
+            """)
+    List<TransactionEntity> findAllByAccessibleAccountIds(
+            @Param("accountIds") List<String> accountIds);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from TransactionEntity t where t.id = :id and t.ownerId = :ownerId and t.deletedAt is null")

@@ -8,11 +8,13 @@ import com.personalfinance.features.users.service.UserProfileService;
 import com.personalfinance.features.users.service.UserSettingsService;
 import com.personalfinance.features.users.dto.UpdateUserSettingsRequest;
 import com.personalfinance.features.users.dto.UserSettingsResponse;
+import com.personalfinance.features.users.dto.ChangePasswordRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -40,6 +42,12 @@ public class UserProfileController {
     public ApiResponse<UserProfileResponse> update(@Valid @RequestBody UpdateProfileRequest request) {
         return ApiResponse.ok("Profile updated",
                 profileService.update(currentUserContext.requireCurrentPrincipalName(), request));
+    }
+
+    @PostMapping("/password")
+    public ApiResponse<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        profileService.changePassword(currentUserContext.requireCurrentPrincipalName(), request);
+        return ApiResponse.ok("Password updated; active refresh sessions were revoked", null);
     }
 
     @GetMapping("/settings")

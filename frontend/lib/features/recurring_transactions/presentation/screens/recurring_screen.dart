@@ -6,6 +6,7 @@ import '../../../../core/utils/date_formatter.dart';
 import '../../data/models/payment_record.dart';
 import '../../data/models/recurring_transaction.dart';
 import '../providers/recurring_provider.dart';
+import '../../../accounts/presentation/providers/account_provider.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 import '../widgets/edit_payment_record_dialog.dart';
 import '../widgets/flexible_payment_dialog.dart';
@@ -55,7 +56,7 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> with SingleTi
   void _showUndoPaymentSnackBar(PaymentRecordModel payment, double amount) {
     if (!mounted) return;
     final settings = ref.read(settingsProvider);
-    final curr = settings.currency;
+    final curr = _currencyForAccount(payment.sourceAccountId, settings.currency);
 
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -192,7 +193,7 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> with SingleTi
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scheduled & Recurring'),
+        title: const Text('Bills & Scheduled Payments'),
         actions: [
           IconButton(
             icon: const Icon(Icons.play_circle_outline_rounded),
@@ -250,12 +251,17 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> with SingleTi
     bool isDark,
   ) {
     final schedules = recurringAsync.value ?? [];
-    final activeCount = schedules.where((s) => s.isActive).length;
-
     final upcomingList = upcomingAsync.value ?? [];
     final now = DateTime.now();
-    final pendingCount = upcomingList.where((p) => p.isPending || p.dueDate.isBefore(now)).length;
-    final upcoming7DaysCount = upcomingList.where((p) => p.dueDate.isBefore(now.add(const Duration(days: 7)))).length;
+    final today = DateTime(now.year, now.month, now.day);
+    final weekEnd = today.add(const Duration(days: 7));
+    final activeBills = schedules.where((s) => s.isActive && s.isExpense).length;
+    final overdueBills = upcomingList.where((p) => p.isExpense && p.isOverdue).length;
+    final dueWithin7Days = upcomingList.where((p) {
+      if (!p.isExpense) return false;
+      final dueDay = DateTime(p.dueDate.year, p.dueDate.month, p.dueDate.day);
+      return !dueDay.isBefore(today) && !dueDay.isAfter(weekEnd);
+    }).length;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -269,17 +275,17 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> with SingleTi
             child: _kpiItem(
               icon: Icons.repeat_rounded,
               color: AppColors.primary,
-              label: 'Active Schedules',
-              value: '$activeCount',
+              label: 'Active Bills',
+              value: '$activeBills',
             ),
           ),
           Container(width: 1, height: 32, color: Colors.grey.withOpacity(0.3)),
           Expanded(
             child: _kpiItem(
               icon: Icons.warning_amber_rounded,
-              color: pendingCount > 0 ? AppColors.expense : Colors.grey,
-              label: 'Due Now / Pending',
-              value: '$pendingCount',
+              color: overdueBills > 0 ? AppColors.error : Colors.grey,
+              label: 'Overdue Bills',
+              value: '$overdueBills',
             ),
           ),
           Container(width: 1, height: 32, color: Colors.grey.withOpacity(0.3)),
@@ -288,12 +294,19 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> with SingleTi
               icon: Icons.event_available_rounded,
               color: AppColors.income,
               label: 'Due in 7 Days',
-              value: '$upcoming7DaysCount',
+              value: '$dueWithin7Days',
             ),
           ),
         ],
       ),
     );
+  }
+
+  String _currencyForAccount(String accountId, String fallbackCurrency) {
+    for (final account in ref.read(accountProvider).accounts) {
+      if (account.id == accountId) return account.currency;
+    }
+    return fallbackCurrency;
   }
 
   Widget _kpiItem({required IconData icon, required Color color, required String label, required String value}) {
@@ -417,7 +430,10 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> with SingleTi
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Text(
-                              CurrencyFormatter.format(r.amount, symbol: curr),
+                              CurrencyFormatter.format(
+                                r.amount,
+                                symbol: _currencyForAccount(r.sourceAccountId, curr),
+                              ),
                               style: TextStyle(
                                 fontWeight: FontWeight.w900,
                                 fontSize: 16,
@@ -531,17 +547,19 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> with SingleTi
           separatorBuilder: (_, __) => const SizedBox(height: 12),
           itemBuilder: (ctx, idx) {
             final p = items[idx];
-            final isDueOrPast = p.isPending || p.dueDate.isBefore(now);
-            final daysUntil = p.dueDate.difference(now).inDays;
+            final today = DateTime(now.year, now.month, now.day);
+            final dueDay = DateTime(p.dueDate.year, p.dueDate.month, p.dueDate.day);
+            final daysUntil = dueDay.difference(today).inDays;
+            final isDueOrPast = p.isOverdue || p.isPending || daysUntil == 0;
 
             String statusLabel;
             Color statusColor;
-            if (p.isPending) {
+            if (p.isOverdue) {
+              statusLabel = 'Overdue';
+              statusColor = AppColors.error;
+            } else if (p.isPending) {
               statusLabel = 'Pending Review';
               statusColor = AppColors.primary;
-            } else if (isDueOrPast) {
-              statusLabel = 'Due Now';
-              statusColor = AppColors.expense;
             } else if (daysUntil == 0) {
               statusLabel = 'Due Today';
               statusColor = AppColors.expense;
@@ -601,7 +619,10 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> with SingleTi
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Text(
-                              CurrencyFormatter.format(p.amount, symbol: curr),
+                              CurrencyFormatter.format(
+                                p.amount,
+                                symbol: _currencyForAccount(p.sourceAccountId, curr),
+                              ),
                               style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
                             ),
                             if (p.isFlexible)
@@ -784,7 +805,10 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> with SingleTi
                                   ),
                                 ),
                                 Text(
-                                  CurrencyFormatter.format(record.amount, symbol: curr),
+                                  CurrencyFormatter.format(
+                                    record.amount,
+                                    symbol: _currencyForAccount(record.sourceAccountId, curr),
+                                  ),
                                   style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: statusColor),
                                 ),
                                 const SizedBox(width: 6),
@@ -812,7 +836,9 @@ class _RecurringScreenState extends ConsumerState<RecurringScreen> with SingleTi
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: Text(
-                                    record.status.toUpperCase(),
+                                    record.isExpense && record.isCompleted
+                                        ? 'PAID'
+                                        : record.status.toUpperCase(),
                                     style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
                                   ),
                                 ),

@@ -23,6 +23,9 @@ public class UserEntity {
     @Column(name = "email", nullable = false, length = 320)
     private String email;
 
+    @Column(name = "username", length = 64)
+    private String username;
+
     @Column(name = "full_name", nullable = false, length = 200)
     private String fullName;
 
@@ -54,9 +57,13 @@ public class UserEntity {
 
     public String getId() { return id; }
     public String getEmail() { return email; }
+    public String getUsername() { return username; }
+    public void setEmail(String email) { this.email = email; }
+    public void setUsername(String username) { this.username = username; }
     public String getFullName() { return fullName; }
     public void setFullName(String fullName) { this.fullName = fullName; }
     public String getPasswordHash() { return passwordHash; }
+    public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
     public String getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

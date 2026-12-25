@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_finance/core/database/app_database.dart';
 import 'package:personal_finance/features/accounts/data/models/account.dart';
+import 'package:personal_finance/features/accounts/data/models/account_validation.dart';
 import 'package:personal_finance/features/accounts/data/repositories/account_repository.dart';
 import 'package:personal_finance/features/transactions/data/models/transaction.dart';
 import 'package:personal_finance/features/transactions/data/repositories/transaction_repository.dart';
@@ -172,7 +173,7 @@ void main() {
   );
 
   test(
-    'account deletion atomically queues related transaction tombstones',
+    'account deletion protects referenced accounts, archive queues update, and unreferenced deletion queues tombstone',
     () async {
       final accountRepository = AccountRepository(databaseManager);
       final transactionRepository = TransactionRepository(databaseManager);
@@ -196,9 +197,27 @@ void main() {
 
       await accountRepository.createAccount(account);
       await transactionRepository.createTransaction(tx);
-      await accountRepository.deleteAccount(account.id);
+
+      await expectLater(
+        () => accountRepository.deleteAccount(account.id),
+        throwsA(isA<AccountHasHistoryException>()),
+      );
 
       final db = await databaseManager.database;
+      final mutationsBeforeTxDelete = await db.query(
+        'sync_outbox',
+        columns: ['entity_type', 'entity_id', 'operation'],
+        orderBy: 'rowid',
+      );
+      expect(mutationsBeforeTxDelete.map((row) => row['operation']), [
+        'create',
+        'create',
+      ]);
+
+      await accountRepository.archiveAccount(account.id);
+      await transactionRepository.deleteTransaction(tx.id);
+      await accountRepository.deleteAccount(account.id);
+
       final mutations = await db.query(
         'sync_outbox',
         columns: ['entity_type', 'entity_id', 'operation'],
@@ -207,12 +226,14 @@ void main() {
       expect(mutations.map((row) => row['operation']), [
         'create',
         'create',
+        'update',
         'delete',
         'delete',
       ]);
       expect(mutations.map((row) => row['entity_id']), [
         account.id,
         tx.id,
+        account.id,
         tx.id,
         account.id,
       ]);
@@ -222,6 +243,15 @@ void main() {
           columns: ['is_deleted'],
           where: 'id = ?',
           whereArgs: [tx.id],
+        )).single['is_deleted'],
+        1,
+      );
+      expect(
+        (await db.query(
+          'accounts',
+          columns: ['is_deleted'],
+          where: 'id = ?',
+          whereArgs: [account.id],
         )).single['is_deleted'],
         1,
       );

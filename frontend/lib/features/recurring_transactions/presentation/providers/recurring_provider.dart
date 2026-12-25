@@ -7,29 +7,50 @@ import '../../../authentication/presentation/providers/auth_provider.dart';
 import '../../../../shared/providers/database_provider.dart';
 import '../../../transactions/presentation/providers/transaction_provider.dart';
 
-class RecurringNotifier extends Notifier<AsyncValue<List<RecurringTransaction>>> {
+class RecurringNotifier
+    extends Notifier<AsyncValue<List<RecurringTransaction>>> {
   RecurringRepository get _repo => ref.read(recurringRepositoryProvider);
   Future<void>? _loadInFlight;
   Future<int>? _processInFlight;
+  int _loadGeneration = 0;
+
+  String _requireUserId() {
+    final userId = ref.read(authProvider).user?.id;
+    if (userId == null || userId.isEmpty) {
+      throw StateError('Sign in before managing scheduled payments.');
+    }
+    return userId;
+  }
 
   @override
   AsyncValue<List<RecurringTransaction>> build() {
-    Future.microtask(loadRecurring);
+    final userId = ref.watch(authProvider).user?.id;
+    Future.microtask(() => loadRecurring(userId: userId));
     return const AsyncValue.loading();
   }
 
   void reset() {
+    _loadGeneration++;
     state = const AsyncValue.data([]);
   }
 
   Future<void> loadRecurring({String? userId}) async {
-    final existing = _loadInFlight;
-    if (existing != null) {
-      await existing;
+    final activeUserId = userId ?? ref.read(authProvider).user?.id;
+    if (activeUserId == null || activeUserId.isEmpty) {
+      _loadGeneration++;
+      if (ref.mounted) state = const AsyncValue.data([]);
       return;
     }
 
-    final operation = _loadRecurring(userId: userId);
+    final existing = _loadInFlight;
+    if (existing != null) await existing;
+    if (!ref.mounted || ref.read(authProvider).user?.id != activeUserId) return;
+
+    final generation = ++_loadGeneration;
+    final operation = _loadRecurring(
+      userId: activeUserId,
+      generation: generation,
+    );
     _loadInFlight = operation;
     try {
       await operation;
@@ -40,44 +61,72 @@ class RecurringNotifier extends Notifier<AsyncValue<List<RecurringTransaction>>>
     }
   }
 
-  Future<void> _loadRecurring({String? userId}) async {
+  Future<void> _loadRecurring({
+    required String userId,
+    required int generation,
+  }) async {
     try {
-      final activeUserId = userId ?? ref.read(authProvider).user?.id;
-      final list = await _repo.getAllRecurring(userId: activeUserId);
-      if (!ref.mounted) return;
+      final list = await _repo.getAllRecurring(userId: userId);
+      if (!ref.mounted ||
+          generation != _loadGeneration ||
+          ref.read(authProvider).user?.id != userId) {
+        return;
+      }
       state = AsyncValue.data(list);
     } catch (e, st) {
-      if (!ref.mounted) return;
+      if (!ref.mounted ||
+          generation != _loadGeneration ||
+          ref.read(authProvider).user?.id != userId) {
+        return;
+      }
       state = AsyncValue.error(e, st);
     }
   }
 
-  Future<void> createRecurring(RecurringTransaction item, {bool createInitialPaymentRecord = true}) async {
-    await _repo.createRecurring(item, createInitialPaymentRecord: createInitialPaymentRecord);
+  Future<void> createRecurring(
+    RecurringTransaction item, {
+    bool createInitialPaymentRecord = true,
+  }) async {
+    final userId = _requireUserId();
+    await _repo.createRecurring(
+      item,
+      userId: userId,
+      createInitialPaymentRecord: createInitialPaymentRecord,
+    );
     await loadRecurring();
     _refreshRelatedProviders();
   }
 
   Future<void> updateRecurring(RecurringTransaction item) async {
-    await _repo.updateRecurring(item);
+    await _repo.updateRecurring(item, userId: _requireUserId());
     await loadRecurring();
     _refreshRelatedProviders();
   }
 
   Future<void> toggleActive(String id, bool isActive) async {
-    await _repo.toggleActive(id, isActive);
+    await _repo.toggleActive(id, isActive, userId: _requireUserId());
     await loadRecurring();
     _refreshRelatedProviders();
   }
 
   Future<void> deleteRecurring(String id) async {
-    await _repo.deleteRecurring(id);
+    await _repo.deleteRecurring(id, userId: _requireUserId());
     await loadRecurring();
     _refreshRelatedProviders();
   }
 
-  Future<void> executePayment(String paymentRecordId, {double? overrideAmount, DateTime? executionDate}) async {
-    await _repo.executePayment(paymentRecordId, overrideAmount: overrideAmount, executionDate: executionDate);
+  Future<void> executePayment(
+    String paymentRecordId, {
+    double? overrideAmount,
+    DateTime? executionDate,
+  }) async {
+    final userId = _requireUserId();
+    await _repo.executePayment(
+      paymentRecordId,
+      userId: userId,
+      overrideAmount: overrideAmount,
+      executionDate: executionDate,
+    );
     await loadRecurring();
     await ref.read(transactionProvider.notifier).loadTransactions();
     await ref.read(accountProvider.notifier).loadAccounts();
@@ -85,7 +134,7 @@ class RecurringNotifier extends Notifier<AsyncValue<List<RecurringTransaction>>>
   }
 
   Future<void> undoPayment(String paymentRecordId) async {
-    await _repo.undoPayment(paymentRecordId);
+    await _repo.undoPayment(paymentRecordId, userId: _requireUserId());
     await loadRecurring();
     await ref.read(transactionProvider.notifier).loadTransactions();
     await ref.read(accountProvider.notifier).loadAccounts();
@@ -93,7 +142,7 @@ class RecurringNotifier extends Notifier<AsyncValue<List<RecurringTransaction>>>
   }
 
   Future<void> updatePaymentRecord(PaymentRecordModel record) async {
-    await _repo.updatePaymentRecord(record);
+    await _repo.updatePaymentRecord(record, userId: _requireUserId());
     await loadRecurring();
     await ref.read(transactionProvider.notifier).loadTransactions();
     await ref.read(accountProvider.notifier).loadAccounts();
@@ -101,13 +150,24 @@ class RecurringNotifier extends Notifier<AsyncValue<List<RecurringTransaction>>>
   }
 
   Future<void> skipPayment(String paymentRecordId, {String? reason}) async {
-    await _repo.skipPayment(paymentRecordId, reason: reason);
+    await _repo.skipPayment(
+      paymentRecordId,
+      userId: _requireUserId(),
+      reason: reason,
+    );
     await loadRecurring();
     _refreshRelatedProviders();
   }
 
-  Future<void> failPayment(String paymentRecordId, {required String failureReason}) async {
-    await _repo.failPayment(paymentRecordId, failureReason: failureReason);
+  Future<void> failPayment(
+    String paymentRecordId, {
+    required String failureReason,
+  }) async {
+    await _repo.failPayment(
+      paymentRecordId,
+      userId: _requireUserId(),
+      failureReason: failureReason,
+    );
     await loadRecurring();
     _refreshRelatedProviders();
   }
@@ -133,7 +193,9 @@ class RecurringNotifier extends Notifier<AsyncValue<List<RecurringTransaction>>>
     final initialLoad = _loadInFlight;
     if (initialLoad != null) await initialLoad;
 
-    final count = await _repo.processDueRecurringTransactions();
+    final userId = ref.read(authProvider).user?.id;
+    if (userId == null || userId.isEmpty) return 0;
+    final count = await _repo.processDueRecurringTransactions(userId: userId);
     if (!ref.mounted) return count;
     await loadRecurring();
     if (count > 0 && ref.mounted) {
@@ -154,47 +216,84 @@ class RecurringNotifier extends Notifier<AsyncValue<List<RecurringTransaction>>>
 }
 
 final recurringProvider =
-    NotifierProvider<RecurringNotifier, AsyncValue<List<RecurringTransaction>>>(RecurringNotifier.new);
+    NotifierProvider<RecurringNotifier, AsyncValue<List<RecurringTransaction>>>(
+      RecurringNotifier.new,
+    );
 
 /// Provider for upcoming and pending payment records
-final upcomingPaymentsProvider = FutureProvider<List<PaymentRecordModel>>((ref) async {
+final upcomingPaymentsProvider = FutureProvider<List<PaymentRecordModel>>((
+  ref,
+) async {
+  final userId = ref.watch(authProvider).user?.id;
+  if (userId == null || userId.isEmpty) return [];
   final repo = ref.watch(recurringRepositoryProvider);
-  return repo.getUpcomingAndPendingPayments(daysAhead: 30);
+  final accounts = await ref
+      .watch(accountRepositoryProvider)
+      .getAllAccounts(userId: userId);
+  return repo.getUpcomingAndPendingPayments(
+    userId: userId,
+    daysAhead: 30,
+    ownedAccountIds: accounts.map((account) => account.id).toSet(),
+  );
 });
 
 /// Provider for payment records with status filter
-final paymentRecordsProvider = FutureProvider.family<List<PaymentRecordModel>, String>((ref, statusFilter) async {
-  final repo = ref.watch(recurringRepositoryProvider);
-  return repo.getPaymentRecords(status: statusFilter == 'all' ? null : statusFilter);
-});
+final paymentRecordsProvider =
+    FutureProvider.family<List<PaymentRecordModel>, String>((
+      ref,
+      statusFilter,
+    ) async {
+      final userId = ref.watch(authProvider).user?.id;
+      if (userId == null || userId.isEmpty) return [];
+      final repo = ref.watch(recurringRepositoryProvider);
+      final accounts = await ref
+          .watch(accountRepositoryProvider)
+          .getAllAccounts(userId: userId);
+      return repo.getPaymentRecords(
+        userId: userId,
+        status: statusFilter == 'all' ? null : statusFilter,
+        ownedAccountIds: accounts.map((account) => account.id).toSet(),
+      );
+    });
 
 /// Provider for Payment & Recurring Analytics in Reports
-final paymentAnalyticsProvider = FutureProvider.family<Map<String, dynamic>, String>((ref, periodKey) async {
-  final repo = ref.watch(recurringRepositoryProvider);
-  final now = DateTime.now();
+final paymentAnalyticsProvider =
+    FutureProvider.family<Map<String, dynamic>, String>((ref, periodKey) async {
+      final userId = ref.watch(authProvider).user?.id;
+      if (userId == null || userId.isEmpty) return {};
+      final repo = ref.watch(recurringRepositoryProvider);
+      final accounts = await ref
+          .watch(accountRepositoryProvider)
+          .getAllAccounts(userId: userId);
+      final now = DateTime.now();
 
-  DateTime start;
-  DateTime end = DateTime(now.year, now.month, now.day, 23, 59, 59);
+      DateTime start;
+      DateTime end = DateTime(now.year, now.month, now.day, 23, 59, 59);
 
-  switch (periodKey) {
-    case 'last_month':
-      start = DateTime(now.year, now.month - 1, 1);
-      end = DateTime(now.year, now.month, 0, 23, 59, 59);
-      break;
-    case 'last_3_months':
-      start = DateTime(now.year, now.month - 2, 1);
-      break;
-    case 'last_6_months':
-      start = DateTime(now.year, now.month - 5, 1);
-      break;
-    case 'ytd':
-      start = DateTime(now.year, 1, 1);
-      break;
-    case 'this_month':
-    default:
-      start = DateTime(now.year, now.month, 1);
-      break;
-  }
+      switch (periodKey) {
+        case 'last_month':
+          start = DateTime(now.year, now.month - 1, 1);
+          end = DateTime(now.year, now.month, 0, 23, 59, 59);
+          break;
+        case 'last_3_months':
+          start = DateTime(now.year, now.month - 2, 1);
+          break;
+        case 'last_6_months':
+          start = DateTime(now.year, now.month - 5, 1);
+          break;
+        case 'ytd':
+          start = DateTime(now.year, 1, 1);
+          break;
+        case 'this_month':
+        default:
+          start = DateTime(now.year, now.month, 1);
+          break;
+      }
 
-  return repo.getPaymentAnalytics(startDate: start, endDate: end);
-});
+      return repo.getPaymentAnalytics(
+        startDate: start,
+        endDate: end,
+        userId: userId,
+        ownedAccountIds: accounts.map((account) => account.id).toSet(),
+      );
+    });

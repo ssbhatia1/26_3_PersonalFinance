@@ -34,7 +34,9 @@ class BackupValidationService {
       _validateTables(decoded);
       return decoded;
     }
-    if (decoded['metadata'] is! Map) throw const FormatException('Invalid backup structure.');
+    if (decoded['metadata'] is! Map) {
+      throw const FormatException('Invalid backup structure.');
+    }
 
     final metadata = Map<String, dynamic>.from(decoded['metadata'] as Map);
     final version = metadata['version'];
@@ -64,7 +66,9 @@ class BackupValidationService {
     final payload = Map<String, dynamic>.from(decoded)..remove('metadata');
     _validateTables(payload, strictRelationships: true);
     if (_requiredV2Keys.any((key) => !payload.containsKey(key))) {
-      throw const FormatException('Backup is missing one or more required data tables.');
+      throw const FormatException(
+        'Backup is missing one or more required data tables.',
+      );
     }
     final counts = metadata['counts'];
     if (counts is! Map) {
@@ -99,8 +103,51 @@ class BackupValidationService {
         for (final row in rows.cast<Map>()) {
           final id = row[primaryKey];
           if (id is! String || id.isEmpty || !ids.add(id)) {
-            throw FormatException('Backup table "$key" has a missing or duplicate "$primaryKey".');
+            throw FormatException(
+              'Backup table "$key" has a missing or duplicate "$primaryKey".',
+            );
           }
+        }
+      }
+    }
+    if (payload['attachments'] is List) {
+      for (final rawAttachment in (payload['attachments'] as List).cast<Map>()) {
+        final encoded = rawAttachment['backupContentBase64'];
+        final expectedHash = rawAttachment['backupContentSha256'];
+        if (encoded == null && expectedHash == null) continue;
+        if (encoded is! String || expectedHash is! String) {
+          throw const FormatException(
+            'Backup attachment integrity metadata is invalid.',
+          );
+        }
+        final List<int> bytes;
+        try {
+          bytes = base64Decode(encoded);
+        } on FormatException {
+          throw const FormatException('Backup attachment data is invalid.');
+        }
+        if (bytes.length > 10 * 1024 * 1024 ||
+            sha256.convert(bytes).toString() != expectedHash) {
+          throw const FormatException(
+            'Backup attachment failed its integrity check.',
+          );
+        }
+      }
+    }
+    if (payload['notes'] is List) {
+      final userIds = _ids(payload, 'users');
+      for (final row in (payload['notes'] as List).cast<Map>()) {
+        if (row['owner_id'] is! String ||
+            (row['owner_id'] as String).isEmpty ||
+            !userIds.contains(row['owner_id']) ||
+            row['title'] is! String ||
+            row['content'] is! String ||
+            (row['title'] as String).trim().isEmpty ||
+            (row['title'] as String).length > 160 ||
+            (row['content'] as String).length > 100000) {
+          throw const FormatException(
+            'Backup contains an invalid financial note.',
+          );
         }
       }
     }
@@ -110,12 +157,18 @@ class BackupValidationService {
     final transactions = _ids(payload, 'transactions');
     final recurring = _ids(payload, 'recurringTransactions');
     final loans = _ids(payload, 'loans');
+    final users = _ids(payload, 'users');
+    _check(payload, 'accounts', {'user_id': users});
+    _check(payload, 'budgets', {'owner_id': users});
     _check(payload, 'transactions', {
       'source_account_id': accounts,
       'destination_account_id': accounts,
       'category_id': categories,
     });
-    _check(payload, 'budgets', {'account_id': accounts, 'category_id': categories});
+    _check(payload, 'budgets', {
+      'account_id': accounts,
+      'category_id': categories,
+    });
     _check(payload, 'recurringTransactions', {
       'source_account_id': accounts,
       'destination_account_id': accounts,
@@ -161,21 +214,45 @@ class BackupValidationService {
       for (final entry in references.entries) {
         final id = row[entry.key];
         if (id != null && (id is! String || !entry.value.contains(id))) {
-          throw FormatException('Backup $table record references an invalid ${entry.key}.');
+          throw FormatException(
+            'Backup $table record references an invalid ${entry.key}.',
+          );
         }
       }
     }
   }
 
   static const _knownTableKeys = <String>{
-    'accounts', 'categories', 'transactions', 'budgets', 'recurringTransactions',
-    'paymentRecords', 'loans', 'loanRepayments', 'investments', 'financialGoals',
-    'settings', 'users', 'accountAdjustments', 'attachments',
+    'accounts',
+    'categories',
+    'transactions',
+    'budgets',
+    'recurringTransactions',
+    'paymentRecords',
+    'loans',
+    'loanRepayments',
+    'investments',
+    'financialGoals',
+    'settings',
+    'users',
+    'accountAdjustments',
+    'attachments',
+    'notes',
   };
 
   static const _requiredV2Keys = <String>{
-    'accounts', 'categories', 'transactions', 'budgets', 'recurringTransactions',
-    'paymentRecords', 'loans', 'loanRepayments', 'investments', 'financialGoals',
-    'settings', 'accountAdjustments', 'attachments',
+    'accounts',
+    'categories',
+    'transactions',
+    'budgets',
+    'recurringTransactions',
+    'paymentRecords',
+    'loans',
+    'loanRepayments',
+    'investments',
+    'financialGoals',
+    'settings',
+    'accountAdjustments',
+    'attachments',
   };
 }

@@ -74,6 +74,13 @@ public class AuthenticationService {
         UserEntity user = userRepository.save(new UserEntity(
                 UUID.randomUUID().toString(), email, request.fullName().trim(),
                 passwordEncoder.encode(request.password())));
+        String username = request.username() == null || request.username().isBlank()
+                ? "user_" + user.getId().substring(0, 12)
+                : request.username().trim().toLowerCase(Locale.ROOT);
+        if (userRepository.existsByUsernameIgnoreCaseAndIdNot(username, user.getId())) {
+            throw new ConflictException("Username is already in use");
+        }
+        user.setUsername(username);
         DeviceEntity device = registerOrUpdateDevice(user.getId(), request.device());
         auditLogService.record(user.getId(), device.getId(), "user", user.getId(), "register");
         return createSession(user, device, UUID.randomUUID().toString());

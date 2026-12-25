@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/currency_metrics.dart';
 import '../../data/models/account.dart';
+import '../../data/models/account_validation.dart';
 import '../providers/account_provider.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 
@@ -31,8 +33,11 @@ class _AccountAdjustmentDialogState extends ConsumerState<AccountAdjustmentDialo
   @override
   void initState() {
     super.initState();
+    final digits = AccountValidation.decimalDigitsForCurrency(
+      widget.account.currency,
+    );
     _newBalanceController = TextEditingController(
-      text: widget.account.currentBalance.toStringAsFixed(2),
+      text: widget.account.currentBalance.toStringAsFixed(digits),
     );
   }
 
@@ -45,7 +50,11 @@ class _AccountAdjustmentDialogState extends ConsumerState<AccountAdjustmentDialo
 
   double get _targetBalance {
     final text = _newBalanceController.text.trim();
-    return double.tryParse(text) ?? widget.account.currentBalance;
+    return AccountValidation.parseFinancialAmount(
+          text,
+          widget.account.currency,
+        ) ??
+        widget.account.currentBalance;
   }
 
   double get _difference => _targetBalance - widget.account.currentBalance;
@@ -132,7 +141,13 @@ class _AccountAdjustmentDialogState extends ConsumerState<AccountAdjustmentDialo
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
-    final curr = settings.currency;
+    final curr = CurrencyMetricsCalculator.symbolForCode(
+      widget.account.currency,
+      settings.currency,
+    );
+    final maxDecimals = AccountValidation.decimalDigitsForCurrency(
+      widget.account.currency,
+    );
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final diff = _difference;
     final isIncrease = diff > 0;
@@ -224,10 +239,16 @@ class _AccountAdjustmentDialogState extends ConsumerState<AccountAdjustmentDialo
                   controller: _newBalanceController,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
                   inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'^-?\d*\.?\d{0,2}')),
+                    FilteringTextInputFormatter.allow(
+                      RegExp(
+                        maxDecimals == 0
+                            ? r'^-?\d*'
+                            : '^-?\\d*\\.?\\d{0,$maxDecimals}',
+                      ),
+                    ),
                   ],
                   decoration: InputDecoration(
-                    labelText: 'Actual / New Balance *',
+                    labelText: 'Actual / New Balance (${widget.account.currency}) *',
                     prefixText: '$curr ',
                     hintText: 'Enter correct actual balance',
                   ),
@@ -236,8 +257,12 @@ class _AccountAdjustmentDialogState extends ConsumerState<AccountAdjustmentDialo
                     if (val == null || val.trim().isEmpty) {
                       return 'Enter actual balance';
                     }
-                    if (double.tryParse(val.trim()) == null) {
-                      return 'Enter a valid number';
+                    if (AccountValidation.parseFinancialAmount(
+                          val,
+                          widget.account.currency,
+                        ) ==
+                        null) {
+                      return 'Enter a valid amount (max $maxDecimals decimals)';
                     }
                     return null;
                   },

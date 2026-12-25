@@ -141,6 +141,115 @@ void main() {
       );
     });
 
+    test(
+      'profile update persists locally and password change verifies current password',
+      () async {
+        final user = await authRepo.register(
+          email: 'profile-local@example.com',
+          username: 'profile_local',
+          password: 'local-password-123',
+          fullName: 'Local Profile',
+        );
+        final updated = await authRepo.updateProfile(
+          userId: user.id,
+          fullName: 'Updated Local Profile',
+          email: 'updated-local@example.com',
+          username: 'updated_local',
+        );
+        expect(updated.fullName, 'Updated Local Profile');
+        expect(updated.email, 'updated-local@example.com');
+        expect(updated.username, 'updated_local');
+        expect(
+          await authRepo.verifyCurrentPassword(
+            userId: user.id,
+            password: 'local-password-123',
+          ),
+          isTrue,
+        );
+        expect(
+          await authRepo.verifyCurrentPassword(
+            userId: user.id,
+            password: 'wrong-password-123',
+          ),
+          isFalse,
+        );
+        final changed = await authRepo.changePassword(
+          userId: user.id,
+          currentPassword: 'local-password-123',
+          newPassword: 'updated-local-password-456',
+        );
+        expect(
+          await authRepo.verifyCurrentPassword(
+            userId: user.id,
+            password: 'updated-local-password-456',
+          ),
+          isTrue,
+        );
+        expect(changed.passwordHash, isNot('updated-local-password-456'));
+      },
+    );
+
+    test(
+      'backend-confirmed password change replaces a stale local password hash',
+      () async {
+        final user = await authRepo.register(
+          email: 'stale-password@example.com',
+          username: 'stale_password',
+          password: 'old-local-password-123',
+          fullName: 'Stale Password',
+        );
+
+        final updated = await authRepo.storePasswordAfterBackendConfirmation(
+          userId: user.id,
+          newPassword: 'new-backend-password-456',
+        );
+
+        expect(
+          await authRepo.verifyCurrentPassword(
+            userId: user.id,
+            password: 'old-local-password-123',
+          ),
+          isFalse,
+        );
+        expect(
+          await authRepo.verifyCurrentPassword(
+            userId: user.id,
+            password: 'new-backend-password-456',
+          ),
+          isTrue,
+        );
+        expect(updated.passwordHash, isNot('new-backend-password-456'));
+      },
+    );
+
+    test(
+      'local-only password change still rejects an incorrect current password',
+      () async {
+        final user = await authRepo.register(
+          email: 'local-password@example.com',
+          username: 'local_password',
+          password: 'local-current-password-123',
+          fullName: 'Local Password',
+        );
+
+        await expectLater(
+          authRepo.changePassword(
+            userId: user.id,
+            currentPassword: 'stale-or-wrong-password',
+            newPassword: 'local-new-password-456',
+          ),
+          throwsA(isA<Exception>()),
+        );
+        expect(
+          await authRepo.verifyCurrentPassword(
+            userId: user.id,
+            password: 'local-current-password-123',
+          ),
+          isTrue,
+        );
+      },
+    );
+
     test('register rejects duplicate email address', () async {
       await authRepo.register(
         email: 'bob@example.com',

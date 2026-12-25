@@ -3,12 +3,211 @@ import 'package:sqflite/sqflite.dart';
 class DatabaseMigrations {
   DatabaseMigrations._();
 
-  static const int currentVersion = 14;
+  static const int currentVersion = 16;
+
+  static Future<void> applyV16(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tax_category_tags (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        category_id TEXT NOT NULL,
+        tax_classification TEXT NOT NULL CHECK (
+          tax_classification IN (
+            'taxable_income', 'exempt_income', 'deductible_expense',
+            'tax_paid', 'non_taxable'
+          )
+        ),
+        section_label TEXT,
+        notes TEXT,
+        updated_at TEXT NOT NULL,
+        UNIQUE (owner_id, category_id),
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_tax_category_tags_owner
+      ON tax_category_tags(owner_id, tax_classification);
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS households (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),
+        created_by_user_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE RESTRICT
+      );
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS household_members (
+        id TEXT PRIMARY KEY,
+        household_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('owner', 'admin', 'contributor', 'viewer')),
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('invited', 'active', 'revoked')),
+        invited_by_user_id TEXT,
+        invited_email TEXT,
+        joined_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (household_id, user_id),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (invited_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_household_members_user
+      ON household_members(user_id, status);
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS household_account_shares (
+        id TEXT PRIMARY KEY,
+        household_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        owner_user_id TEXT NOT NULL,
+        permission TEXT NOT NULL DEFAULT 'view' CHECK (permission IN ('view', 'transact', 'manage')),
+        shared_at TEXT NOT NULL,
+        revoked_at TEXT,
+        UNIQUE (household_id, account_id),
+        FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE CASCADE,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+        FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_household_account_shares_active
+      ON household_account_shares(household_id, revoked_at);
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS automation_rules (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        name TEXT NOT NULL CHECK (length(trim(name)) BETWEEN 1 AND 120),
+        trigger_type TEXT NOT NULL CHECK (
+          trigger_type IN ('transaction_created', 'budget_threshold', 'bill_due')
+        ),
+        condition_json TEXT NOT NULL CHECK (length(condition_json) > 0),
+        action_type TEXT NOT NULL CHECK (
+          action_type IN ('assign_category', 'create_notification', 'append_note')
+        ),
+        action_json TEXT NOT NULL CHECK (length(action_json) > 0),
+        priority INTEGER NOT NULL DEFAULT 100,
+        is_enabled INTEGER NOT NULL DEFAULT 1 CHECK (is_enabled IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_automation_rules_owner_priority
+      ON automation_rules(owner_id, is_enabled, priority, created_at);
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS automation_rule_executions (
+        id TEXT PRIMARY KEY,
+        rule_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        target_entity_type TEXT NOT NULL,
+        target_entity_id TEXT NOT NULL,
+        dedup_key TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('succeeded', 'failed', 'skipped')),
+        summary TEXT NOT NULL,
+        error_message TEXT,
+        executed_at TEXT NOT NULL,
+        UNIQUE (owner_id, rule_id, dedup_key),
+        FOREIGN KEY (rule_id) REFERENCES automation_rules(id) ON DELETE CASCADE,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_automation_executions_owner_time
+      ON automation_rule_executions(owner_id, executed_at DESC);
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS local_notifications (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        source_event_id TEXT NOT NULL,
+        title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 200),
+        body TEXT NOT NULL CHECK (length(body) <= 1000),
+        category TEXT NOT NULL DEFAULT 'automation',
+        is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
+        created_at TEXT NOT NULL,
+        UNIQUE (owner_id, source_event_id),
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_local_notifications_owner_created
+      ON local_notifications(owner_id, created_at DESC);
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS support_requests (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        subject TEXT NOT NULL CHECK (length(trim(subject)) BETWEEN 1 AND 160),
+        category TEXT NOT NULL CHECK (
+          category IN ('bug_report', 'data_recovery', 'billing_inquiry', 'feature_feedback', 'other')
+        ),
+        description TEXT NOT NULL CHECK (length(trim(description)) BETWEEN 1 AND 5000),
+        status TEXT NOT NULL DEFAULT 'local_draft' CHECK (
+          status IN ('local_draft', 'ready_to_export', 'exported_for_support')
+        ),
+        include_sanitized_diagnostics INTEGER NOT NULL DEFAULT 1 CHECK (include_sanitized_diagnostics IN (0, 1)),
+        diagnostic_snapshot_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_support_requests_owner_created
+      ON support_requests(owner_id, created_at DESC);
+    ''');
+  }
+
+  static Future<void> applyV15(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS financial_notes (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 160),
+        content TEXT NOT NULL CHECK (length(content) <= 100000),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_financial_notes_owner_updated
+      ON financial_notes(owner_id, updated_at DESC);
+    ''');
+    final attachmentColumns = await db.rawQuery(
+      'PRAGMA table_info(attachments)',
+    );
+    if (!attachmentColumns.any((column) => column['name'] == 'file_data')) {
+      await db.execute('ALTER TABLE attachments ADD COLUMN file_data BLOB;');
+    }
+  }
 
   /// Adds optional ownership/currency references for budget sync preparation.
   /// Existing budget rows deliberately remain unresolved and keep their REAL
   /// amount unchanged until the user confirms ownership and currency.
   static Future<void> applyV14(DatabaseExecutor db) async {
+    final budgetTables = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='budgets'",
+    );
+    if (budgetTables.isEmpty) {
+      return;
+    }
     final columns = await db.rawQuery('PRAGMA table_info(budgets)');
     final existing = columns.map((column) => column['name']).toSet();
     if (!existing.contains('owner_id')) {
@@ -21,7 +220,9 @@ class DatabaseMigrations {
       await db.execute('ALTER TABLE budgets ADD COLUMN currency_code TEXT;');
     }
     if (!existing.contains('amount_limit_minor')) {
-      await db.execute('ALTER TABLE budgets ADD COLUMN amount_limit_minor INTEGER;');
+      await db.execute(
+        'ALTER TABLE budgets ADD COLUMN amount_limit_minor INTEGER;',
+      );
     }
     if (!existing.contains('sync_status')) {
       await db.execute(

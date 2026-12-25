@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_finance/core/database/app_database.dart';
 import 'package:personal_finance/features/accounts/data/models/account.dart';
+import 'package:personal_finance/features/accounts/data/models/account_validation.dart';
 import 'package:personal_finance/features/categories/data/models/category.dart';
 import 'package:personal_finance/features/financial_goals/data/models/financial_goal.dart';
 import 'package:personal_finance/features/loans/data/models/loan.dart';
@@ -287,7 +288,7 @@ void main() {
     });
   });
 
-  group('Feature 3: Delete Account & Cascade Handling', () {
+  group('Feature 3: Non-Destructive Delete & Archive Handling', () {
     test('getAccountTransactionStats returns transaction count and balance before deletion', () async {
       final now = DateTime.now();
 
@@ -307,7 +308,7 @@ void main() {
       expect(stats['accountName'], equals('Salary Account'));
     });
 
-    test('deleteAccount cascades cleanly, adjusts paired accounts, and prevents data inconsistencies', () async {
+    test('deleteAccount protects accounts with history and archiveAccount closes cleanly', () async {
       final now = DateTime.now();
 
       // 1. Add an expense to acc_salary
@@ -349,18 +350,18 @@ void main() {
         startDate: now,
         nextExecutionDate: now.add(const Duration(days: 30)),
         isActive: true,
-      ));
+      ), userId: 'usr_demo_primary');
 
-      // 4. Link a loan
+      // 4. Link a loan (canonical loanType 'borrowed')
       await loanRepo.createLoan(Loan(
         id: 'loan_1',
         accountId: 'acc_salary',
         borrowerLenderName: 'HDFC Bank',
-        loanType: 'Personal',
+        loanType: 'borrowed',
         principal: 100000.0,
         outstandingBalance: 100000.0,
         startDate: now,
-      ));
+      ), userId: 'usr_demo_primary');
 
       // 5. Link a financial goal
       await goalRepo.createGoal(FinancialGoal(
@@ -372,39 +373,62 @@ void main() {
         linkedAccountId: 'acc_salary',
       ));
 
-      // Execute atomic cascade delete of acc_salary
-      await accountRepo.deleteAccount('acc_salary');
+      // Direct delete must refuse and throw AccountHasHistoryException
+      await expectLater(
+        () => accountRepo.deleteAccount('acc_salary'),
+        throwsA(isA<AccountHasHistoryException>()),
+      );
 
-      // VERIFICATIONS:
-      // A. Account is marked deleted
-      final activeAccounts = await accountRepo.getAllAccounts();
-      expect(activeAccounts.any((a) => a.id == 'acc_salary'), isFalse);
+      // VERIFICATIONS: Nothing was silently deleted or mutated
+      final salaryAfterBlockedDelete = await accountRepo.getAccountById('acc_salary');
+      expect(salaryAfterBlockedDelete, isNotNull);
+      expect(salaryAfterBlockedDelete?.isDeleted, isFalse);
 
-      final deletedAccount = await accountRepo.getAccountById('acc_salary');
-      expect(deletedAccount?.isDeleted, isTrue);
-
-      // B. Associated transactions are marked deleted
       final allTx = await txRepo.getTransactions(accountId: 'acc_salary');
-      expect(allTx, isEmpty);
+      expect(allTx.length, equals(2));
 
-      // C. Paired transfer account (acc_wallet) has transfer reversed so it holds no orphan balance
-      // 5000 - 3000 = 2000 restored!
-      final walletAfter = await accountRepo.getAccountById('acc_wallet');
-      expect(walletAfter?.currentBalance, equals(2000.0));
+      final walletAfterBlockedDelete = await accountRepo.getAccountById('acc_wallet');
+      expect(walletAfterBlockedDelete?.currentBalance, equals(5000.0));
 
-      // D. Recurring transaction is deactivated
-      final allRecurring = await recurringRepo.getAllRecurring();
-      final rec = allRecurring.firstWhere((r) => r.id == 'rec_salary');
-      expect(rec.isActive, isFalse);
+      final allRecurring = await recurringRepo.getAllRecurring(
+        userId: 'usr_demo_primary',
+      );
+      expect(allRecurring.firstWhere((r) => r.id == 'rec_salary').isActive, isTrue);
 
-      // E. Loan is closed
-      final activeLoans = await loanRepo.getAllLoans(status: 'active');
-      expect(activeLoans.any((l) => l.id == 'loan_1'), isFalse);
+      final activeLoans = await loanRepo.getAllLoans(
+        status: 'active',
+        userId: 'usr_demo_primary',
+      );
+      expect(activeLoans.any((l) => l.id == 'loan_1'), isTrue);
 
-      // F. Financial goal is unlinked (not deleted, but linkedAccountId is cleared)
       final goals = await goalRepo.getAllGoals();
-      final carGoal = goals.firstWhere((g) => g.id == 'goal_car');
-      expect(carGoal.linkedAccountId, isNull);
+      expect(goals.firstWhere((g) => g.id == 'goal_car').linkedAccountId, equals('acc_salary'));
+
+      // Non-destructive archive sets status = 'closed' while preserving full financial history
+      await accountRepo.archiveAccount('acc_salary');
+      final archived = await accountRepo.getAccountById('acc_salary');
+      expect(archived?.status, equals('closed'));
+      expect(archived?.isDeleted, isFalse);
+      expect((await txRepo.getTransactions(accountId: 'acc_salary')).length, equals(2));
+    });
+
+    test('deleteAccount soft-deletes an unreferenced account cleanly', () async {
+      await accountRepo.createAccount(const Account(
+        id: 'acc_empty_temp',
+        userId: 'usr_demo_primary',
+        name: 'Temporary Unused Account',
+        type: 'cash',
+        openingBalance: 0.0,
+        currentBalance: 0.0,
+      ));
+
+      expect(await accountRepo.hasActiveReferences('acc_empty_temp'), isFalse);
+      await accountRepo.deleteAccount('acc_empty_temp');
+
+      final activeAccounts = await accountRepo.getAllAccounts();
+      expect(activeAccounts.any((a) => a.id == 'acc_empty_temp'), isFalse);
+      final deleted = await accountRepo.getAccountById('acc_empty_temp', includeDeleted: true);
+      expect(deleted?.isDeleted, isTrue);
     });
   });
 }

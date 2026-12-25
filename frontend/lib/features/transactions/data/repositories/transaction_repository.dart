@@ -35,6 +35,7 @@ class TransactionRepository {
     TransactionModel tx,
   ) async {
     _validateTransaction(tx);
+    await _validateAccountsActive(txn, tx);
     await _applyBalanceDelta(txn, tx, isReversal: false);
     await txn.insert(
       DatabaseTables.transactions,
@@ -59,101 +60,120 @@ class TransactionRepository {
 
     final db = await _dbManager.database;
     await db.transaction((txn) async {
-      // 1. Fetch existing transaction
-      final existingMaps = await txn.query(
-        DatabaseTables.transactions,
-        where: 'id = ?',
-        whereArgs: [updatedTx.id],
-        limit: 1,
-      );
-
-      if (existingMaps.isEmpty) {
-        throw StateError('Transaction with id ${updatedTx.id} not found.');
-      }
-
-      final oldTx = TransactionModel.fromMap(existingMaps.first);
-
-      // 2. Reverse previous balance effects
-      await _applyBalanceDelta(txn, oldTx, isReversal: true);
-
-      // 3. Apply new balance effects
-      await _applyBalanceDelta(txn, updatedTx, isReversal: false);
-
-      // 4. Update transaction row
-      await txn.update(
-        DatabaseTables.transactions,
-        updatedTx.toMap(),
-        where: 'id = ?',
-        whereArgs: [updatedTx.id],
-      );
-
-      // 5. Record Audit Log
-      await txn.insert(
-        DatabaseTables.auditLogs,
-        {
-          'id': _uuid.v4(),
-          'entity_type': 'TRANSACTION',
-          'entity_id': updatedTx.id,
-          'action': 'UPDATE',
-          'previous_value_json': jsonEncode(oldTx.toMap()),
-          'new_value_json': jsonEncode(updatedTx.toMap()),
-          'timestamp': DateTime.now().toIso8601String(),
-        },
-      );
-
-      await _enqueueTransactionMutation(
-        txn,
-        updatedTx,
-        operation: 'update',
-      );
+      await updateTransactionInTransaction(txn, updatedTx);
     });
+  }
+
+  /// Updates a transaction within a caller-owned SQLite transaction.
+  Future<void> updateTransactionInTransaction(
+    DatabaseExecutor txn,
+    TransactionModel updatedTx,
+  ) async {
+    _validateTransaction(updatedTx);
+
+    // 1. Fetch existing transaction
+    final existingMaps = await txn.query(
+      DatabaseTables.transactions,
+      where: 'id = ?',
+      whereArgs: [updatedTx.id],
+      limit: 1,
+    );
+
+    if (existingMaps.isEmpty) {
+      throw StateError('Transaction with id ${updatedTx.id} not found.');
+    }
+
+    final oldTx = TransactionModel.fromMap(existingMaps.first);
+    await _validateAccountsActive(txn, updatedTx);
+
+    // 2. Reverse previous balance effects
+    await _applyBalanceDelta(txn, oldTx, isReversal: true);
+
+    // 3. Apply new balance effects
+    await _applyBalanceDelta(txn, updatedTx, isReversal: false);
+
+    // 4. Update transaction row
+    await txn.update(
+      DatabaseTables.transactions,
+      updatedTx.toMap(),
+      where: 'id = ?',
+      whereArgs: [updatedTx.id],
+    );
+
+    // 5. Record Audit Log
+    await txn.insert(
+      DatabaseTables.auditLogs,
+      {
+        'id': _uuid.v4(),
+        'entity_type': 'TRANSACTION',
+        'entity_id': updatedTx.id,
+        'action': 'UPDATE',
+        'previous_value_json': jsonEncode(oldTx.toMap()),
+        'new_value_json': jsonEncode(updatedTx.toMap()),
+        'timestamp': DateTime.now().toIso8601String(),
+      },
+    );
+
+    await _enqueueTransactionMutation(
+      txn,
+      updatedTx,
+      operation: 'update',
+    );
   }
 
   /// Soft-delete a transaction and reverse its balance effect atomically
   Future<void> deleteTransaction(String transactionId) async {
     final db = await _dbManager.database;
     await db.transaction((txn) async {
-      final existingMaps = await txn.query(
-        DatabaseTables.transactions,
-        where: 'id = ? AND is_deleted = 0',
-        whereArgs: [transactionId],
-        limit: 1,
-      );
-
-      if (existingMaps.isEmpty) return;
-      final tx = TransactionModel.fromMap(existingMaps.first);
-
-      // 1. Reverse balance effects
-      await _applyBalanceDelta(txn, tx, isReversal: true);
-
-      // 2. Mark soft deleted
-      await txn.update(
-        DatabaseTables.transactions,
-        {'is_deleted': 1, 'updated_at': DateTime.now().toIso8601String()},
-        where: 'id = ?',
-        whereArgs: [transactionId],
-      );
-
-      // 3. Audit log
-      await txn.insert(
-        DatabaseTables.auditLogs,
-        {
-          'id': _uuid.v4(),
-          'entity_type': 'TRANSACTION',
-          'entity_id': transactionId,
-          'action': 'DELETE',
-          'previous_value_json': jsonEncode(tx.toMap()),
-          'new_value_json': null,
-          'timestamp': DateTime.now().toIso8601String(),
-        },
-      );
-
-      await _enqueueTransactionMutation(
-        txn,
-        tx,
-        operation: 'delete',
-      );
+      await deleteTransactionInTransaction(txn, transactionId);
     });
+  }
+
+  /// Soft-deletes a transaction within a caller-owned SQLite transaction.
+  Future<void> deleteTransactionInTransaction(
+    DatabaseExecutor txn,
+    String transactionId,
+  ) async {
+    final existingMaps = await txn.query(
+      DatabaseTables.transactions,
+      where: 'id = ? AND is_deleted = 0',
+      whereArgs: [transactionId],
+      limit: 1,
+    );
+
+    if (existingMaps.isEmpty) return;
+    final tx = TransactionModel.fromMap(existingMaps.first);
+
+    // 1. Reverse balance effects
+    await _applyBalanceDelta(txn, tx, isReversal: true);
+
+    // 2. Mark soft deleted
+    await txn.update(
+      DatabaseTables.transactions,
+      {'is_deleted': 1, 'updated_at': DateTime.now().toIso8601String()},
+      where: 'id = ?',
+      whereArgs: [transactionId],
+    );
+
+    // 3. Audit log
+    await txn.insert(
+      DatabaseTables.auditLogs,
+      {
+        'id': _uuid.v4(),
+        'entity_type': 'TRANSACTION',
+        'entity_id': transactionId,
+        'action': 'DELETE',
+        'previous_value_json': jsonEncode(tx.toMap()),
+        'new_value_json': null,
+        'timestamp': DateTime.now().toIso8601String(),
+      },
+    );
+
+    await _enqueueTransactionMutation(
+      txn,
+      tx,
+      operation: 'delete',
+    );
   }
 
   Future<void> _enqueueTransactionMutation(
@@ -228,18 +248,19 @@ class TransactionRepository {
 
   /// Helper to adjust account balances mathematically
   Future<void> _applyBalanceDelta(DatabaseExecutor txn, TransactionModel tx, {required bool isReversal}) async {
+    if (tx.status.toLowerCase() != 'completed') return;
     final sign = isReversal ? -1.0 : 1.0;
     final amount = tx.amount;
 
-    if (tx.isIncome) {
-      // Income increases source account balance
+    if (tx.isIncome || tx.isRefund || tx.isAdjustment) {
+      // Income, refund, and positive adjustment increase source account balance
       final delta = amount * sign;
       await txn.rawUpdate(
         'UPDATE ${DatabaseTables.accounts} SET current_balance = current_balance + ? WHERE id = ?',
         [delta, tx.sourceAccountId],
       );
-    } else if (tx.isExpense) {
-      // Expense decreases source account balance
+    } else if (tx.isExpense || tx.isReversal) {
+      // Expense and downward reversal decrease source account balance
       final delta = -amount * sign;
       await txn.rawUpdate(
         'UPDATE ${DatabaseTables.accounts} SET current_balance = current_balance + ? WHERE id = ?',
@@ -308,7 +329,7 @@ class TransactionRepository {
   }
 
   void _validateTransaction(TransactionModel tx) {
-    if (tx.amount <= 0) {
+    if (tx.amount <= 0 || !tx.amount.isFinite) {
       throw ArgumentError('Transaction amount must be greater than zero.');
     }
     if (tx.isTransfer) {
@@ -317,6 +338,35 @@ class TransactionRepository {
       }
       if (tx.sourceAccountId == tx.destinationAccountId) {
         throw ArgumentError('Source and destination accounts cannot be the same.');
+      }
+    }
+  }
+
+  Future<void> _validateAccountsActive(
+    DatabaseExecutor txn,
+    TransactionModel tx,
+  ) async {
+    final accountIds = [
+      tx.sourceAccountId,
+      if (tx.destinationAccountId != null && tx.destinationAccountId!.isNotEmpty)
+        tx.destinationAccountId!,
+    ];
+    for (final accountId in accountIds) {
+      final rows = await txn.query(
+        DatabaseTables.accounts,
+        columns: ['id', 'status', 'is_deleted'],
+        where: 'id = ?',
+        whereArgs: [accountId],
+        limit: 1,
+      );
+      if (rows.isEmpty || (rows.single['is_deleted'] as num?)?.toInt() == 1) {
+        throw StateError('Referenced account $accountId does not exist.');
+      }
+      final status = ((rows.single['status'] as String?) ?? 'active').toLowerCase();
+      if (status != 'active') {
+        throw StateError(
+          'Transactions can only use active accounts (account status is $status).',
+        );
       }
     }
   }

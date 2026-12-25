@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.Currency;
 
 @Service
 public class UserSettingsService {
@@ -37,13 +38,30 @@ public class UserSettingsService {
 
     @Transactional
     public UserSettingsResponse update(String ownerId, UpdateUserSettingsRequest request) {
-        Map<String, Object> next = new LinkedHashMap<>(get(ownerId).values());
-        request.values().forEach((key, value) -> { if (!ALLOWED.contains(key)) throw new IllegalArgumentException("Unsupported setting: " + key); validate(key, value); next.put(key, value); });
+        if (ownerId == null || ownerId.isBlank()) throw new IllegalArgumentException("Authenticated owner is required");
+        if (request == null || request.values() == null || request.values().isEmpty()) {
+            throw new IllegalArgumentException("At least one setting is required");
+        }
+        Map<String, Object> patch = new LinkedHashMap<>(request.values());
+        patch.forEach((key, value) -> {
+            if (!ALLOWED.contains(key)) throw new IllegalArgumentException("Unsupported setting: " + key);
+            validate(key, value);
+        });
         try {
-            String json = mapper.writeValueAsString(next);
-            int updated = jdbc.update("update settings set value_json = cast(? as jsonb), updated_at = current_timestamp where owner_id = ? and namespace = ? and setting_key = ?", json, ownerId, NAMESPACE, KEY);
-            if (updated == 0) jdbc.update("insert into settings(id, owner_id, namespace, setting_key, value_json) values (?, ?, ?, ?, cast(? as jsonb))", UUID.randomUUID().toString(), ownerId, NAMESPACE, KEY, json);
-            return new UserSettingsResponse(next);
+            String json = mapper.writeValueAsString(patch);
+            // JSONB merge is performed by PostgreSQL inside the upsert. Concurrent
+            // partial updates therefore preserve different keys instead of both
+            // replacing the value read by an earlier request.
+            String stored = jdbc.queryForObject("""
+                    insert into settings(id, owner_id, namespace, setting_key, value_json)
+                    values (?, ?, ?, ?, cast(? as jsonb))
+                    on conflict (owner_id, namespace, setting_key)
+                    do update set value_json = settings.value_json || excluded.value_json,
+                                  updated_at = current_timestamp
+                    returning value_json::text
+                    """, String.class, UUID.randomUUID().toString(), ownerId, NAMESPACE, KEY, json);
+            if (stored == null) throw new IllegalStateException("Settings update returned no value");
+            return new UserSettingsResponse(merged(mapper.readValue(stored, new TypeReference<Map<String, Object>>() { })));
         } catch (JsonProcessingException ex) { throw new IllegalStateException("Could not persist user settings", ex); }
     }
 
@@ -51,13 +69,53 @@ public class UserSettingsService {
     private static Map<String, Object> defaults() {
         Map<String, Object> d = new LinkedHashMap<>(); d.put("themeMode", "system"); d.put("defaultCurrency", "INR"); d.put("dateFormat", "dd/MM/yyyy"); d.put("numberFormat", "decimal"); d.put("language", "en"); d.put("firstDayOfWeek", 1); d.put("financialYearStartMonth", 1); d.put("dashboardView", "overview"); d.put("transactionView", "list"); d.put("transactionSort", "date_desc"); d.put("decimalPrecision", 2); d.put("hideAmounts", false); d.put("confirmDestructiveActions", true); d.put("autoBackupEnabled", false); d.put("backupFrequency", "manual"); d.put("backupRetentionDays", 5); return d;
     }
-    private static void validate(String key, Object value) {
+    static void validate(String key, Object value) {
         if (value == null) throw new IllegalArgumentException("Setting cannot be null: " + key);
-        if (key.equals("themeMode") && !Set.of("light", "dark", "system").contains(value.toString())) throw new IllegalArgumentException("Invalid theme mode");
-        if (key.equals("language") && !value.toString().equals("en")) throw new IllegalArgumentException("Only English is supported");
-        if (key.equals("dateFormat") && !Set.of("dd/MM/yyyy", "MM/dd/yyyy", "yyyy-MM-dd").contains(value.toString())) throw new IllegalArgumentException("Invalid date format");
-        if (key.equals("backupFrequency") && !Set.of("manual", "daily", "weekly").contains(value.toString())) throw new IllegalArgumentException("Invalid backup frequency");
-        if ((key.equals("decimalPrecision") && number(value) < 0) || (key.equals("backupRetentionDays") && number(value) < 1)) throw new IllegalArgumentException("Invalid numeric setting");
+        switch (key) {
+            case "themeMode" -> oneOf(key, value, Set.of("light", "dark", "system"));
+            case "defaultCurrency" -> currency(value);
+            case "dateFormat" -> oneOf(key, value, Set.of("dd/MM/yyyy", "MM/dd/yyyy", "yyyy-MM-dd"));
+            case "numberFormat" -> oneOf(key, value, Set.of("decimal", "grouped"));
+            case "language" -> oneOf(key, value, Set.of("en"));
+            case "firstDayOfWeek" -> integerRange(key, value, 1, 7);
+            case "financialYearStartMonth" -> integerRange(key, value, 1, 12);
+            case "dashboardView" -> oneOf(key, value, Set.of("overview", "cash_flow"));
+            case "transactionView" -> oneOf(key, value, Set.of("list", "calendar"));
+            case "transactionSort" -> oneOf(key, value, Set.of("date_desc", "date_asc", "amount_desc", "amount_asc"));
+            case "decimalPrecision" -> integerRange(key, value, 0, 6);
+            case "hideAmounts", "confirmDestructiveActions", "autoBackupEnabled" -> {
+                if (!(value instanceof Boolean)) throw new IllegalArgumentException(key + " must be a boolean");
+            }
+            case "backupFrequency" -> oneOf(key, value, Set.of("manual", "daily", "weekly"));
+            case "backupRetentionDays" -> integerRange(key, value, 1, 100);
+            default -> throw new IllegalArgumentException("Unsupported setting: " + key);
+        }
     }
-    private static int number(Object value) { return value instanceof Number n ? n.intValue() : Integer.parseInt(value.toString()); }
+
+    private static void oneOf(String key, Object value, Set<String> allowed) {
+        if (!(value instanceof String text) || !allowed.contains(text)) {
+            throw new IllegalArgumentException("Invalid value for setting: " + key);
+        }
+    }
+
+    private static void currency(Object value) {
+        if (!(value instanceof String code) || !code.matches("[A-Z]{3}")) {
+            throw new IllegalArgumentException("defaultCurrency must be an uppercase ISO currency code");
+        }
+        try {
+            Currency.getInstance(code);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Unsupported currency code", ex);
+        }
+    }
+
+    private static void integerRange(String key, Object value, int min, int max) {
+        if (!(value instanceof Number number)) throw new IllegalArgumentException(key + " must be an integer");
+        try {
+            int integer = new java.math.BigDecimal(number.toString()).intValueExact();
+            if (integer < min || integer > max) throw new IllegalArgumentException("Invalid value for setting: " + key);
+        } catch (NumberFormatException | ArithmeticException ex) {
+            throw new IllegalArgumentException(key + " must be an integer in range " + min + ".." + max, ex);
+        }
+    }
 }

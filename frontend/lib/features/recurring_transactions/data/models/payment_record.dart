@@ -54,6 +54,12 @@ class PaymentRecordModel {
   bool get isCompleted => status.toLowerCase() == 'completed';
   bool get isSkipped => status.toLowerCase() == 'skipped';
   bool get isFailed => status.toLowerCase() == 'failed';
+  bool get isOverdue {
+    if (!isScheduled && !isPending) return false;
+    final today = DateTime.now();
+    final dueDay = DateTime(dueDate.year, dueDate.month, dueDate.day);
+    return dueDay.isBefore(DateTime(today.year, today.month, today.day));
+  }
 
   bool get isIncome => type == 'income';
   bool get isExpense => type == 'expense';

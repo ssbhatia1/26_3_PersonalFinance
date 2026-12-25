@@ -10,6 +10,7 @@ import 'budget_detail_screen.dart';
 import '../widgets/budget_form_dialog.dart';
 import '../widgets/budget_card.dart';
 import '../widgets/budget_history_tab.dart';
+import '../widgets/legacy_budget_resolution_dialog.dart';
 
 class BudgetsScreen extends ConsumerStatefulWidget {
   const BudgetsScreen({super.key});
@@ -221,6 +222,22 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> with SingleTicker
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                for (final budget in state.budgets.where((item) => item.syncStatus == BudgetSyncStatus.legacyUnresolved))
+                  Card(
+                    color: Theme.of(context).colorScheme.errorContainer,
+                    child: ListTile(
+                      leading: const Icon(Icons.currency_exchange),
+                      title: Text('Review ${budget.displayName}'),
+                      subtitle: Text('Unresolved legacy amount: ${budget.amountLimit}'),
+                      trailing: TextButton(
+                        onPressed: () => showDialog<bool>(
+                          context: context,
+                          builder: (_) => LegacyBudgetResolutionDialog(budget: budget),
+                        ),
+                        child: const Text('Review'),
+                      ),
+                    ),
+                  ),
                 // Alert Summary Banner (Feature 7)
                 if (state.totalAlertsCount > 0) ...[
                   _buildAlertSummaryBanner(state, isDark),

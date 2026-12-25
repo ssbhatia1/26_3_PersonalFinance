@@ -380,8 +380,8 @@ class AuthRepository {
     final cleanEmail = email.trim().toLowerCase();
     final cleanToken = token.trim();
 
-    if (newPassword.length < 6) {
-      throw Exception('New password must be at least 6 characters long.');
+    if (newPassword.length < 12 || newPassword.length > 128) {
+      throw Exception('New password must be 12 to 128 characters long.');
     }
 
     final db = await _database;
@@ -487,16 +487,17 @@ class AuthRepository {
     final cleanEmail = email.trim().toLowerCase();
     final cleanUsername = username.trim().toLowerCase();
 
-    if (cleanName.isEmpty) {
-      throw Exception('Full name cannot be empty.');
+    if (cleanName.isEmpty || cleanName.length > 200) {
+      throw Exception('Full name must be 1 to 200 characters.');
     }
-    if (cleanEmail.isEmpty ||
-        !cleanEmail.contains('@') ||
-        !cleanEmail.contains('.')) {
+    if (cleanEmail.length > 320 ||
+        !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(cleanEmail)) {
       throw Exception('Please enter a valid email address.');
     }
-    if (cleanUsername.isEmpty || cleanUsername.length < 3) {
-      throw Exception('Username must be at least 3 characters long.');
+    if (!RegExp(r'^[a-z0-9_.-]{3,64}$').hasMatch(cleanUsername)) {
+      throw Exception(
+        'Username must be 3 to 64 letters, numbers, dots, underscores, or hyphens.',
+      );
     }
 
     final db = await _database;
@@ -564,6 +565,22 @@ class AuthRepository {
   }
 
   /// Changes user password with current password verification
+  Future<bool> verifyCurrentPassword({
+    required String userId,
+    required String password,
+  }) async {
+    final db = await _database;
+    final rows = await db.query(
+      DatabaseTables.users,
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return false;
+    final user = User.fromMap(rows.first);
+    return CryptoUtils.verifyPassword(password, user.salt, user.passwordHash);
+  }
+
   Future<User> changePassword({
     required String userId,
     required String currentPassword,
@@ -598,6 +615,35 @@ class AuthRepository {
       throw Exception('Current password is incorrect. Please try again.');
     }
 
+    return _storeNewPassword(db, user, newPassword);
+  }
+
+  /// Stores a password only after a linked backend accepted the password change.
+  /// The backend has already verified the current password, so a local hash
+  /// that is stale from another device must not veto the confirmed change.
+  Future<User> storePasswordAfterBackendConfirmation({
+    required String userId,
+    required String newPassword,
+  }) async {
+    if (newPassword.length < 12 || newPassword.length > 128) {
+      throw Exception('New password must be 12 to 128 characters long.');
+    }
+    final db = await _database;
+    final rows = await db.query(
+      DatabaseTables.users,
+      where: 'id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw Exception('User account not found.');
+    return _storeNewPassword(db, User.fromMap(rows.first), newPassword);
+  }
+
+  Future<User> _storeNewPassword(
+    Database db,
+    User user,
+    String newPassword,
+  ) async {
     final newSalt = CryptoUtils.generateSalt();
     final newHash = await CryptoUtils.hashPassword(
       newPassword,
@@ -605,7 +651,6 @@ class AuthRepository {
       iterations: _passwordHashIterations,
     );
     final now = DateTime.now();
-
     await db.update(
       DatabaseTables.users,
       {
@@ -614,9 +659,8 @@ class AuthRepository {
         'updated_at': now.toIso8601String(),
       },
       where: 'id = ?',
-      whereArgs: [userId],
+      whereArgs: [user.id],
     );
-
     return user.copyWith(passwordHash: newHash, salt: newSalt, updatedAt: now);
   }
 }

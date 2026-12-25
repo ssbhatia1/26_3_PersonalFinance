@@ -5,6 +5,7 @@ import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../data/models/payment_record.dart';
 import '../providers/recurring_provider.dart';
+import '../../../accounts/presentation/providers/account_provider.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
 
 class FlexiblePaymentDialog extends ConsumerStatefulWidget {
@@ -77,7 +78,10 @@ class _FlexiblePaymentDialogState extends ConsumerState<FlexiblePaymentDialog> {
             duration: const Duration(seconds: 5),
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            content: Text('Payment completed for ${p.title} (${amount.toStringAsFixed(2)})'),
+            content: Text(
+              'Payment completed for ${p.title} '
+              '(${CurrencyFormatter.format(amount, symbol: _currencyForPayment())})',
+            ),
             backgroundColor: AppColors.asset,
             action: SnackBarAction(
               label: 'UNDO',
@@ -108,8 +112,8 @@ class _FlexiblePaymentDialogState extends ConsumerState<FlexiblePaymentDialog> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
-    final curr = settings.currency;
     final p = widget.payment;
+    final curr = _currencyForPayment(fallbackCurrency: settings.currency);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Dialog(
@@ -259,5 +263,12 @@ class _FlexiblePaymentDialogState extends ConsumerState<FlexiblePaymentDialog> {
         ),
       ),
     );
+  }
+
+  String _currencyForPayment({String? fallbackCurrency}) {
+    for (final account in ref.read(accountProvider).accounts) {
+      if (account.id == widget.payment.sourceAccountId) return account.currency;
+    }
+    return fallbackCurrency ?? ref.read(settingsProvider).currency;
   }
 }

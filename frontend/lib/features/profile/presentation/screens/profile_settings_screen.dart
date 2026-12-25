@@ -4,12 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../authentication/presentation/providers/auth_provider.dart';
+import '../../../synchronization/presentation/providers/sync_provider.dart';
 
 class ProfileSettingsScreen extends ConsumerStatefulWidget {
   const ProfileSettingsScreen({super.key});
 
   @override
-  ConsumerState<ProfileSettingsScreen> createState() => _ProfileSettingsScreenState();
+  ConsumerState<ProfileSettingsScreen> createState() =>
+      _ProfileSettingsScreenState();
 }
 
 class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
@@ -38,6 +40,27 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     _fullNameController = TextEditingController(text: user?.fullName ?? '');
     _emailController = TextEditingController(text: user?.email ?? '');
     _usernameController = TextEditingController(text: user?.username ?? '');
+    if (user != null) Future.microtask(() => _loadLinkedProfile(user.id));
+  }
+
+  Future<void> _loadLinkedProfile(String localOwnerId) async {
+    try {
+      final profile = await ref
+          .read(syncOverviewProvider.notifier)
+          .loadLinkedProfile(localOwnerId);
+      if (!mounted || profile == null) return;
+      final name = profile['fullName'] as String? ?? '';
+      final email = profile['email'] as String? ?? '';
+      final username = profile['username'] as String? ?? '';
+      _fullNameController.text = name;
+      _emailController.text = email;
+      _usernameController.text = username;
+      await ref
+          .read(authProvider.notifier)
+          .updateProfile(fullName: name, email: email, username: username);
+    } catch (_) {
+      // Local profile remains available when the backend cannot be reached.
+    }
   }
 
   @override
@@ -55,11 +78,33 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     if (!_profileFormKey.currentState!.validate()) return;
     setState(() => _isSavingProfile = true);
 
-    final success = await ref.read(authProvider.notifier).updateProfile(
-      fullName: _fullNameController.text.trim(),
-      email: _emailController.text.trim(),
-      username: _usernameController.text.trim(),
-    );
+    final user = ref.read(authProvider).user;
+    var success = false;
+    try {
+      if (user != null) {
+        await ref
+            .read(syncOverviewProvider.notifier)
+            .updateLinkedProfile(
+              localOwnerId: user.id,
+              fullName: _fullNameController.text.trim(),
+              email: _emailController.text.trim(),
+              username: _usernameController.text.trim(),
+            );
+      }
+      success = await ref
+          .read(authProvider.notifier)
+          .updateProfile(
+            fullName: _fullNameController.text.trim(),
+            email: _emailController.text.trim(),
+            username: _usernameController.text.trim(),
+          );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    }
 
     if (mounted) {
       setState(() => _isSavingProfile = false);
@@ -74,10 +119,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
         );
       } else if (error != null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(error),
-            backgroundColor: AppColors.error,
-          ),
+          SnackBar(content: Text(error), backgroundColor: AppColors.error),
         );
       }
     }
@@ -98,10 +140,50 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
 
     setState(() => _isChangingPassword = true);
 
-    final success = await ref.read(authProvider.notifier).changePassword(
-      currentPassword: _currentPasswordController.text,
-      newPassword: _newPasswordController.text,
-    );
+    final user = ref.read(authProvider).user;
+    var success = false;
+    try {
+      var linkedBackend = false;
+      if (user != null) {
+        linkedBackend = await ref
+            .read(syncOverviewProvider.notifier)
+            .changeLinkedPassword(
+              localOwnerId: user.id,
+              currentPassword: _currentPasswordController.text,
+              newPassword: _newPasswordController.text,
+              confirmPassword: _confirmPasswordController.text,
+            );
+      }
+      final auth = ref.read(authProvider.notifier);
+      if (linkedBackend) {
+        success = await auth.storePasswordAfterBackendConfirmation(
+          _newPasswordController.text,
+        );
+      } else {
+        final verified = await auth.verifyCurrentPassword(
+          _currentPasswordController.text,
+        );
+        if (!verified) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Current password is incorrect.'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+        } else {
+          success = await auth.changePassword(
+            currentPassword: _currentPasswordController.text,
+            newPassword: _newPasswordController.text,
+          );
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    }
 
     if (mounted) {
       setState(() => _isChangingPassword = false);
@@ -119,10 +201,7 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
         );
       } else if (error != null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(error),
-            backgroundColor: AppColors.error,
-          ),
+          SnackBar(content: Text(error), backgroundColor: AppColors.error),
         );
       }
     }
@@ -173,14 +252,16 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
     final user = authState.user;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final displayName = user?.fullName.isNotEmpty == true ? user!.fullName : (user?.username ?? 'User');
+    final displayName = user?.fullName.isNotEmpty == true
+        ? user!.fullName
+        : (user?.username ?? 'User');
     final initial = displayName.isNotEmpty ? displayName[0].toUpperCase() : 'U';
-    final memberSince = user != null ? DateFormat('dd MMM yyyy').format(user.createdAt) : 'Recently';
+    final memberSince = user != null
+        ? DateFormat('dd MMM yyyy').format(user.createdAt)
+        : 'Recently';
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Manage Profile'),
-      ),
+      appBar: AppBar(title: const Text('Manage Profile')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20.0),
         child: Column(
@@ -199,7 +280,9 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                 ),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(
-                  color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
+                  color: isDark
+                      ? const Color(0xFF334155)
+                      : const Color(0xFFCBD5E1),
                 ),
               ),
               child: Row(
@@ -223,7 +306,10 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                       children: [
                         Text(
                           displayName,
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 4),
@@ -239,11 +325,20 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                         const SizedBox(height: 4),
                         Row(
                           children: [
-                            const Icon(Icons.verified_user_rounded, size: 14, color: AppColors.income),
+                            const Icon(
+                              Icons.verified_user_rounded,
+                              size: 14,
+                              color: AppColors.income,
+                            ),
                             const SizedBox(width: 4),
                             Text(
                               'Member since $memberSince',
-                              style: TextStyle(fontSize: 11, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isDark
+                                    ? Colors.grey[400]
+                                    : Colors.grey[600],
+                              ),
                             ),
                           ],
                         ),
@@ -272,12 +367,19 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                               color: AppColors.primary.withOpacity(0.12),
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: const Icon(Icons.person_rounded, color: AppColors.primary, size: 20),
+                            child: const Icon(
+                              Icons.person_rounded,
+                              color: AppColors.primary,
+                              size: 20,
+                            ),
                           ),
                           const SizedBox(width: 12),
                           const Text(
                             'Personal Information',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ],
                       ),
@@ -292,8 +394,9 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                           prefixIcon: Icon(Icons.badge_outlined),
                         ),
                         validator: (val) {
-                          if (val == null || val.trim().isEmpty) {
-                            return 'Please enter your full name';
+                          final value = val?.trim() ?? '';
+                          if (value.isEmpty || value.length > 200) {
+                            return 'Enter a name up to 200 characters';
                           }
                           return null;
                         },
@@ -313,7 +416,10 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                           if (val == null || val.trim().isEmpty) {
                             return 'Please enter your email address';
                           }
-                          if (!val.contains('@') || !val.contains('.')) {
+                          if (val.trim().length > 320 ||
+                              !RegExp(
+                                r'^[^\s@]+@[^\s@]+\.[^\s@]+$',
+                              ).hasMatch(val.trim())) {
                             return 'Please enter a valid email address';
                           }
                           return null;
@@ -333,8 +439,10 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                           if (val == null || val.trim().isEmpty) {
                             return 'Please enter a username';
                           }
-                          if (val.trim().length < 3) {
-                            return 'Username must be at least 3 characters';
+                          if (!RegExp(
+                            r'^[A-Za-z0-9_.-]{3,64}$',
+                          ).hasMatch(val.trim())) {
+                            return 'Username must be 3–64 letters, numbers, dots, underscores, or hyphens';
                           }
                           return null;
                         },
@@ -344,18 +452,29 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton.icon(
-                          onPressed: _isSavingProfile ? null : _handleSaveProfile,
+                          onPressed: _isSavingProfile
+                              ? null
+                              : _handleSaveProfile,
                           icon: _isSavingProfile
                               ? const SizedBox(
                                   width: 16,
                                   height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
                                 )
                               : const Icon(Icons.save_rounded, size: 18),
-                          label: Text(_isSavingProfile ? 'Saving...' : 'Save Profile Changes'),
+                          label: Text(
+                            _isSavingProfile
+                                ? 'Saving...'
+                                : 'Save Profile Changes',
+                          ),
                           style: ElevatedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
                           ),
                         ),
                       ),
@@ -383,12 +502,19 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                               color: const Color(0xFF8B5CF6).withOpacity(0.12),
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: const Icon(Icons.lock_reset_rounded, color: Color(0xFF8B5CF6), size: 20),
+                            child: const Icon(
+                              Icons.lock_reset_rounded,
+                              color: Color(0xFF8B5CF6),
+                              size: 20,
+                            ),
                           ),
                           const SizedBox(width: 12),
                           const Text(
                             'Change Password',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ],
                       ),
@@ -402,8 +528,14 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                           labelText: 'Current Password',
                           prefixIcon: const Icon(Icons.lock_outline_rounded),
                           suffixIcon: IconButton(
-                            icon: Icon(_obscureCurrent ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-                            onPressed: () => setState(() => _obscureCurrent = !_obscureCurrent),
+                            icon: Icon(
+                              _obscureCurrent
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                            onPressed: () => setState(
+                              () => _obscureCurrent = !_obscureCurrent,
+                            ),
                           ),
                         ),
                         validator: (val) {
@@ -422,15 +554,22 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                         decoration: InputDecoration(
                           labelText: 'New Password',
                           prefixIcon: const Icon(Icons.password_rounded),
-                          helperText: 'Minimum 6 characters with letters and numbers',
+                          helperText: 'Use 12 to 128 characters',
                           suffixIcon: IconButton(
-                            icon: Icon(_obscureNew ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-                            onPressed: () => setState(() => _obscureNew = !_obscureNew),
+                            icon: Icon(
+                              _obscureNew
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                            onPressed: () =>
+                                setState(() => _obscureNew = !_obscureNew),
                           ),
                         ),
                         validator: (val) {
-                          if (val == null || val.length < 6) {
-                            return 'Password must be at least 6 characters long';
+                          if (val == null ||
+                              val.length < 12 ||
+                              val.length > 128) {
+                            return 'Password must be 12 to 128 characters long';
                           }
                           return null;
                         },
@@ -443,10 +582,18 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                         obscureText: _obscureConfirm,
                         decoration: InputDecoration(
                           labelText: 'Confirm New Password',
-                          prefixIcon: const Icon(Icons.check_circle_outline_rounded),
+                          prefixIcon: const Icon(
+                            Icons.check_circle_outline_rounded,
+                          ),
                           suffixIcon: IconButton(
-                            icon: Icon(_obscureConfirm ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-                            onPressed: () => setState(() => _obscureConfirm = !_obscureConfirm),
+                            icon: Icon(
+                              _obscureConfirm
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                            ),
+                            onPressed: () => setState(
+                              () => _obscureConfirm = !_obscureConfirm,
+                            ),
                           ),
                         ),
                         validator: (val) {
@@ -464,18 +611,28 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(
-                          onPressed: _isChangingPassword ? null : _handleChangePassword,
+                          onPressed: _isChangingPassword
+                              ? null
+                              : _handleChangePassword,
                           icon: _isChangingPassword
                               ? const SizedBox(
                                   width: 16,
                                   height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
                                 )
                               : const Icon(Icons.key_rounded, size: 18),
-                          label: Text(_isChangingPassword ? 'Updating...' : 'Update Password'),
+                          label: Text(
+                            _isChangingPassword
+                                ? 'Updating...'
+                                : 'Update Password',
+                          ),
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
                           ),
                         ),
                       ),
@@ -493,15 +650,27 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Account Details & Privacy', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    const Text(
+                      'Account Details & Privacy',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
                     const SizedBox(height: 12),
                     Row(
                       children: [
-                        const Text('User Identifier: ', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                        const Text(
+                          'User Identifier: ',
+                          style: TextStyle(fontSize: 12, color: Colors.grey),
+                        ),
                         Expanded(
                           child: Text(
                             user?.id ?? 'N/A',
-                            style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontFamily: 'monospace',
+                            ),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -512,7 +681,10 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                             onPressed: () {
                               Clipboard.setData(ClipboardData(text: user.id));
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('User ID copied to clipboard'), duration: Duration(seconds: 1)),
+                                const SnackBar(
+                                  content: Text('User ID copied to clipboard'),
+                                  duration: Duration(seconds: 1),
+                                ),
                               );
                             },
                           ),
@@ -521,12 +693,21 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                     const Divider(height: 16),
                     Row(
                       children: [
-                        const Icon(Icons.shield_outlined, size: 18, color: AppColors.primary),
+                        const Icon(
+                          Icons.shield_outlined,
+                          size: 18,
+                          color: AppColors.primary,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             'Offline Ledger: User profile and authentication hashes are cryptographically protected and stored solely on this device.',
-                            style: TextStyle(fontSize: 11, color: isDark ? Colors.grey[400] : Colors.grey[600]),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark
+                                  ? Colors.grey[400]
+                                  : Colors.grey[600],
+                            ),
                           ),
                         ),
                       ],
@@ -550,11 +731,26 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
                     color: AppColors.error.withOpacity(0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.logout_rounded, color: AppColors.error, size: 20),
+                  child: const Icon(
+                    Icons.logout_rounded,
+                    color: AppColors.error,
+                    size: 20,
+                  ),
                 ),
-                title: const Text('Sign Out', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.bold)),
-                subtitle: const Text('End active session and return to login screen'),
-                trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.error),
+                title: const Text(
+                  'Sign Out',
+                  style: TextStyle(
+                    color: AppColors.error,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                subtitle: const Text(
+                  'End active session and return to login screen',
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right_rounded,
+                  color: AppColors.error,
+                ),
                 onTap: () => _handleLogout(context),
               ),
             ),

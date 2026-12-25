@@ -14,6 +14,10 @@ import '../../features/loans/data/repositories/loan_repository.dart';
 import '../../features/recurring_transactions/data/repositories/recurring_repository.dart';
 import '../../features/settings/data/repositories/settings_repository.dart';
 import '../../features/transactions/data/repositories/transaction_repository.dart';
+import '../../features/tax_planning/data/repositories/tax_planning_repository.dart';
+import '../../features/household/data/repositories/household_repository.dart';
+import '../../features/automation_rules/data/repositories/automation_rule_repository.dart';
+import '../../features/support_services/data/repositories/support_repository.dart';
 
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
   return AppDatabase.instance;
@@ -92,4 +96,26 @@ final attachmentRepositoryProvider = Provider<AttachmentRepository>((ref) {
 final investmentRepositoryProvider = Provider<InvestmentRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
   return InvestmentRepository(db);
+});
+
+final taxPlanningRepositoryProvider = Provider<TaxPlanningRepository>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return TaxPlanningRepository(db);
+});
+
+final householdRepositoryProvider = Provider<HouseholdRepository>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return HouseholdRepository(db);
+});
+
+final automationRuleRepositoryProvider = Provider<AutomationRuleRepository>((
+  ref,
+) {
+  final db = ref.watch(appDatabaseProvider);
+  return AutomationRuleRepository(db);
+});
+
+final supportRepositoryProvider = Provider<SupportRepository>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  return SupportRepository(db);
 });

@@ -235,6 +235,39 @@ class AuthNotifier extends Notifier<AuthState> {
     }
   }
 
+  /// Reconciles local login state after the linked backend confirmed a change.
+  Future<bool> storePasswordAfterBackendConfirmation(String newPassword) async {
+    final user = state.user;
+    if (user == null) return false;
+
+    state = state.copyWith(isLoading: true, clearError: true, clearInfo: true);
+    try {
+      final updated = await _repository.storePasswordAfterBackendConfirmation(
+        userId: user.id,
+        newPassword: newPassword,
+      );
+      state = state.copyWith(
+        user: updated,
+        isLoading: false,
+        infoMessage: 'Password changed successfully.',
+      );
+      return true;
+    } catch (e) {
+      final msg = e.toString().replaceAll('Exception: ', '');
+      state = state.copyWith(isLoading: false, error: msg);
+      return false;
+    }
+  }
+
+  Future<bool> verifyCurrentPassword(String password) async {
+    final user = state.user;
+    if (user == null) return false;
+    return _repository.verifyCurrentPassword(
+      userId: user.id,
+      password: password,
+    );
+  }
+
   Future<void> logout() async {
     state = state.copyWith(isLoading: true);
     String? logoutError;

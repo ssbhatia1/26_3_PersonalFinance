@@ -56,7 +56,9 @@ class BackendSyncClient {
       deviceId: initialSession.deviceId,
       requestTimeout: requestTimeout,
       onRefreshAccessToken: () async {
-        final persisted = await sessionStorage.readSession(current.localOwnerId);
+        final persisted = await sessionStorage.readSession(
+          current.localOwnerId,
+        );
         final active = persisted ?? current;
         final refreshed = await refreshSession(
           baseUri: Uri.parse(active.baseUrl),
@@ -178,15 +180,18 @@ class BackendSyncClient {
       baseUrl: baseUri.toString(),
       accessToken: data['accessToken'] as String,
       refreshToken: data['refreshToken'] as String,
-      accessTokenExpiresAt:
-          expiresRaw == null ? null : DateTime.tryParse(expiresRaw)?.toUtc(),
+      accessTokenExpiresAt: expiresRaw == null
+          ? null
+          : DateTime.tryParse(expiresRaw)?.toUtc(),
     );
   }
 
   Future<void> logout(String refreshToken) async {
-    await _request('POST', '/api/v1/auth/logout', body: {
-      'refreshToken': refreshToken,
-    });
+    await _request(
+      'POST',
+      '/api/v1/auth/logout',
+      body: {'refreshToken': refreshToken},
+    );
   }
 
   Future<List<Map<String, dynamic>>> listDevices() async {
@@ -230,21 +235,28 @@ class BackendSyncClient {
     required DateTime startDate,
     required DateTime endDate,
   }) async {
-    return _request('GET', dashboardSummaryUri(
-      baseUri: baseUri,
-      startDate: startDate,
-      endDate: endDate,
-    ).toString());
+    return _request(
+      'GET',
+      dashboardSummaryUri(
+        baseUri: baseUri,
+        startDate: startDate,
+        endDate: endDate,
+      ).toString(),
+    );
   }
 
   static Uri dashboardSummaryUri({
     required Uri baseUri,
     required DateTime startDate,
     required DateTime endDate,
-  }) => baseUri.resolve('/api/v1/dashboard').replace(queryParameters: {
-        'startDate': _dateOnly(startDate),
-        'endDate': _dateOnly(endDate),
-      });
+  }) => baseUri
+      .resolve('/api/v1/dashboard')
+      .replace(
+        queryParameters: {
+          'startDate': _dateOnly(startDate),
+          'endDate': _dateOnly(endDate),
+        },
+      );
 
   static String _dateOnly(DateTime date) =>
       '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
@@ -257,12 +269,176 @@ class BackendSyncClient {
     );
   }
 
+  Future<List<Map<String, dynamic>>> fetchAccountTypes() async {
+    final decoded = await _requestRaw('GET', '/api/v1/accounts/types');
+    final data = decoded['data'];
+    if (data is List) {
+      return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    }
+    return const [];
+  }
+
+  Future<List<Map<String, dynamic>>> listAccounts({
+    String? status,
+    String? type,
+    String? currencyCode,
+    String? search,
+  }) async {
+    final query = <String, String>{
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (type != null && type.isNotEmpty) 'type': type,
+      if (currencyCode != null && currencyCode.isNotEmpty)
+        'currencyCode': currencyCode,
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+    };
+    final uri = baseUri
+        .resolve('/api/v1/accounts')
+        .replace(queryParameters: query.isEmpty ? null : query);
+    final decoded = await _requestRaw('GET', uri.toString());
+    final data = decoded['data'];
+    if (data is List) {
+      return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    }
+    return const [];
+  }
+
+  Future<Map<String, dynamic>> listAccountsPaged({
+    int page = 0,
+    int size = 20,
+    String? status,
+    String? type,
+    String? currencyCode,
+    String? search,
+  }) async {
+    final query = <String, String>{
+      'page': '$page',
+      'size': '$size',
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (type != null && type.isNotEmpty) 'type': type,
+      if (currencyCode != null && currencyCode.isNotEmpty)
+        'currencyCode': currencyCode,
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+    };
+    final uri = baseUri
+        .resolve('/api/v1/accounts/paged')
+        .replace(queryParameters: query);
+    return _request('GET', uri.toString());
+  }
+
+  Future<Map<String, dynamic>> getAccount(String accountId) =>
+      _request('GET', '/api/v1/accounts/$accountId');
+
+  Future<Map<String, dynamic>> createAccountRemote(
+    Map<String, dynamic> body, {
+    String? idempotencyKey,
+  }) =>
+      _request(
+        'POST',
+        '/api/v1/accounts',
+        body: body,
+        extraHeaders: idempotencyKey != null
+            ? {'Idempotency-Key': idempotencyKey}
+            : null,
+      );
+
+  Future<Map<String, dynamic>> updateAccountRemote(
+    String accountId,
+    Map<String, dynamic> body,
+  ) =>
+      _request('PUT', '/api/v1/accounts/$accountId', body: body);
+
+  Future<Map<String, dynamic>> patchAccountRemote(
+    String accountId,
+    Map<String, dynamic> body,
+  ) =>
+      _request('PATCH', '/api/v1/accounts/$accountId', body: body);
+
+  Future<Map<String, dynamic>> updateAccountStatusRemote(
+    String accountId,
+    String status,
+  ) =>
+      _request(
+        'PATCH',
+        '/api/v1/accounts/$accountId/status',
+        body: {'status': status},
+      );
+
+  Future<void> deleteAccountRemote(String accountId) async {
+    await _request('DELETE', '/api/v1/accounts/$accountId');
+  }
+
+  Future<Map<String, dynamic>> adjustAccountBalanceRemote(
+    String accountId,
+    Map<String, dynamic> body, {
+    String? idempotencyKey,
+  }) =>
+      _request(
+        'POST',
+        '/api/v1/accounts/$accountId/adjustments',
+        body: body,
+        extraHeaders: idempotencyKey != null
+            ? {'Idempotency-Key': idempotencyKey}
+            : null,
+      );
+
+  Future<List<Map<String, dynamic>>> listAccountAdjustmentsRemote(
+    String accountId,
+  ) async {
+    final decoded = await _requestRaw(
+      'GET',
+      '/api/v1/accounts/$accountId/adjustments',
+    );
+    final data = decoded['data'];
+    if (data is List) {
+      return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    }
+    return const [];
+  }
+
+  Future<Map<String, dynamic>> reconcileAccountRemote(String accountId) =>
+      _request('GET', '/api/v1/accounts/$accountId/reconciliation');
+
+  Future<Map<String, dynamic>> getMyProfile() =>
+      _request('GET', '/api/v1/users/me');
+
+  Future<Map<String, dynamic>> updateMyProfile({
+    required String fullName,
+    required String email,
+    required String username,
+  }) => _request(
+    'PUT',
+    '/api/v1/users/me',
+    body: {'fullName': fullName, 'email': email, 'username': username},
+  );
+
+  Future<void> changeMyPassword({
+    required String currentPassword,
+    required String newPassword,
+    required String confirmPassword,
+  }) async {
+    await _request(
+      'POST',
+      '/api/v1/users/me/password',
+      body: {
+        'currentPassword': currentPassword,
+        'newPassword': newPassword,
+        'confirmPassword': confirmPassword,
+      },
+    );
+  }
+
   Future<Map<String, dynamic>> _request(
     String method,
     String path, {
     Map<String, dynamic>? body,
+    Map<String, String>? extraHeaders,
   }) async {
-    final decoded = await _requestRaw(method, path, body: body);
+    final decoded = await _requestRaw(
+      method,
+      path,
+      body: body,
+      extraHeaders: extraHeaders,
+    );
     return Map<String, dynamic>.from(decoded['data'] as Map? ?? decoded);
   }
 
@@ -270,6 +446,7 @@ class BackendSyncClient {
     String method,
     String path, {
     Map<String, dynamic>? body,
+    Map<String, String>? extraHeaders,
     bool allowRefresh = true,
   }) async {
     var token = accessToken();
@@ -281,9 +458,12 @@ class BackendSyncClient {
         deviceId: deviceId,
         requestTimeout: requestTimeout,
         body: body,
+        extraHeaders: extraHeaders,
       );
     } on SyncHttpException catch (error) {
-      if (allowRefresh && error.isUnauthorized && onRefreshAccessToken != null) {
+      if (allowRefresh &&
+          error.isUnauthorized &&
+          onRefreshAccessToken != null) {
         final refreshedToken = await _refreshSingleFlight();
         if (refreshedToken != null && refreshedToken.isNotEmpty) {
           return _executeHttp(
@@ -293,6 +473,7 @@ class BackendSyncClient {
             deviceId: deviceId,
             requestTimeout: requestTimeout,
             body: body,
+            extraHeaders: extraHeaders,
           );
         }
       }
@@ -336,6 +517,7 @@ class BackendSyncClient {
     required String? deviceId,
     required Duration requestTimeout,
     Map<String, dynamic>? body,
+    Map<String, String>? extraHeaders,
   }) async {
     final client = HttpClient()..connectionTimeout = requestTimeout;
     try {
@@ -351,14 +533,20 @@ class BackendSyncClient {
       if (deviceId != null && deviceId.isNotEmpty) {
         request.headers.set('X-Device-Id', deviceId);
       }
+      extraHeaders?.forEach((key, value) {
+        request.headers.set(key, value);
+      });
       if (body != null) {
         request.write(jsonEncode(body));
       }
       final response = await request.close().timeout(requestTimeout);
-      final text = await response.transform(utf8.decoder).join().timeout(
-            requestTimeout,
-          );
-      final dynamic parsed = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
+      final text = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(requestTimeout);
+      final dynamic parsed = text.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(text);
       final decoded = parsed is Map
           ? Map<String, dynamic>.from(parsed)
           : <String, dynamic>{'data': parsed};

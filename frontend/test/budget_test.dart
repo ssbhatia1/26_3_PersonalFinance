@@ -6,11 +6,33 @@ import 'package:personal_finance/features/accounts/data/models/account.dart';
 import 'package:personal_finance/features/transactions/data/models/transaction.dart';
 import 'package:personal_finance/features/accounts/data/repositories/account_repository.dart';
 import 'package:personal_finance/features/budgets/data/repositories/budget_repository.dart';
+import 'package:personal_finance/features/budgets/presentation/providers/budget_provider.dart';
 import 'package:personal_finance/features/categories/data/repositories/category_repository.dart';
 import 'package:personal_finance/features/transactions/data/repositories/transaction_repository.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('dashboard budget totals remain isolated by selected currency', () {
+    final budgets = [
+      Budget(id: 'inr', currencyCode: 'INR', amountLimit: 1000, spentAmount: 250,
+        startDate: DateTime(2026), endDate: DateTime(2026, 1, 31)),
+      Budget(id: 'usd', currencyCode: 'USD', amountLimit: 100, spentAmount: 40,
+        startDate: DateTime(2026), endDate: DateTime(2026, 1, 31)),
+      Budget(id: 'legacy', amountLimit: 900, spentAmount: 700,
+        syncStatus: BudgetSyncStatus.legacyUnresolved,
+        startDate: DateTime(2026), endDate: DateTime(2026, 1, 31)),
+    ];
+    final state = BudgetState(selectedMonth: DateTime(2026), budgets: budgets);
+    expect(state.totalBudgetedForCurrency('INR'), 1000);
+    expect(state.totalSpentForCurrency('INR'), 250);
+    expect(state.totalRemainingForCurrency('INR'), 750);
+    expect(state.totalBudgetedForCurrency('USD'), 100);
+    expect(state.totalSpentForCurrency('USD'), 40);
+    expect(state.totalRemainingForCurrency('USD'), 60);
+    expect(state.totalBudgetedForCurrency('EUR'), 0);
+    expect(state.totalBudgetedForCurrency('USD'), isNot(state.totalBudgetedForCurrency('INR') + 100));
+  });
 
   group('Budget Model Unit Tests', () {
     test('Calculates remaining amount and percentage used correctly', () {
@@ -301,6 +323,8 @@ void main() {
       await budgetRepo.createBudget(Budget(
         id: 'b_groc',
         categoryId: 'cat_groceries',
+        currencyCode: 'INR',
+        amountLimitMinor: 1000000,
         amountLimit: 10000.0,
         startDate: start,
         endDate: end,
@@ -355,6 +379,8 @@ void main() {
       final budget = Budget(
         id: 'b_groc',
         categoryId: 'cat_groceries',
+        currencyCode: 'INR',
+        amountLimitMinor: 1000000,
         amountLimit: 10000.0,
         startDate: start,
         endDate: end,
@@ -377,6 +403,28 @@ void main() {
       expect(expenses.length, 1);
       expect(expenses.first.amount, 2500.0);
       expect(expenses.first.payeePayer, 'Supermarket');
+    });
+
+    test('legacy resolution keeps REAL amount and requires explicit currency', () async {
+      await dbManager.database.then((db) => db.insert('budgets', {
+        'id': 'legacy-resolve', 'scope': 'overall', 'period_type': 'monthly',
+        'amount_limit': 19.995, 'start_date': '2026-09-01', 'end_date': '2026-09-30',
+        'sync_status': 'legacy_unresolved',
+      }));
+      await expectLater(
+        budgetRepo.resolveLegacyBudget(budgetId: 'legacy-resolve', currencyCode: 'INVALID'),
+        throwsArgumentError,
+      );
+      await budgetRepo.resolveLegacyBudget(budgetId: 'legacy-resolve', currencyCode: 'JPY');
+      final row = (await dbManager.database).query('budgets', where: 'id = ?', whereArgs: ['legacy-resolve']);
+      final saved = (await row).single;
+      expect(saved['amount_limit'], 19.995);
+      expect(saved['amount_limit_minor'], 20);
+      expect(saved['currency_code'], 'JPY');
+      expect(saved['sync_status'], 'local_only');
+      expect(BudgetRepository.currencyExponent('JPY'), 0);
+      expect(BudgetRepository.currencyExponent('INR'), 2);
+      expect(BudgetRepository.currencyExponent('KWD'), 3);
     });
 
     test('checkAndRenewRecurringBudgets automatically rolls forward to next period without altering history', () async {
@@ -413,6 +461,20 @@ void main() {
       expect(septBudgets.length, 1);
       expect(septBudgets.first.startDate.month, 9);
       expect(septBudgets.first.id, 'b_sept');
+    });
+
+    test('weekly recurrence catches up elapsed weeks and is idempotent', () async {
+      await budgetRepo.createBudget(Budget(id: 'weekly-root', scope: 'account', accountId: 'test_acc',
+        currencyCode: 'INR', amountLimitMinor: 50000, amountLimit: 500, periodType: 'weekly',
+        startDate: DateTime(2024, 2, 26), endDate: DateTime(2024, 3, 3, 23, 59, 59), isRecurring: true));
+      expect(await budgetRepo.checkAndRenewRecurringBudgets(DateTime(2024, 3, 20)), 3);
+      expect(await budgetRepo.checkAndRenewRecurringBudgets(DateTime(2024, 3, 20)), 0);
+      final occurrences = await (await dbManager.database).query('budgets',
+        where: 'scope = ? AND account_id = ? AND start_date > ?',
+        whereArgs: ['account', 'test_acc', '2024-02-26T00:00:00.000']);
+      expect(occurrences.length, 3);
+      expect(occurrences.map((row) => row['start_date']), contains('2024-03-18T00:00:00.000'));
+      expect(occurrences.every((row) => row['currency_code'] == 'INR' && row['amount_limit_minor'] == 50000), isTrue);
     });
 
     test('deleteBudget soft-deletes budget from active list', () async {

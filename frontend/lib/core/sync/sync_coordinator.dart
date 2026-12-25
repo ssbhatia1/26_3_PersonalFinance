@@ -479,13 +479,25 @@ class SyncCoordinator {
       jsonDecode(row['payload_json'] as String) as Map,
     );
     final type = row['entity_type'] as String;
-    if (type == 'account' &&
-        row['operation'] != 'delete' &&
-        payload['openingBalanceMinor'] == null) {
-      payload['openingBalanceMinor'] = _toMinorUnits(
-        payload['openingBalanceDecimal'].toString(),
-        payload['currencyCode'] as String,
-      );
+    if (type == 'account' && row['operation'] != 'delete') {
+      final currency = (payload['currencyCode'] as String?) ?? 'INR';
+      if (payload['openingBalanceMinor'] == null &&
+          payload['openingBalanceDecimal'] != null) {
+        payload['openingBalanceMinor'] = _toMinorUnits(
+          payload['openingBalanceDecimal'].toString(),
+          currency,
+        );
+      }
+      if (payload['creditLimitMinor'] == null &&
+          payload['creditLimitDecimal'] != null) {
+        payload['creditLimitMinor'] = _toMinorUnits(
+          payload['creditLimitDecimal'].toString(),
+          currency,
+        );
+      }
+      if (payload['status'] == 'inactive') {
+        payload['status'] = 'closed';
+      }
     }
     if (type == 'transaction' && row['operation'] != 'delete') {
       payload['amountMinor'] ??= _toMinorUnits(

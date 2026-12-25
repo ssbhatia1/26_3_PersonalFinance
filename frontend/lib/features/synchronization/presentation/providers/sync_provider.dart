@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -198,6 +200,20 @@ class SyncOverviewState {
   }
 }
 
+typedef SyncBackendClientFactory =
+    BackendSyncClient Function(
+      BackendSyncSession session,
+      BackendSessionStorage sessionStorage,
+    );
+
+final syncBackendClientFactoryProvider = Provider<SyncBackendClientFactory>(
+  (ref) =>
+      (session, sessionStorage) => BackendSyncClient.forSession(
+        initialSession: session,
+        sessionStorage: sessionStorage,
+      ),
+);
+
 class SyncNotifier extends Notifier<SyncOverviewState> {
   bool _syncInFlight = false;
   bool _disposed = false;
@@ -230,6 +246,169 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
     return null;
   }
 
+  Future<BackendSyncClient?> _profileClient(String localOwnerId) async {
+    final db = await ref.read(appDatabaseProvider).database;
+    final links = await db.query(
+      'sync_account_links',
+      where: 'local_owner_id = ?',
+      whereArgs: [localOwnerId],
+      limit: 1,
+    );
+    final sessionStorage = ref.read(backendSessionStorageProvider);
+    if (links.isEmpty) {
+      if (await sessionStorage.readSession(localOwnerId) != null) {
+        throw StateError(
+          'A backend session exists without a local account mapping.',
+        );
+      }
+      return null;
+    }
+    final remoteOwnerId = links.single['remote_owner_id'] as String?;
+    final session = await sessionStorage.readSession(localOwnerId);
+    final linkedBaseUrl = links.single['backend_base_url'] as String?;
+    if (remoteOwnerId == null ||
+        session == null ||
+        session.remoteOwnerId != remoteOwnerId ||
+        (linkedBaseUrl != null && linkedBaseUrl != session.baseUrl)) {
+      throw StateError('The linked backend identity could not be verified.');
+    }
+    return _createBackendClient(session, sessionStorage);
+  }
+
+  BackendSyncClient _createBackendClient(
+    BackendSyncSession session,
+    BackendSessionStorage sessionStorage,
+  ) => ref.read(syncBackendClientFactoryProvider)(session, sessionStorage);
+
+  Future<Map<String, dynamic>?> loadLinkedProfile(String localOwnerId) async {
+    final client = await _profileClient(localOwnerId);
+    if (client == null) return null;
+    final profile = await client.getMyProfile();
+    final links = await (await ref.read(appDatabaseProvider).database).query(
+      'sync_account_links',
+      columns: ['remote_owner_id'],
+      where: 'local_owner_id = ?',
+      whereArgs: [localOwnerId],
+      limit: 1,
+    );
+    if (links.isEmpty || profile['id'] != links.single['remote_owner_id']) {
+      throw StateError(
+        'Backend profile identity does not match the local account link.',
+      );
+    }
+    return profile;
+  }
+
+  Future<void> _verifyBackendProfileIdentity(
+    BackendSyncClient client,
+    String expectedRemoteOwnerId,
+  ) async {
+    final profile = await client.getMyProfile();
+    if (profile['id'] != expectedRemoteOwnerId) {
+      throw StateError(
+        'Backend profile identity does not match the local account link.',
+      );
+    }
+  }
+
+  Future<void> updateLinkedProfile({
+    required String localOwnerId,
+    required String fullName,
+    required String email,
+    required String username,
+  }) async {
+    final client = await _profileClient(localOwnerId);
+    if (client == null) return;
+    final db = await ref.read(appDatabaseProvider).database;
+    try {
+      final link = await db.query(
+        'sync_account_links',
+        columns: ['remote_owner_id'],
+        where: 'local_owner_id = ?',
+        whereArgs: [localOwnerId],
+        limit: 1,
+      );
+      if (link.isEmpty || link.single['remote_owner_id'] is! String) {
+        throw StateError(
+          'Backend profile identity does not match the local account link.',
+        );
+      }
+      await _verifyBackendProfileIdentity(
+        client,
+        link.single['remote_owner_id'] as String,
+      );
+      await client.updateMyProfile(
+        fullName: fullName,
+        email: email,
+        username: username,
+      );
+      await db.delete(
+        'settings',
+        where: 'key = ?',
+        whereArgs: ['pending_profile_update_$localOwnerId'],
+      );
+    } on SyncHttpException catch (error) {
+      if (!error.isRetryable) rethrow;
+      await db.insert('settings', {
+        'key': 'pending_profile_update_$localOwnerId',
+        'value': jsonEncode({
+          'fullName': fullName,
+          'email': email,
+          'username': username,
+        }),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    } on SocketException {
+      await db.insert('settings', {
+        'key': 'pending_profile_update_$localOwnerId',
+        'value': jsonEncode({
+          'fullName': fullName,
+          'email': email,
+          'username': username,
+        }),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    } on TimeoutException {
+      await db.insert('settings', {
+        'key': 'pending_profile_update_$localOwnerId',
+        'value': jsonEncode({
+          'fullName': fullName,
+          'email': email,
+          'username': username,
+        }),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
+  Future<bool> changeLinkedPassword({
+    required String localOwnerId,
+    required String currentPassword,
+    required String newPassword,
+    required String confirmPassword,
+  }) async {
+    final client = await _profileClient(localOwnerId);
+    if (client == null) return false;
+    final db = await ref.read(appDatabaseProvider).database;
+    final links = await db.query(
+      'sync_account_links',
+      columns: ['remote_owner_id'],
+      where: 'local_owner_id = ?',
+      whereArgs: [localOwnerId],
+      limit: 1,
+    );
+    if (links.isEmpty || links.single['remote_owner_id'] is! String) {
+      throw StateError('The linked backend identity could not be verified.');
+    }
+    await _verifyBackendProfileIdentity(
+      client,
+      links.single['remote_owner_id'] as String,
+    );
+    await client.changeMyPassword(
+      currentPassword: currentPassword,
+      newPassword: newPassword,
+      confirmPassword: confirmPassword,
+    );
+    return true;
+  }
+
   Future<void> refreshStatus({String? ownerIdOverride}) async {
     try {
       final db = await ref.read(appDatabaseProvider).database;
@@ -237,35 +416,40 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
       final whereOwner = ownerId != null ? 'owner_id = ?' : '1 = 1';
       final argsOwner = ownerId != null ? [ownerId] : const <Object?>[];
 
-      final pending = Sqflite.firstIntValue(
+      final pending =
+          Sqflite.firstIntValue(
             await db.rawQuery(
               "SELECT COUNT(*) FROM sync_outbox WHERE $whereOwner AND status IN ('pending', 'retry', 'in_flight')",
               argsOwner,
             ),
           ) ??
           0;
-      final retry = Sqflite.firstIntValue(
+      final retry =
+          Sqflite.firstIntValue(
             await db.rawQuery(
               "SELECT COUNT(*) FROM sync_outbox WHERE $whereOwner AND status = 'retry'",
               argsOwner,
             ),
           ) ??
           0;
-      final blockedUnsupported = Sqflite.firstIntValue(
+      final blockedUnsupported =
+          Sqflite.firstIntValue(
             await db.rawQuery(
               "SELECT COUNT(*) FROM sync_outbox WHERE $whereOwner AND status = 'blocked' AND last_error_code = 'UNSUPPORTED_ENTITY'",
               argsOwner,
             ),
           ) ??
           0;
-      final blockedFailed = Sqflite.firstIntValue(
+      final blockedFailed =
+          Sqflite.firstIntValue(
             await db.rawQuery(
               "SELECT COUNT(*) FROM sync_outbox WHERE $whereOwner AND status = 'blocked' AND (last_error_code IS NULL OR last_error_code NOT IN ('UNSUPPORTED_ENTITY', 'CONFLICT'))",
               argsOwner,
             ),
           ) ??
           0;
-      final acknowledged = Sqflite.firstIntValue(
+      final acknowledged =
+          Sqflite.firstIntValue(
             await db.rawQuery(
               "SELECT COUNT(*) FROM sync_outbox WHERE $whereOwner AND status = 'acknowledged'",
               argsOwner,
@@ -274,7 +458,9 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
           0;
       final conflictsRows = await db.query(
         'sync_conflicts',
-        where: ownerId != null ? "owner_id = ? AND status = 'open'" : "status = 'open'",
+        where: ownerId != null
+            ? "owner_id = ? AND status = 'open'"
+            : "status = 'open'",
         whereArgs: ownerId != null ? [ownerId] : null,
         orderBy: 'created_at DESC',
       );
@@ -301,10 +487,14 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
 
       BackendSyncSession? session;
       if (ownerId != null) {
-        session = await ref.read(backendSessionStorageProvider).readSession(ownerId);
+        session = await ref
+            .read(backendSessionStorageProvider)
+            .readSession(ownerId);
       }
 
-      final hasAuthError = blockedRows.any((r) => r['last_error_code'] == 'AUTH_REQUIRED');
+      final hasAuthError = blockedRows.any(
+        (r) => r['last_error_code'] == 'AUTH_REQUIRED',
+      );
       final lastSyncedRaw = link?['last_synced_at'] as String?;
       final lastSyncError = link?['last_sync_error'] as String?;
       final isLinked = link != null;
@@ -316,7 +506,9 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
         phase = SyncUiPhase.localOnly;
       } else if (hasAuthError) {
         phase = SyncUiPhase.authExpired;
-      } else if (conflictsRows.isNotEmpty || blockedFailed > 0 || blockedUnsupported > 0) {
+      } else if (conflictsRows.isNotEmpty ||
+          blockedFailed > 0 ||
+          blockedUnsupported > 0) {
         phase = SyncUiPhase.needsAttention;
       } else if (retry > 0) {
         phase = SyncUiPhase.offlineRetry;
@@ -335,8 +527,9 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
         remoteEmail: session?.remoteEmail,
         deviceId: (link?['device_id'] as String?) ?? session?.deviceId,
         baseUrl: (link?['backend_base_url'] as String?) ?? session?.baseUrl,
-        lastSyncedAt:
-            lastSyncedRaw == null ? null : DateTime.tryParse(lastSyncedRaw)?.toLocal(),
+        lastSyncedAt: lastSyncedRaw == null
+            ? null
+            : DateTime.tryParse(lastSyncedRaw)?.toLocal(),
         lastError: lastSyncError,
         clearLastError: lastSyncError == null,
         pendingCount: pending,
@@ -369,7 +562,8 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
                 remoteOperation: r['remote_operation'] as String,
                 localPayloadJson: r['local_payload_json'] as String,
                 remotePayloadJson: r['remote_payload_json'] as String?,
-                localBaseRevision: (r['local_base_revision'] as num?)?.toInt() ?? 0,
+                localBaseRevision:
+                    (r['local_base_revision'] as num?)?.toInt() ?? 0,
                 serverRevision: (r['server_revision'] as num?)?.toInt() ?? 0,
                 createdAt: r['created_at'] as String,
               ),
@@ -379,7 +573,10 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
     } catch (e, st) {
       debugPrint('Failed to load sync status: $e\n$st');
       if (_disposed || !ref.mounted) return;
-      state = state.copyWith(isLoading: false, lastError: 'Unable to read sync status: $e');
+      state = state.copyWith(
+        isLoading: false,
+        lastError: 'Unable to read sync status: $e',
+      );
     }
   }
 
@@ -420,7 +617,8 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
     if (session == null) {
       if (!_disposed && ref.mounted) {
         state = state.copyWith(
-          lastError: 'Link and sign into your backend account before synchronizing.',
+          lastError:
+              'Link and sign into your backend account before synchronizing.',
           phase: SyncUiPhase.localOnly,
         );
       }
@@ -429,15 +627,47 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
 
     _syncInFlight = true;
     if (!_disposed && ref.mounted) {
-      state = state.copyWith(isSyncing: true, phase: SyncUiPhase.syncing, clearLastError: true);
+      state = state.copyWith(
+        isSyncing: true,
+        phase: SyncUiPhase.syncing,
+        clearLastError: true,
+      );
     }
 
     try {
       final db = await ref.read(appDatabaseProvider).database;
-      final client = BackendSyncClient.forSession(
-        initialSession: session,
-        sessionStorage: sessionStorage,
+      final client = _createBackendClient(session, sessionStorage);
+      final pendingKey = 'pending_profile_update_$ownerId';
+      final pendingRows = await db.query(
+        'settings',
+        where: 'key = ?',
+        whereArgs: [pendingKey],
+        limit: 1,
       );
+      if (pendingRows.isNotEmpty) {
+        final payload = Map<String, dynamic>.from(
+          jsonDecode(pendingRows.single['value'] as String) as Map,
+        );
+        final mapping = await db.query(
+          'sync_account_links',
+          where: 'local_owner_id = ?',
+          whereArgs: [ownerId],
+          limit: 1,
+        );
+        if (mapping.isEmpty ||
+            mapping.single['remote_owner_id'] != session.remoteOwnerId) {
+          throw StateError(
+            'Pending profile update does not match the authenticated backend identity.',
+          );
+        }
+        await _verifyBackendProfileIdentity(client, session.remoteOwnerId);
+        await client.updateMyProfile(
+          fullName: payload['fullName'] as String,
+          email: payload['email'] as String,
+          username: payload['username'] as String,
+        );
+        await db.delete('settings', where: 'key = ?', whereArgs: [pendingKey]);
+      }
       final coordinator = SyncCoordinator(
         database: db,
         client: client,
@@ -454,7 +684,9 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
       return result;
     } catch (e) {
       if (!_disposed && ref.mounted) {
-        state = state.copyWith(lastError: 'Sync failed cleanly without data loss: $e');
+        state = state.copyWith(
+          lastError: 'Sync failed cleanly without data loss: $e',
+        );
       }
       return null;
     } finally {
@@ -470,7 +702,9 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
     final ownerId = await _resolveOwnerId();
     if (ownerId == null) return;
     final db = await ref.read(appDatabaseProvider).database;
-    await ref.read(syncOutboxRepositoryProvider).retryBlockedOperations(
+    await ref
+        .read(syncOutboxRepositoryProvider)
+        .retryBlockedOperations(
           db,
           ownerId: ownerId,
           includeUnsupported: includeUnsupported,
@@ -488,10 +722,7 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
     final sessionStorage = ref.read(backendSessionStorageProvider);
     final session = await sessionStorage.readSession(ownerId);
     final client = session != null
-        ? BackendSyncClient.forSession(
-            initialSession: session,
-            sessionStorage: sessionStorage,
-          )
+        ? _createBackendClient(session, sessionStorage)
         : BackendSyncClient(
             baseUri: Uri.parse('http://localhost:8080'),
             accessToken: () => '',
@@ -554,18 +785,14 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
       final db = await ref.read(appDatabaseProvider).database;
       final now = DateTime.now().toUtc().toIso8601String();
       await db.transaction((txn) async {
-        await txn.insert(
-          'devices',
-          {
-            'id': deviceId,
-            'owner_id': ownerId,
-            'platform': platform,
-            'display_name': displayName?.trim() ?? 'This Device',
-            'created_at': now,
-            'last_seen_at': now,
-          },
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
+        await txn.insert('devices', {
+          'id': deviceId,
+          'owner_id': ownerId,
+          'platform': platform,
+          'display_name': displayName?.trim() ?? 'This Device',
+          'created_at': now,
+          'last_seen_at': now,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
         final existingLink = await txn.query(
           'sync_account_links',
           where: 'local_owner_id = ?',
@@ -598,7 +825,9 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
         }
       });
 
-      await ref.read(syncOutboxRepositoryProvider).retryBlockedOperations(
+      await ref
+          .read(syncOutboxRepositoryProvider)
+          .retryBlockedOperations(
             db,
             ownerId: ownerId,
             errorCodes: const ['AUTH_REQUIRED'],
@@ -625,10 +854,7 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
     final session = await sessionStorage.readSession(ownerId);
     if (session != null) {
       try {
-        final client = BackendSyncClient.forSession(
-          initialSession: session,
-          sessionStorage: sessionStorage,
-        );
+        final client = _createBackendClient(session, sessionStorage);
         await client.logout(session.refreshToken);
       } catch (_) {}
     }
@@ -649,10 +875,7 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
     final session = await sessionStorage.readSession(ownerId);
     if (session == null) return;
     try {
-      final client = BackendSyncClient.forSession(
-        initialSession: session,
-        sessionStorage: sessionStorage,
-      );
+      final client = _createBackendClient(session, sessionStorage);
       final list = await client.listDevices();
       if (!_disposed && ref.mounted) {
         state = state.copyWith(registeredDevices: list);
@@ -671,10 +894,7 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
     final session = await sessionStorage.readSession(ownerId);
     if (session == null) return;
     try {
-      final client = BackendSyncClient.forSession(
-        initialSession: session,
-        sessionStorage: sessionStorage,
-      );
+      final client = _createBackendClient(session, sessionStorage);
       await client.revokeDevice(targetDeviceId);
       await loadDevices();
     } catch (e) {
@@ -698,5 +918,6 @@ class SyncNotifier extends Notifier<SyncOverviewState> {
   }
 }
 
-final syncOverviewProvider =
-    NotifierProvider<SyncNotifier, SyncOverviewState>(SyncNotifier.new);
+final syncOverviewProvider = NotifierProvider<SyncNotifier, SyncOverviewState>(
+  SyncNotifier.new,
+);

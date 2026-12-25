@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/database/app_database.dart';
+import '../../../backup_restore/data/services/encrypted_backup_service.dart';
 import '../../data/repositories/settings_repository.dart';
 import '../../../accounts/presentation/providers/account_provider.dart';
 import '../../../budgets/presentation/providers/budget_provider.dart';
@@ -10,6 +11,7 @@ import '../../../financial_goals/presentation/providers/goal_provider.dart';
 import '../../../loans/presentation/providers/loan_provider.dart';
 import '../../../recurring_transactions/presentation/providers/recurring_provider.dart';
 import '../../../transactions/presentation/providers/transaction_provider.dart';
+import '../../../authentication/presentation/providers/auth_provider.dart';
 
 class SettingsState {
   final String currency;
@@ -83,24 +85,30 @@ class SettingsState {
       numberFormat: numberFormat ?? this.numberFormat,
       language: language ?? this.language,
       firstDayOfWeek: firstDayOfWeek ?? this.firstDayOfWeek,
-      financialYearStartMonth: financialYearStartMonth ?? this.financialYearStartMonth,
+      financialYearStartMonth:
+          financialYearStartMonth ?? this.financialYearStartMonth,
       dashboardView: dashboardView ?? this.dashboardView,
       transactionView: transactionView ?? this.transactionView,
       transactionSort: transactionSort ?? this.transactionSort,
       decimalPrecision: decimalPrecision ?? this.decimalPrecision,
       hideAmounts: hideAmounts ?? this.hideAmounts,
-      confirmDestructiveActions: confirmDestructiveActions ?? this.confirmDestructiveActions,
+      confirmDestructiveActions:
+          confirmDestructiveActions ?? this.confirmDestructiveActions,
       autoBackupEnabled: autoBackupEnabled ?? this.autoBackupEnabled,
       backupFrequency: backupFrequency ?? this.backupFrequency,
       backupRetentionDays: backupRetentionDays ?? this.backupRetentionDays,
       isExporting: isExporting ?? this.isExporting,
-      lastExportPath: clearLastExportPath ? null : (lastExportPath ?? this.lastExportPath),
+      lastExportPath: clearLastExportPath
+          ? null
+          : (lastExportPath ?? this.lastExportPath),
       exportMessage: exportMessage ?? this.exportMessage,
     );
   }
 }
 
 class SettingsNotifier extends Notifier<SettingsState> {
+  static const _currencySymbols = {'₹', r'$', '€', '£', '¥'};
+
   SettingsRepository get _repo => ref.read(settingsRepositoryProvider);
   AppDatabase get _db => ref.read(appDatabaseProvider);
 
@@ -129,30 +137,126 @@ class SettingsNotifier extends Notifier<SettingsState> {
       }
 
       state = state.copyWith(
-        currency: curr,
+        currency: _currencySymbols.contains(curr) ? curr : '₹',
         themeMode: tm,
-        dateFormat: await repo.getSetting('date_format', defaultValue: 'dd/MM/yyyy'),
-        numberFormat: await repo.getSetting('number_format', defaultValue: 'decimal'),
-        language: await repo.getSetting('language', defaultValue: 'en'),
-        firstDayOfWeek: int.tryParse(await repo.getSetting('first_day_of_week', defaultValue: '1')) ?? 1,
-        financialYearStartMonth: int.tryParse(await repo.getSetting('financial_year_start_month', defaultValue: '1')) ?? 1,
-        dashboardView: await repo.getSetting('dashboard_view', defaultValue: 'overview'),
-        transactionView: await repo.getSetting('transaction_view', defaultValue: 'list'),
-        transactionSort: await repo.getSetting('transaction_sort', defaultValue: 'date_desc'),
-        decimalPrecision: int.tryParse(await repo.getSetting('decimal_precision', defaultValue: '2')) ?? 2,
-        hideAmounts: (await repo.getSetting('hide_amounts', defaultValue: 'false')) == 'true',
-        confirmDestructiveActions: (await repo.getSetting('confirm_destructive_actions', defaultValue: 'true')) != 'false',
-        autoBackupEnabled: (await repo.getSetting('auto_backup_enabled', defaultValue: 'false')) == 'true',
-        backupFrequency: await repo.getSetting('backup_frequency', defaultValue: 'manual'),
-        backupRetentionDays: int.tryParse(await repo.getSetting('backup_retention_days', defaultValue: '5')) ?? 5,
+        dateFormat: await _readChoice(repo, 'date_format', 'dd/MM/yyyy', const {
+          'dd/MM/yyyy',
+          'MM/dd/yyyy',
+          'yyyy-MM-dd',
+        }),
+        numberFormat: await _readChoice(
+          repo,
+          'number_format',
+          'decimal',
+          const {'decimal', 'grouped'},
+        ),
+        language: await _readChoice(repo, 'language', 'en', const {'en'}),
+        firstDayOfWeek: await _readInteger(repo, 'first_day_of_week', 1, 1, 7),
+        financialYearStartMonth: await _readInteger(
+          repo,
+          'financial_year_start_month',
+          1,
+          1,
+          12,
+        ),
+        dashboardView: await _readChoice(
+          repo,
+          'dashboard_view',
+          'overview',
+          const {'overview', 'cash_flow'},
+        ),
+        transactionView: await _readChoice(
+          repo,
+          'transaction_view',
+          'list',
+          const {'list', 'calendar'},
+        ),
+        transactionSort: await _readChoice(
+          repo,
+          'transaction_sort',
+          'date_desc',
+          const {'date_desc', 'date_asc', 'amount_desc', 'amount_asc'},
+        ),
+        decimalPrecision: await _readInteger(
+          repo,
+          'decimal_precision',
+          2,
+          0,
+          6,
+        ),
+        hideAmounts: await _readBoolean(repo, 'hide_amounts', false),
+        confirmDestructiveActions: await _readBoolean(
+          repo,
+          'confirm_destructive_actions',
+          true,
+        ),
+        autoBackupEnabled: await _readBoolean(
+          repo,
+          'auto_backup_enabled',
+          false,
+        ),
+        backupFrequency: await _readChoice(
+          repo,
+          'backup_frequency',
+          'manual',
+          const {'manual', 'daily', 'weekly'},
+        ),
+        backupRetentionDays: await _readInteger(
+          repo,
+          'backup_retention_days',
+          5,
+          1,
+          100,
+        ),
       );
     } catch (_) {
       // Ignored if provider is disposed during test lifecycle
     }
   }
 
+  Future<String> _readChoice(
+    SettingsRepository repo,
+    String key,
+    String fallback,
+    Set<String> allowed,
+  ) async {
+    final value = await repo.getSetting(key, defaultValue: fallback);
+    return allowed.contains(value) ? value : fallback;
+  }
+
+  Future<int> _readInteger(
+    SettingsRepository repo,
+    String key,
+    int fallback,
+    int minimum,
+    int maximum,
+  ) async {
+    final value = int.tryParse(
+      await repo.getSetting(key, defaultValue: '$fallback'),
+    );
+    return value != null && value >= minimum && value <= maximum
+        ? value
+        : fallback;
+  }
+
+  Future<bool> _readBoolean(
+    SettingsRepository repo,
+    String key,
+    bool fallback,
+  ) async {
+    final value = (await repo.getSetting(
+      key,
+      defaultValue: '$fallback',
+    )).toLowerCase();
+    return value == 'true'
+        ? true
+        : value == 'false'
+        ? false
+        : fallback;
+  }
+
   Future<void> setCurrency(String symbol) async {
-    if (!{'₹', r'$', '€', '£', '¥'}.contains(symbol)) {
+    if (!_currencySymbols.contains(symbol)) {
       throw ArgumentError('Unsupported display currency');
     }
     await _repo.setSetting('currency', symbol);
@@ -160,28 +264,108 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
-    final val = mode == ThemeMode.dark ? 'dark' : (mode == ThemeMode.light ? 'light' : 'system');
+    final val = mode == ThemeMode.dark
+        ? 'dark'
+        : (mode == ThemeMode.light ? 'light' : 'system');
     await _repo.setSetting('theme_mode', val);
     state = state.copyWith(themeMode: mode);
   }
 
-  Future<void> setDateFormat(String value) => _setValidated('date_format', value, {'dd/MM/yyyy', 'MM/dd/yyyy', 'yyyy-MM-dd'}, (v) => state.copyWith(dateFormat: v));
-  Future<void> setNumberFormat(String value) => _setValidated('number_format', value, {'decimal', 'grouped'}, (v) => state.copyWith(numberFormat: v));
-  Future<void> setLanguage(String value) => _setValidated('language', value, {'en'}, (v) => state.copyWith(language: v));
-  Future<void> setFirstDayOfWeek(int value) async { if (value < 1 || value > 7) throw ArgumentError('First day must be between 1 and 7'); await _repo.setSetting('first_day_of_week', '$value'); state = state.copyWith(firstDayOfWeek: value); }
-  Future<void> setFinancialYearStartMonth(int value) async { if (value < 1 || value > 12) throw ArgumentError('Month must be between 1 and 12'); await _repo.setSetting('financial_year_start_month', '$value'); state = state.copyWith(financialYearStartMonth: value); }
-  Future<void> setDashboardView(String value) => _setValidated('dashboard_view', value, {'overview', 'cash_flow'}, (v) => state.copyWith(dashboardView: v));
-  Future<void> setTransactionView(String value) => _setValidated('transaction_view', value, {'list', 'calendar'}, (v) => state.copyWith(transactionView: v));
-  Future<void> setTransactionSort(String value) => _setValidated('transaction_sort', value, {'date_desc', 'date_asc', 'amount_desc', 'amount_asc'}, (v) => state.copyWith(transactionSort: v));
-  Future<void> setDecimalPrecision(int value) async { if (value < 0 || value > 6) throw ArgumentError('Precision must be between 0 and 6'); await _repo.setSetting('decimal_precision', '$value'); state = state.copyWith(decimalPrecision: value); }
-  Future<void> setHideAmounts(bool value) async { await _repo.setSetting('hide_amounts', '$value'); state = state.copyWith(hideAmounts: value); }
-  Future<void> setConfirmDestructiveActions(bool value) async { await _repo.setSetting('confirm_destructive_actions', '$value'); state = state.copyWith(confirmDestructiveActions: value); }
-  Future<void> setAutoBackupEnabled(bool value) async { await _repo.setSetting('auto_backup_enabled', '$value'); state = state.copyWith(autoBackupEnabled: value); }
-  Future<void> setBackupFrequency(String value) => _setValidated('backup_frequency', value, {'manual', 'daily', 'weekly'}, (v) => state.copyWith(backupFrequency: v));
-  Future<void> setBackupRetentionDays(int value) async { if (value < 1 || value > 100) throw ArgumentError('Retention must be between 1 and 100'); await _repo.setSetting('backup_retention_days', '$value'); state = state.copyWith(backupRetentionDays: value); }
+  Future<void> setDateFormat(String value) => _setValidated(
+    'date_format',
+    value,
+    {'dd/MM/yyyy', 'MM/dd/yyyy', 'yyyy-MM-dd'},
+    (v) => state.copyWith(dateFormat: v),
+  );
+  Future<void> setNumberFormat(String value) => _setValidated(
+    'number_format',
+    value,
+    {'decimal', 'grouped'},
+    (v) => state.copyWith(numberFormat: v),
+  );
+  Future<void> setLanguage(String value) => _setValidated('language', value, {
+    'en',
+  }, (v) => state.copyWith(language: v));
+  Future<void> setFirstDayOfWeek(int value) async {
+    if (value < 1 || value > 7) {
+      throw ArgumentError('First day must be between 1 and 7');
+    }
+    await _repo.setSetting('first_day_of_week', '$value');
+    state = state.copyWith(firstDayOfWeek: value);
+  }
 
-  Future<void> _setValidated(String key, String value, Set<String> allowed, SettingsState Function(String) update) async {
-    if (!allowed.contains(value)) throw ArgumentError('Unsupported value for $key');
+  Future<void> setFinancialYearStartMonth(int value) async {
+    if (value < 1 || value > 12) {
+      throw ArgumentError('Month must be between 1 and 12');
+    }
+    await _repo.setSetting('financial_year_start_month', '$value');
+    state = state.copyWith(financialYearStartMonth: value);
+  }
+
+  Future<void> setDashboardView(String value) => _setValidated(
+    'dashboard_view',
+    value,
+    {'overview', 'cash_flow'},
+    (v) => state.copyWith(dashboardView: v),
+  );
+  Future<void> setTransactionView(String value) => _setValidated(
+    'transaction_view',
+    value,
+    {'list', 'calendar'},
+    (v) => state.copyWith(transactionView: v),
+  );
+  Future<void> setTransactionSort(String value) => _setValidated(
+    'transaction_sort',
+    value,
+    {'date_desc', 'date_asc', 'amount_desc', 'amount_asc'},
+    (v) => state.copyWith(transactionSort: v),
+  );
+  Future<void> setDecimalPrecision(int value) async {
+    if (value < 0 || value > 6) {
+      throw ArgumentError('Precision must be between 0 and 6');
+    }
+    await _repo.setSetting('decimal_precision', '$value');
+    state = state.copyWith(decimalPrecision: value);
+  }
+
+  Future<void> setHideAmounts(bool value) async {
+    await _repo.setSetting('hide_amounts', '$value');
+    state = state.copyWith(hideAmounts: value);
+  }
+
+  Future<void> setConfirmDestructiveActions(bool value) async {
+    await _repo.setSetting('confirm_destructive_actions', '$value');
+    state = state.copyWith(confirmDestructiveActions: value);
+  }
+
+  Future<void> setAutoBackupEnabled(bool value) async {
+    await _repo.setSetting('auto_backup_enabled', '$value');
+    state = state.copyWith(autoBackupEnabled: value);
+  }
+
+  Future<void> setBackupFrequency(String value) => _setValidated(
+    'backup_frequency',
+    value,
+    {'manual', 'daily', 'weekly'},
+    (v) => state.copyWith(backupFrequency: v),
+  );
+  Future<void> setBackupRetentionDays(int value) async {
+    if (value < 1 || value > 100) {
+      throw ArgumentError('Retention must be between 1 and 100');
+    }
+    await _repo.setSetting('backup_retention_days', '$value');
+    state = state.copyWith(backupRetentionDays: value);
+  }
+
+  Future<void> _setValidated(
+    String key,
+    String value,
+    Set<String> allowed,
+    SettingsState Function(String) update,
+  ) async {
+    if (!allowed.contains(value)) {
+      throw ArgumentError('Unsupported value for $key');
+    }
     await _repo.setSetting(key, value);
     state = update(value);
   }
@@ -230,45 +414,58 @@ class SettingsNotifier extends Notifier<SettingsState> {
       state = state.copyWith(
         isExporting: false,
         lastExportPath: savedPath,
-        exportMessage: savedPath != null ? 'Transactions exported successfully to $savedPath' : null,
+        exportMessage: savedPath != null
+            ? 'Transactions exported successfully to $savedPath'
+            : null,
       );
       return savedPath;
     } catch (e) {
-      state = state.copyWith(isExporting: false, exportMessage: 'Export failed: $e');
+      state = state.copyWith(
+        isExporting: false,
+        exportMessage: 'Export failed: $e',
+      );
       return null;
     }
   }
 
-  /// Exports full financial ledger backup into a local .json file
-  Future<String?> exportFullBackupToFile() async {
+  /// Exports the existing complete JSON backup inside an authenticated envelope.
+  Future<String?> exportEncryptedBackupToFile(String passphrase) async {
     state = state.copyWith(isExporting: true, exportMessage: null);
     try {
-      final jsonContent = await _repo.exportFullBackupJson();
-      final dateStr = DateFormat('yyyyMMdd_HHmmss_SSS').format(DateTime.now());
-      final fileName = 'personal_finance_backup_$dateStr.json';
-
-      final savedPath = await _repo.saveToFile(
-        content: jsonContent,
-        defaultFileName: fileName,
-        fileExtension: 'json',
-        dialogTitle: 'Save Full Financial Backup (JSON)',
+      final jsonContent = await _repo.exportFullBackupJson(
+        notesOwnerId: ref.read(authProvider).user?.id,
       );
-
+      final envelope = await const EncryptedBackupService().encrypt(
+        jsonContent,
+        passphrase,
+      );
+      final dateStr = DateFormat('yyyyMMdd_HHmmss_SSS').format(DateTime.now());
+      final savedPath = await _repo.saveToFile(
+        content: envelope,
+        defaultFileName: 'personal_finance_backup_$dateStr.pfbackup',
+        fileExtension: 'pfbackup',
+        dialogTitle: 'Save Encrypted Financial Backup',
+      );
       state = state.copyWith(
         isExporting: false,
         lastExportPath: savedPath,
-        exportMessage: savedPath != null ? 'Backup saved successfully to $savedPath' : null,
+        exportMessage: savedPath == null ? null : 'Encrypted backup saved.',
       );
       return savedPath;
-    } catch (e) {
-      state = state.copyWith(isExporting: false, exportMessage: 'Backup failed: $e');
-      return null;
+    } catch (error) {
+      state = state.copyWith(
+        isExporting: false,
+        exportMessage: 'Encrypted backup failed: $error',
+      );
+      rethrow;
     }
   }
 
   /// Gets full backup JSON string for preview
   Future<String> getFullBackupJsonString() async {
-    return await _repo.exportFullBackupJson();
+    return await _repo.exportFullBackupJson(
+      notesOwnerId: ref.read(authProvider).user?.id,
+    );
   }
 
   /// Imports transactions from CSV string
@@ -282,17 +479,36 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   /// Imports transactions from a local CSV file path
-  Future<int> importCsvFromFile(String filePath, String defaultAccountId) async {
+  Future<int> importCsvFromFile(
+    String filePath,
+    String defaultAccountId,
+  ) async {
     final content = await _repo.readContentFromFile(filePath);
     return await importCsv(content, defaultAccountId);
   }
 
   /// Imports full backup from JSON string or file
   Future<Map<String, int>> importBackupJson(String jsonContent) async {
-    final results = await _repo.importBackupJson(jsonContent);
+    final results = await _repo.importBackupJson(
+      jsonContent,
+      currentOwnerId: ref.read(authProvider).user?.id,
+    );
     await ref.read(accountProvider.notifier).loadAccounts();
     await ref.read(transactionProvider.notifier).loadTransactions();
     return results;
+  }
+
+  /// Authenticates/decrypts an envelope before invoking the existing validator
+  /// and transactional restore path.
+  Future<Map<String, int>> importEncryptedBackup(
+    String envelope,
+    String passphrase,
+  ) async {
+    final jsonContent = await const EncryptedBackupService().decrypt(
+      envelope,
+      passphrase,
+    );
+    return importBackupJson(jsonContent);
   }
 
   Future<Map<String, int>> importBackupFromFile(String filePath) async {
@@ -318,4 +534,6 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 }
 
-final settingsProvider = NotifierProvider<SettingsNotifier, SettingsState>(SettingsNotifier.new);
+final settingsProvider = NotifierProvider<SettingsNotifier, SettingsState>(
+  SettingsNotifier.new,
+);

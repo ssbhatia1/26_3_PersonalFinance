@@ -12,6 +12,7 @@ import '../../../transactions/data/models/transaction.dart';
 import '../../../accounts/presentation/providers/account_provider.dart';
 import '../../../financial_goals/presentation/providers/goal_provider.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
+import '../screens/backup_restore_screen.dart';
 import '../../../transactions/presentation/providers/transaction_provider.dart';
 import 'report_file_preview_dialog.dart';
 
@@ -291,32 +292,36 @@ class _ExportDataDialogState extends ConsumerState<ExportDataDialog>
   // JSON BACKUP & PREVIEW LOGIC
   // ==========================================
   Future<void> _exportJsonBackup() async {
-    setState(() {
-      _isExporting = true;
-      _savedFilePath = null;
-    });
-
-    final path = await ref.read(settingsProvider.notifier).exportFullBackupToFile();
-
-    if (mounted) {
-      setState(() {
-        _isExporting = false;
-        _savedFilePath = path;
-      });
-
-      if (path != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Full backup saved to $path'),
-            backgroundColor: AppColors.success,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
-    }
+    if (!mounted) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const BackupRestoreScreen()),
+    );
   }
 
+  Future<bool> _confirmPlaintextDisclosure() async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Unencrypted JSON data'),
+          content: const Text(
+            'This action exposes your financial backup as readable plaintext. Use Create encrypted backup for a protected file. Continue?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
   Future<void> _previewJson() async {
+    if (!await _confirmPlaintextDisclosure() || !mounted) return;
     final rawJson = await ref.read(settingsProvider.notifier).getFullBackupJsonString();
     String prettyJson = rawJson;
     try {
@@ -338,6 +343,7 @@ class _ExportDataDialogState extends ConsumerState<ExportDataDialog>
   }
 
   Future<void> _copyJsonToClipboard() async {
+    if (!await _confirmPlaintextDisclosure() || !mounted) return;
     final jsonStr = await ref.read(settingsProvider.notifier).getFullBackupJsonString();
     await Clipboard.setData(ClipboardData(text: jsonStr));
     if (mounted) {
@@ -591,7 +597,7 @@ class _ExportDataDialogState extends ConsumerState<ExportDataDialog>
               SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'A complete JSON backup archives your full database: accounts, transactions, categories, budgets, recurring rules, loans, and goals.',
+                  'The complete backup includes accounts, transactions, categories, budgets, recurring rules, loans, goals, and attachments. Save a protected file from the encrypted backup center.',
                   style: TextStyle(fontSize: 12.5),
                 ),
               ),
@@ -654,7 +660,7 @@ class _ExportDataDialogState extends ConsumerState<ExportDataDialog>
                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
                     )
                   : const Icon(Icons.backup_rounded, size: 18),
-              label: Text(_isExporting ? 'Saving Backup...' : 'Save Full Backup (.json)...'),
+              label: const Text('Create Encrypted Backup...'),
             ),
           ],
         ),

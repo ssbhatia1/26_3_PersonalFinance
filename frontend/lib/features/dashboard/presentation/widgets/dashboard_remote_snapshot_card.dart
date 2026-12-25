@@ -32,6 +32,10 @@ class DashboardRemoteSnapshotCard extends ConsumerWidget {
                 child: Text(
                   error is SyncHttpException && error.isUnauthorized
                       ? 'Backend session expired. Your local dashboard is still available; reconnect the backend account to refresh server data.'
+                      : error is DashboardBackendSessionMissing
+                          ? 'Your backend account link is saved, but its session needs reconnecting. Local dashboard data remains available.'
+                          : error is DashboardIdentityMismatch
+                              ? 'Backend identity could not be verified. Local dashboard data remains available; reconnect the correct backend account.'
                       : 'Backend unavailable. Your local dashboard is still available.',
                 ),
               ),
@@ -48,7 +52,7 @@ class DashboardRemoteSnapshotCard extends ConsumerWidget {
                 children: [
                   Icon(Icons.cloud_off_outlined),
                   SizedBox(width: 10),
-                  Expanded(child: Text('Backend account not linked. Showing local SQLite data.')),
+                  Expanded(child: Text('No backend account is linked. Your local SQLite dashboard remains available.')),
                 ],
               );
             }

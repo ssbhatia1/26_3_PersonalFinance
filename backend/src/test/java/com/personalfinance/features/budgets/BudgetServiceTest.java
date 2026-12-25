@@ -6,6 +6,7 @@ import com.personalfinance.features.audit.service.AuditLogService;
 import com.personalfinance.features.budgets.entity.BudgetEntity;
 import com.personalfinance.features.budgets.entity.BudgetPeriodType;
 import com.personalfinance.features.budgets.entity.BudgetScope;
+import com.personalfinance.features.budgets.dto.CreateBudgetRequest;
 import com.personalfinance.features.budgets.repository.BudgetRepository;
 import com.personalfinance.features.budgets.repository.BudgetSpendRow;
 import com.personalfinance.features.budgets.service.BudgetService;
@@ -49,5 +50,13 @@ class BudgetServiceTest {
     void hidesBudgetsOutsideOwnerScope() {
         when(budgetRepository.findSummary("owner-b", "budget" )).thenReturn(Optional.empty());
         assertThrows(ResourceNotFoundException.class, () -> service.summary("owner-b", "budget"));
+    }
+
+    @Test
+    void rejectsUnsupportedCurrencyBeforePersisting() {
+        var request = new CreateBudgetRequest("Budget", BudgetScope.OVERALL, BudgetPeriodType.MONTHLY,
+                null, null, 10_000L, "ZZZ", LocalDate.of(2026, 1, 1),
+                LocalDate.of(2026, 1, 31), false);
+        assertThrows(IllegalArgumentException.class, () -> service.create("owner", request));
     }
 }
