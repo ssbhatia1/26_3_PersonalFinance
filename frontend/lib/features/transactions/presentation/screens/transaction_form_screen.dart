@@ -55,6 +55,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen>
   final Map<String, PlatformFile> _stagedFiles = {};
   final List<String> _removedAttachmentIds = [];
   bool _isLoadingAttachments = false;
+  bool _isSaving = false;
 
   String? _sourceAccountId;
   String? _destinationAccountId;
@@ -102,6 +103,11 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen>
     } else if (widget.preselectedAccountId != null) {
       _sourceAccountId = widget.preselectedAccountId;
     }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(accountProvider.notifier).loadAccounts();
+    });
 
     _tabController.addListener(() {
       if (_tabController.indexIsChanging) {
@@ -337,6 +343,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen>
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_isSaving) return;
 
     final amount = double.tryParse(_amountController.text.trim()) ?? 0.0;
     if (amount <= 0) {
@@ -497,83 +504,108 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen>
       return;
     }
 
-    if (isEditing) {
-      final updated = widget.transactionToEdit!.copyWith(
-        sourceAccountId: finalSourceId,
-        destinationAccountId: finalDestId,
-        type: type,
-        categoryId: finalCategoryId,
-        amount: amount,
-        date: _selectedDate,
-        description: _descriptionController.text.trim(),
-        payeePayer: _payeeController.text.trim(),
-        notes: _notesController.text.trim(),
-        updatedAt: now,
-      );
-      await ref.read(transactionProvider.notifier).updateTransaction(updated);
-    } else {
-      final newTx = TransactionModel(
-        id: _transactionId,
-        sourceAccountId: finalSourceId,
-        destinationAccountId: finalDestId,
-        type: type,
-        categoryId: finalCategoryId,
-        amount: amount,
-        date: _selectedDate,
-        description: _descriptionController.text.trim(),
-        payeePayer: _payeeController.text.trim(),
-        notes: _notesController.text.trim(),
-        createdAt: now,
-        updatedAt: now,
-      );
-      await ref.read(transactionProvider.notifier).createTransaction(newTx);
-    }
-
-    // Process attachments
-    // 1. Delete removed attachments
-    final attachmentFailures = <String>[];
-    for (final removeId in _removedAttachmentIds) {
-      try {
-        await attRepo.deleteAttachment(removeId, ownerId: attachmentOwnerId!);
-      } catch (error) {
-        attachmentFailures.add('Could not remove attachment: $error');
-      }
-    }
-
-    // 2. Save newly staged attachments
-    for (final attachment in stagedAttachments) {
-      final staged = _stagedFiles[attachment.id]!;
-      try {
-        await attRepo.copyAndSaveAttachment(
-          transactionId: _transactionId,
-          ownerId: attachmentOwnerId!,
-          sourcePath: staged.path,
-          fileBytes:
-              attachment.fileData ??
-              (staged.path == null || staged.path!.isEmpty || kIsWeb
-                  ? await staged.readAsBytes()
-                  : null),
-          fileName: staged.name,
+    setState(() => _isSaving = true);
+    try {
+      if (isEditing) {
+        final updated = widget.transactionToEdit!.copyWith(
+          sourceAccountId: finalSourceId,
+          destinationAccountId: finalDestId,
+          type: type,
+          categoryId: finalCategoryId,
+          amount: amount,
+          date: _selectedDate,
+          description: _descriptionController.text.trim(),
+          payeePayer: _payeeController.text.trim(),
+          notes: _notesController.text.trim(),
+          updatedAt: now,
         );
-      } catch (error) {
-        attachmentFailures.add('${staged.name}: $error');
+        await ref.read(transactionProvider.notifier).updateTransaction(updated);
+      } else {
+        final newTx = TransactionModel(
+          id: _transactionId,
+          sourceAccountId: finalSourceId,
+          destinationAccountId: finalDestId,
+          type: type,
+          categoryId: finalCategoryId,
+          amount: amount,
+          date: _selectedDate,
+          description: _descriptionController.text.trim(),
+          payeePayer: _payeeController.text.trim(),
+          notes: _notesController.text.trim(),
+          createdAt: now,
+          updatedAt: now,
+        );
+        await ref.read(transactionProvider.notifier).createTransaction(newTx);
       }
-    }
 
-    // Invalidate provider so attachment count refreshes
-    ref.invalidate(transactionAttachmentsProvider(_transactionId));
-    await ref.read(transactionProvider.notifier).loadTransactions();
+      // Process attachments
+      // 1. Delete removed attachments
+      final attachmentFailures = <String>[];
+      for (final removeId in _removedAttachmentIds) {
+        try {
+          await attRepo.deleteAttachment(removeId, ownerId: attachmentOwnerId!);
+        } catch (error) {
+          attachmentFailures.add('Could not remove attachment: $error');
+        }
+      }
 
-    if (mounted) {
-      final messenger = ScaffoldMessenger.of(context);
-      Navigator.pop(context);
-      if (attachmentFailures.isNotEmpty) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              'Transaction saved, but some attachments could not be updated: '
-              '${attachmentFailures.join('; ')}',
+      // 2. Save newly staged attachments
+      for (final attachment in stagedAttachments) {
+        final staged = _stagedFiles[attachment.id]!;
+        try {
+          await attRepo.copyAndSaveAttachment(
+            transactionId: _transactionId,
+            ownerId: attachmentOwnerId!,
+            sourcePath: staged.path,
+            fileBytes:
+                attachment.fileData ??
+                (staged.path == null || staged.path!.isEmpty || kIsWeb
+                    ? await staged.readAsBytes()
+                    : null),
+            fileName: staged.name,
+          );
+        } catch (error) {
+          attachmentFailures.add('${staged.name}: $error');
+        }
+      }
+
+      // Invalidate provider so attachment count refreshes
+      ref.invalidate(transactionAttachmentsProvider(_transactionId));
+      await ref.read(transactionProvider.notifier).loadTransactions();
+
+      if (mounted) {
+        setState(() => _isSaving = false);
+        final messenger = ScaffoldMessenger.of(context);
+        Navigator.pop(context);
+        if (attachmentFailures.isNotEmpty) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                'Transaction saved, but some attachments could not be updated: '
+                '${attachmentFailures.join('; ')}',
+              ),
+              backgroundColor: AppColors.error,
             ),
+          );
+        } else {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                isEditing ? 'Transaction updated' : 'Transaction saved',
+              ),
+              backgroundColor: AppColors.asset,
+            ),
+          );
+        }
+      } else {
+        _isSaving = false;
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _isSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not save transaction: $error'),
             backgroundColor: AppColors.error,
           ),
         );
@@ -1248,7 +1280,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen>
 
                 // Submit Action
                 ElevatedButton(
-                  onPressed: _save,
+                  onPressed: _isSaving ? null : _save,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: _currentType == 'income'
                         ? AppColors.income

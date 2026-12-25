@@ -19,6 +19,13 @@ class DatabaseTables {
   static const String investments = 'investments';
   static const String accountAdjustments = 'account_adjustments';
   static const String financialNotes = 'financial_notes';
+  static const String financialForecasts = 'financial_forecasts';
+  static const String categorizationRules = 'categorization_rules';
+  static const String categorizationSuggestions = 'categorization_suggestions';
+  static const String debtPlans = 'debt_plans';
+  static const String taxProfiles = 'tax_profiles';
+  static const String automationRules = 'automation_rules';
+  static const String automationExecutions = 'automation_executions';
 
   static const List<String> createTableStatements = [
     '''

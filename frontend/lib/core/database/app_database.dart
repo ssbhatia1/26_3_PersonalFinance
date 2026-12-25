@@ -19,8 +19,8 @@ class AppDatabase {
 
   AppDatabase.custom(Database db) : _db = db;
   AppDatabase.inMemory({bool seedData = false})
-      : _isInMemory = true,
-        _seedInMemory = seedData;
+    : _isInMemory = true,
+      _seedInMemory = seedData;
 
   Future<Database> get database async {
     if (_db != null) return _db!;
@@ -61,6 +61,11 @@ class AppDatabase {
             await DatabaseMigrations.applyV13(db);
             await DatabaseMigrations.applyV14(db);
             await DatabaseMigrations.applyV15(db);
+            await DatabaseMigrations.applyV16(db);
+            await DatabaseMigrations.applyV17(db);
+            await DatabaseMigrations.applyV18(db);
+            await DatabaseMigrations.applyV19(db);
+            await DatabaseMigrations.applyV20(db);
             if (_seedInMemory) {
               await _seedInitialData(db, includeDemo: true);
             }
@@ -88,6 +93,21 @@ class AppDatabase {
             if (oldVersion < 15 && newVersion >= 15) {
               await DatabaseMigrations.applyV15(db);
             }
+            if (oldVersion < 16 && newVersion >= 16) {
+              await DatabaseMigrations.applyV16(db);
+            }
+            if (oldVersion < 18 && newVersion >= 18) {
+              await DatabaseMigrations.applyV18(db);
+            }
+            if (oldVersion < 19 && newVersion >= 19) {
+              await DatabaseMigrations.applyV19(db);
+            }
+            if (oldVersion < 20 && newVersion >= 20) {
+              await DatabaseMigrations.applyV20(db);
+            }
+            if (oldVersion < 17 && newVersion >= 17) {
+              await DatabaseMigrations.applyV17(db);
+            }
             await _ensureDemoUser(db);
           },
         ),
@@ -114,11 +134,18 @@ class AppDatabase {
         await DatabaseMigrations.applyV13(db);
         await DatabaseMigrations.applyV14(db);
         await DatabaseMigrations.applyV15(db);
+        await DatabaseMigrations.applyV16(db);
+        await DatabaseMigrations.applyV17(db);
+        await DatabaseMigrations.applyV18(db);
+        await DatabaseMigrations.applyV19(db);
+        await DatabaseMigrations.applyV20(db);
         await _seedInitialData(db, includeDemo: false);
         await _ensureDemoUser(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
-        debugPrint('Upgrading database from version $oldVersion to $newVersion');
+        debugPrint(
+          'Upgrading database from version $oldVersion to $newVersion',
+        );
         await _upgradeSchema(db);
         await _createTables(db);
         await _upgradeSchema(db);
@@ -140,6 +167,21 @@ class AppDatabase {
         if (oldVersion < 15 && newVersion >= 15) {
           await DatabaseMigrations.applyV15(db);
         }
+        if (oldVersion < 16 && newVersion >= 16) {
+          await DatabaseMigrations.applyV16(db);
+        }
+        if (oldVersion < 17 && newVersion >= 17) {
+          await DatabaseMigrations.applyV17(db);
+        }
+        if (oldVersion < 18 && newVersion >= 18) {
+          await DatabaseMigrations.applyV18(db);
+        }
+        if (oldVersion < 19 && newVersion >= 19) {
+          await DatabaseMigrations.applyV19(db);
+        }
+        if (oldVersion < 20 && newVersion >= 20) {
+          await DatabaseMigrations.applyV20(db);
+        }
         await _ensureDemoUser(db);
       },
     );
@@ -158,13 +200,19 @@ class AppDatabase {
       await db.execute('ALTER TABLE accounts ADD COLUMN institution TEXT;');
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE accounts ADD COLUMN masked_reference TEXT;');
+      await db.execute(
+        'ALTER TABLE accounts ADD COLUMN masked_reference TEXT;',
+      );
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE accounts ADD COLUMN credit_limit REAL DEFAULT 0.0;');
+      await db.execute(
+        'ALTER TABLE accounts ADD COLUMN credit_limit REAL DEFAULT 0.0;',
+      );
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE accounts ADD COLUMN interest_rate REAL DEFAULT 0.0;');
+      await db.execute(
+        'ALTER TABLE accounts ADD COLUMN interest_rate REAL DEFAULT 0.0;',
+      );
     } catch (_) {}
     try {
       await db.execute('ALTER TABLE accounts ADD COLUMN opened_at TEXT;');
@@ -173,13 +221,19 @@ class AppDatabase {
       await db.execute('ALTER TABLE accounts ADD COLUMN notes TEXT;');
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE accounts ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;');
+      await db.execute(
+        'ALTER TABLE accounts ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;',
+      );
     } catch (_) {}
     try {
-      await db.execute("ALTER TABLE accounts ADD COLUMN currency TEXT NOT NULL DEFAULT 'INR';");
+      await db.execute(
+        "ALTER TABLE accounts ADD COLUMN currency TEXT NOT NULL DEFAULT 'INR';",
+      );
     } catch (_) {}
     try {
-      await db.execute("ALTER TABLE accounts ADD COLUMN status TEXT NOT NULL DEFAULT 'active';");
+      await db.execute(
+        "ALTER TABLE accounts ADD COLUMN status TEXT NOT NULL DEFAULT 'active';",
+      );
     } catch (_) {}
 
     // 2. Transactions table column upgrades
@@ -187,22 +241,32 @@ class AppDatabase {
       await db.execute('ALTER TABLE transactions ADD COLUMN payee_payer TEXT;');
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE transactions ADD COLUMN payment_method TEXT;');
+      await db.execute(
+        'ALTER TABLE transactions ADD COLUMN payment_method TEXT;',
+      );
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE transactions ADD COLUMN reference_number TEXT;');
+      await db.execute(
+        'ALTER TABLE transactions ADD COLUMN reference_number TEXT;',
+      );
     } catch (_) {}
     try {
-      await db.execute("ALTER TABLE transactions ADD COLUMN status TEXT NOT NULL DEFAULT 'completed';");
+      await db.execute(
+        "ALTER TABLE transactions ADD COLUMN status TEXT NOT NULL DEFAULT 'completed';",
+      );
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE transactions ADD COLUMN is_recurring_instance_of TEXT;');
+      await db.execute(
+        'ALTER TABLE transactions ADD COLUMN is_recurring_instance_of TEXT;',
+      );
     } catch (_) {}
     try {
       await db.execute('ALTER TABLE transactions ADD COLUMN notes TEXT;');
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE transactions ADD COLUMN is_reconciled INTEGER NOT NULL DEFAULT 0;');
+      await db.execute(
+        'ALTER TABLE transactions ADD COLUMN is_reconciled INTEGER NOT NULL DEFAULT 0;',
+      );
     } catch (_) {}
     try {
       await db.execute('ALTER TABLE transactions ADD COLUMN created_at TEXT;');
@@ -211,7 +275,9 @@ class AppDatabase {
       await db.execute('ALTER TABLE transactions ADD COLUMN updated_at TEXT;');
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE transactions ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;');
+      await db.execute(
+        'ALTER TABLE transactions ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;',
+      );
     } catch (_) {}
 
     // 3. Budgets table column upgrades
@@ -219,52 +285,80 @@ class AppDatabase {
       await db.execute('ALTER TABLE budgets ADD COLUMN name TEXT;');
     } catch (_) {}
     try {
-      await db.execute("ALTER TABLE budgets ADD COLUMN scope TEXT NOT NULL DEFAULT 'category';");
+      await db.execute(
+        "ALTER TABLE budgets ADD COLUMN scope TEXT NOT NULL DEFAULT 'category';",
+      );
     } catch (_) {}
     try {
-      await db.execute("ALTER TABLE budgets ADD COLUMN period_type TEXT NOT NULL DEFAULT 'monthly';");
+      await db.execute(
+        "ALTER TABLE budgets ADD COLUMN period_type TEXT NOT NULL DEFAULT 'monthly';",
+      );
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE budgets ADD COLUMN is_recurring INTEGER NOT NULL DEFAULT 0;');
+      await db.execute(
+        'ALTER TABLE budgets ADD COLUMN is_recurring INTEGER NOT NULL DEFAULT 0;',
+      );
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE budgets ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;');
+      await db.execute(
+        'ALTER TABLE budgets ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;',
+      );
     } catch (_) {}
 
     // 4. Recurring transactions table column upgrades
     try {
-      await db.execute('ALTER TABLE recurring_transactions ADD COLUMN is_flexible_amount INTEGER NOT NULL DEFAULT 0;');
+      await db.execute(
+        'ALTER TABLE recurring_transactions ADD COLUMN is_flexible_amount INTEGER NOT NULL DEFAULT 0;',
+      );
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE recurring_transactions ADD COLUMN interval_count INTEGER NOT NULL DEFAULT 1;');
+      await db.execute(
+        'ALTER TABLE recurring_transactions ADD COLUMN interval_count INTEGER NOT NULL DEFAULT 1;',
+      );
     } catch (_) {}
     try {
-      await db.execute("ALTER TABLE recurring_transactions ADD COLUMN interval_unit TEXT NOT NULL DEFAULT 'months';");
+      await db.execute(
+        "ALTER TABLE recurring_transactions ADD COLUMN interval_unit TEXT NOT NULL DEFAULT 'months';",
+      );
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE recurring_transactions ADD COLUMN last_executed_at TEXT;');
+      await db.execute(
+        'ALTER TABLE recurring_transactions ADD COLUMN last_executed_at TEXT;',
+      );
     } catch (_) {}
 
     // 5. Loans table column upgrades
     try {
-      await db.execute('ALTER TABLE loans ADD COLUMN is_flexible_interest INTEGER NOT NULL DEFAULT 0;');
+      await db.execute(
+        'ALTER TABLE loans ADD COLUMN is_flexible_interest INTEGER NOT NULL DEFAULT 0;',
+      );
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE loans ADD COLUMN emi_amount REAL DEFAULT 0.0;');
+      await db.execute(
+        'ALTER TABLE loans ADD COLUMN emi_amount REAL DEFAULT 0.0;',
+      );
     } catch (_) {}
     try {
-      await db.execute("ALTER TABLE loans ADD COLUMN status TEXT NOT NULL DEFAULT 'active';");
+      await db.execute(
+        "ALTER TABLE loans ADD COLUMN status TEXT NOT NULL DEFAULT 'active';",
+      );
     } catch (_) {}
 
     // 6. Financial goals table column upgrades
     try {
-      await db.execute("ALTER TABLE financial_goals ADD COLUMN icon TEXT NOT NULL DEFAULT 'savings';");
+      await db.execute(
+        "ALTER TABLE financial_goals ADD COLUMN icon TEXT NOT NULL DEFAULT 'savings';",
+      );
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE financial_goals ADD COLUMN is_completed INTEGER NOT NULL DEFAULT 0;');
+      await db.execute(
+        'ALTER TABLE financial_goals ADD COLUMN is_completed INTEGER NOT NULL DEFAULT 0;',
+      );
     } catch (_) {}
     try {
-      await db.execute('ALTER TABLE financial_goals ADD COLUMN linked_account_id TEXT;');
+      await db.execute(
+        'ALTER TABLE financial_goals ADD COLUMN linked_account_id TEXT;',
+      );
     } catch (_) {}
 
     // 7. Attachments table column upgrades
@@ -400,15 +494,20 @@ class AppDatabase {
 
     // 9. Safe indices creation
     try {
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts (user_id);');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_accounts_user ON accounts (user_id);',
+      );
     } catch (_) {}
     try {
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_accounts_type ON accounts (type);');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_accounts_type ON accounts (type);',
+      );
     } catch (_) {}
     try {
-      await db.execute('CREATE INDEX IF NOT EXISTS idx_accounts_token ON accounts (account_token);');
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_accounts_token ON accounts (account_token);',
+      );
     } catch (_) {}
-
   }
 
   /// Permanently removes untokenized data, sample accounts, and orphan records
@@ -418,11 +517,13 @@ class AppDatabase {
       // 1. Delete all sample / demo accounts and their transactions / records
       await db.delete(
         DatabaseTables.transactions,
-        where: "source_account_id LIKE 'acc_demo_%' OR destination_account_id LIKE 'acc_demo_%'",
+        where:
+            "source_account_id LIKE 'acc_demo_%' OR destination_account_id LIKE 'acc_demo_%'",
       );
       await db.delete(
         DatabaseTables.paymentRecords,
-        where: "source_account_id LIKE 'acc_demo_%' OR destination_account_id LIKE 'acc_demo_%'",
+        where:
+            "source_account_id LIKE 'acc_demo_%' OR destination_account_id LIKE 'acc_demo_%'",
       );
       await db.delete(
         DatabaseTables.accountAdjustments,
@@ -438,12 +539,10 @@ class AppDatabase {
       );
       await db.delete(
         DatabaseTables.sensitiveTokens,
-        where: "token_id LIKE 'tok_id_acc_demo_%' OR user_id = 'usr_demo_primary'",
+        where:
+            "token_id LIKE 'tok_id_acc_demo_%' OR user_id = 'usr_demo_primary'",
       );
-      await db.delete(
-        DatabaseTables.accounts,
-        where: "id LIKE 'acc_demo_%'",
-      );
+      await db.delete(DatabaseTables.accounts, where: "id LIKE 'acc_demo_%'");
 
       // 2. Delete any untokenized accounts (where account_token IS NULL or empty)
       await db.delete(
@@ -454,43 +553,50 @@ class AppDatabase {
       // 3. Delete any transactions referencing non-existent or untokenized accounts
       await db.delete(
         DatabaseTables.transactions,
-        where: "source_account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
+        where:
+            "source_account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
       );
 
       // 4. Clean orphan / untokenized payment records
       await db.delete(
         DatabaseTables.paymentRecords,
-        where: "source_account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
+        where:
+            "source_account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
       );
 
       // 5. Clean orphan / untokenized account adjustments
       await db.delete(
         DatabaseTables.accountAdjustments,
-        where: "account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
+        where:
+            "account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
       );
 
       // 6. Clean orphan / untokenized loans
       await db.delete(
         DatabaseTables.loans,
-        where: "account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
+        where:
+            "account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
       );
 
       // 7. Clean orphan loan repayments
       await db.delete(
         DatabaseTables.loanRepayments,
-        where: "account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
+        where:
+            "account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
       );
 
       // 8. Clean orphan investments
       await db.delete(
         DatabaseTables.investments,
-        where: "account_id IS NOT NULL AND account_id != '' AND account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
+        where:
+            "account_id IS NOT NULL AND account_id != '' AND account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
       );
 
       // 9. Clean orphan attachments
       await db.delete(
         DatabaseTables.attachments,
-        where: "account_id IS NOT NULL AND account_id != '' AND account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
+        where:
+            "account_id IS NOT NULL AND account_id != '' AND account_id NOT IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != '')",
       );
     } catch (e) {
       debugPrint('Notice during cleanUntokenizedData: $e');
@@ -505,33 +611,44 @@ class AppDatabase {
       return 'personal_finance.db';
     }
 
-    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    if (!kIsWeb &&
+        (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
       try {
         final exeDir = p.dirname(Platform.resolvedExecutable);
 
         // 1. Direct database file in application folder
         final localDbInExeDir = File(p.join(exeDir, 'personal_finance_app.db'));
         if (localDbInExeDir.existsSync()) {
-          debugPrint('Using local database in executable directory: ${localDbInExeDir.path}');
+          debugPrint(
+            'Using local database in executable directory: ${localDbInExeDir.path}',
+          );
           return localDbInExeDir.path;
         }
 
         // 2. Database inside data/ subfolder of application folder
-        final localDbInDataDir = File(p.join(exeDir, 'data', 'personal_finance_app.db'));
+        final localDbInDataDir = File(
+          p.join(exeDir, 'data', 'personal_finance_app.db'),
+        );
         if (localDbInDataDir.existsSync()) {
-          debugPrint('Using local database in application data folder: ${localDbInDataDir.path}');
+          debugPrint(
+            'Using local database in application data folder: ${localDbInDataDir.path}',
+          );
           return localDbInDataDir.path;
         }
 
         // 3. Portable marker checks (.portable, portable.txt, is_portable)
-        final hasPortableMarker = File(p.join(exeDir, '.portable')).existsSync() ||
+        final hasPortableMarker =
+            File(p.join(exeDir, '.portable')).existsSync() ||
             File(p.join(exeDir, 'portable.txt')).existsSync() ||
             File(p.join(exeDir, 'is_portable')).existsSync();
 
         // 4. Also check if running in a non-system folder (portable zip extraction or developer folder)
         final isSystemFolder = Platform.isWindows
-            ? (exeDir.toLowerCase().contains('program files') || exeDir.toLowerCase().contains(r'windows\system32'))
-            : (exeDir.startsWith('/usr') || exeDir.startsWith('/bin') || exeDir.startsWith('/opt'));
+            ? (exeDir.toLowerCase().contains('program files') ||
+                  exeDir.toLowerCase().contains(r'windows\system32'))
+            : (exeDir.startsWith('/usr') ||
+                  exeDir.startsWith('/bin') ||
+                  exeDir.startsWith('/opt'));
 
         if (hasPortableMarker || !isSystemFolder) {
           // Portable mode / folder build: store data inside the application folder
@@ -544,9 +661,13 @@ class AppDatabase {
           if (!targetDbFile.existsSync()) {
             try {
               final appDocDir = await getApplicationDocumentsDirectory();
-              final existingDocDb = File(p.join(appDocDir.path, 'personal_finance_app.db'));
+              final existingDocDb = File(
+                p.join(appDocDir.path, 'personal_finance_app.db'),
+              );
               if (existingDocDb.existsSync()) {
-                debugPrint('Migrating existing database from Documents into folder: ${targetDbFile.path}');
+                debugPrint(
+                  'Migrating existing database from Documents into folder: ${targetDbFile.path}',
+                );
                 if (!targetDbFile.parent.existsSync()) {
                   targetDbFile.parent.createSync(recursive: true);
                 }
@@ -575,7 +696,10 @@ class AppDatabase {
     }
   }
 
-  Future<void> _seedInitialData(DatabaseExecutor db, {bool includeDemo = false}) async {
+  Future<void> _seedInitialData(
+    DatabaseExecutor db, {
+    bool includeDemo = false,
+  }) async {
     for (final cat in SeedData.defaultCategories) {
       await db.insert(
         DatabaseTables.categories,
@@ -602,23 +726,20 @@ class AppDatabase {
       }
     }
 
-    await db.insert(
-      DatabaseTables.settings,
-      {'key': 'currency', 'value': '₹'},
-      conflictAlgorithm: ConflictAlgorithm.ignore,
-    );
+    await db.insert(DatabaseTables.settings, {
+      'key': 'currency',
+      'value': '₹',
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
 
-    await db.insert(
-      DatabaseTables.settings,
-      {'key': 'theme_mode', 'value': 'light'},
-      conflictAlgorithm: ConflictAlgorithm.ignore,
-    );
+    await db.insert(DatabaseTables.settings, {
+      'key': 'theme_mode',
+      'value': 'light',
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
 
-    await db.insert(
-      DatabaseTables.settings,
-      {'key': 'has_seeded_demo', 'value': 'true'},
-      conflictAlgorithm: ConflictAlgorithm.ignore,
-    );
+    await db.insert(DatabaseTables.settings, {
+      'key': 'has_seeded_demo',
+      'value': 'true',
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
 
     debugPrint('SQLite database initialized with default seed data.');
   }
@@ -685,8 +806,11 @@ class AppDatabase {
       }
 
       // Ensure standard categories exist so user can immediately categorize new entries
-      final res = await txn.rawQuery('SELECT COUNT(*) AS count FROM ${DatabaseTables.categories}');
-      final catCount = (res.isNotEmpty ? res.first['count'] as num? : null)?.toInt() ?? 0;
+      final res = await txn.rawQuery(
+        'SELECT COUNT(*) AS count FROM ${DatabaseTables.categories}',
+      );
+      final catCount =
+          (res.isNotEmpty ? res.first['count'] as num? : null)?.toInt() ?? 0;
       if (catCount == 0) {
         final batch = txn.batch();
         for (final cat in SeedData.defaultCategories) {

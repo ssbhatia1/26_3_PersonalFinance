@@ -24,6 +24,11 @@ import '../../features/financial_notes/presentation/screens/financial_notes_scre
 import '../../features/financial_calendar/presentation/screens/financial_calendar_screen.dart';
 import '../../features/synchronization/presentation/providers/sync_provider.dart';
 import '../../features/synchronization/presentation/screens/sync_status_screen.dart';
+import '../../features/financial_forecasting/presentation/screens/forecast_screen.dart';
+import '../../features/smart_categorization/presentation/screens/categorization_screen.dart';
+import '../../features/debt_optimizer/presentation/screens/debt_optimizer_screen.dart';
+import '../../features/tax_planning/presentation/screens/tax_planning_screen.dart';
+import '../../features/advanced_automation/presentation/screens/automation_screen.dart';
 import '../../features/authentication/presentation/providers/auth_provider.dart';
 import '../sync/sync_connectivity_monitor.dart';
 
@@ -86,6 +91,11 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
     SyncStatusScreen(),
     FinancialNotesScreen(),
     FinancialCalendarScreen(),
+    ForecastScreen(),
+    CategorizationScreen(),
+    DebtOptimizerScreen(),
+    TaxPlanningScreen(),
+    AutomationScreen(),
   ];
 
   final List<NavigationDestination> _navDestinations = const [
@@ -255,6 +265,31 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
         icon: Icon(Icons.calendar_month_outlined),
         selectedIcon: Icon(Icons.calendar_month),
         label: Text('Financial Calendar'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.auto_graph_outlined),
+        selectedIcon: Icon(Icons.auto_graph),
+        label: Text('Forecasting'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.auto_fix_high_outlined),
+        selectedIcon: Icon(Icons.auto_fix_high),
+        label: Text('Smart Categories'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.pie_chart_outline),
+        selectedIcon: Icon(Icons.pie_chart),
+        label: Text('Debt Optimizer'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.receipt_long_outlined),
+        selectedIcon: Icon(Icons.receipt_long),
+        label: Text('Tax Planning'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.rule_folder_outlined),
+        selectedIcon: Icon(Icons.rule_folder),
+        label: Text('Automation'),
       ),
     ];
 
@@ -542,6 +577,46 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
                 onTap: () {
                   Navigator.pop(ctx);
                   setState(() => _selectedIndex = 16);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.auto_graph_outlined),
+                title: const Text('Financial Forecasting'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 17);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.auto_fix_high_outlined),
+                title: const Text('Smart Expense Categorization'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 18);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.pie_chart_outline),
+                title: const Text('Debt Optimization Planner'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 19);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.receipt_long_outlined),
+                title: const Text('Tax Planning and Reports'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 20);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.rule_folder_outlined),
+                title: const Text('Advanced Automation and Rules'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 21);
                 },
               ),
               const Divider(),

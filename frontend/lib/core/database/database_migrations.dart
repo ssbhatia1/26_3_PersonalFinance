@@ -3,7 +3,120 @@ import 'package:sqflite/sqflite.dart';
 class DatabaseMigrations {
   DatabaseMigrations._();
 
-  static const int currentVersion = 15;
+  static const int currentVersion = 20;
+
+  static Future<void> applyV16(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS financial_forecasts (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        base_currency TEXT NOT NULL,
+        horizon_months INTEGER NOT NULL CHECK (horizon_months BETWEEN 1 AND 24),
+        projected_income REAL NOT NULL,
+        projected_expense REAL NOT NULL,
+        projected_savings REAL NOT NULL,
+        assumptions_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_financial_forecasts_owner_created
+      ON financial_forecasts(owner_id, created_at DESC);
+    ''');
+  }
+
+  static Future<void> applyV17(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS categorization_rules (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        keyword TEXT NOT NULL,
+        category_id TEXT NOT NULL,
+        priority INTEGER NOT NULL DEFAULT 100 CHECK (priority >= 0),
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS categorization_suggestions (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        transaction_id TEXT NOT NULL,
+        suggested_category_id TEXT NOT NULL,
+        confidence REAL NOT NULL CHECK (confidence BETWEEN 0 AND 1),
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK (status IN ('pending', 'accepted', 'dismissed')),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE
+      );
+    ''');
+  }
+
+  static Future<void> applyV18(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS debt_plans (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        strategy TEXT NOT NULL CHECK (strategy IN ('snowball', 'avalanche')),
+        extra_monthly_payment REAL NOT NULL DEFAULT 0,
+        plan_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+  }
+
+  static Future<void> applyV19(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tax_profiles (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        jurisdiction TEXT NOT NULL,
+        tax_year TEXT NOT NULL,
+        taxable_income REAL NOT NULL,
+        deductions REAL NOT NULL DEFAULT 0,
+        effective_rate REAL NOT NULL DEFAULT 0,
+        estimated_tax REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+  }
+
+  static Future<void> applyV20(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS automation_rules (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        trigger_type TEXT NOT NULL CHECK (trigger_type IN ('expense_over')),
+        threshold REAL NOT NULL CHECK (threshold >= 0),
+        action_type TEXT NOT NULL CHECK (action_type IN ('flag_for_review')),
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS automation_executions (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        rule_id TEXT NOT NULL,
+        transaction_id TEXT,
+        outcome TEXT NOT NULL CHECK (outcome IN ('would_trigger', 'triggered', 'skipped')),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (rule_id) REFERENCES automation_rules(id) ON DELETE CASCADE
+      );
+    ''');
+  }
 
   static Future<void> applyV15(DatabaseExecutor db) async {
     final columns = await db.rawQuery('PRAGMA table_info(attachments)');
