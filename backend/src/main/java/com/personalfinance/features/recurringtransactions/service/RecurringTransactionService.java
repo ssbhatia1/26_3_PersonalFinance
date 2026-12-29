@@ -19,6 +19,7 @@ import com.personalfinance.features.transactions.dto.CreateTransactionRequest;
 import com.personalfinance.features.transactions.entity.TransactionStatus;
 import com.personalfinance.features.transactions.entity.TransactionType;
 import com.personalfinance.features.transactions.service.TransactionService;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -39,21 +40,29 @@ public class RecurringTransactionService {
     private final TransactionService transactionService;
     private final EntityManager entityManager;
     private final AuditLogService auditLogService;
+    private final SyncChangeCaptureService changeCapture;
 
     public RecurringTransactionService(RecurringTransactionRepository repository,
             AccountRepository accountRepository, CategoryRepository categoryRepository,
             TransactionService transactionService, EntityManager entityManager,
-            AuditLogService auditLogService) {
+            AuditLogService auditLogService, SyncChangeCaptureService changeCapture) {
         this.repository = repository;
         this.accountRepository = accountRepository;
         this.categoryRepository = categoryRepository;
         this.transactionService = transactionService;
         this.entityManager = entityManager;
         this.auditLogService = auditLogService;
+        this.changeCapture = changeCapture;
     }
 
     @Transactional
     public RecurringTransactionResponse create(String ownerId, CreateRecurringTransactionRequest request) {
+        return create(ownerId, UUID.randomUUID().toString(), request);
+    }
+
+    @Transactional
+    public RecurringTransactionResponse create(String ownerId, String recurringId,
+                                               CreateRecurringTransactionRequest request) {
         int count = request.intervalCount() == null ? 1 : request.intervalCount();
         String unit = normalizeUnit(request.intervalUnit() == null ? "months" : request.intervalUnit());
         validate(request.title(), request.sourceAccountId(), request.destinationAccountId(), request.categoryId(),
@@ -61,14 +70,16 @@ public class RecurringTransactionService {
                 request.startDate(), request.endDate(), request.nextExecutionDate());
         validateReferences(ownerId, request.sourceAccountId(), request.destinationAccountId(),
                 request.categoryId(), request.currencyCode());
-        RecurringTransactionEntity entity = new RecurringTransactionEntity(UUID.randomUUID().toString(), ownerId,
+        RecurringTransactionEntity entity = new RecurringTransactionEntity(recurringId, ownerId,
                 request.title().trim(), request.sourceAccountId(), normalize(request.destinationAccountId()),
                 normalize(request.categoryId()), request.type(), request.amountMinor(), request.currencyCode(),
                 request.frequency(), count, unit, request.startDate(), request.endDate(),
                 request.nextExecutionDate(), Boolean.TRUE.equals(request.flexibleAmount()));
         RecurringTransactionEntity saved = repository.save(entity);
         auditLogService.record(ownerId, null, "recurring_transaction", saved.getId(), "create");
-        return response(saved);
+        RecurringTransactionResponse result = response(saved);
+        changeCapture.upsert(ownerId, "recurring_transaction", saved.getId(), result);
+        return result;
     }
 
     @Transactional(readOnly = true)
@@ -97,7 +108,9 @@ public class RecurringTransactionService {
                 request.nextExecutionDate(), request.flexibleAmount());
         RecurringTransactionEntity saved = repository.save(schedule);
         auditLogService.record(ownerId, null, "recurring_transaction", id, "update");
-        return response(saved);
+        RecurringTransactionResponse result = response(saved);
+        changeCapture.upsert(ownerId, "recurring_transaction", id, result);
+        return result;
     }
 
     @Transactional
@@ -106,7 +119,9 @@ public class RecurringTransactionService {
         schedule.setActive(false);
         repository.save(schedule);
         auditLogService.record(ownerId, null, "recurring_transaction", id, "pause");
-        return response(schedule);
+        RecurringTransactionResponse result = response(schedule);
+        changeCapture.upsert(ownerId, "recurring_transaction", id, result);
+        return result;
     }
 
     @Transactional
@@ -118,7 +133,9 @@ public class RecurringTransactionService {
         schedule.setActive(true);
         repository.save(schedule);
         auditLogService.record(ownerId, null, "recurring_transaction", id, "resume");
-        return response(schedule);
+        RecurringTransactionResponse result = response(schedule);
+        changeCapture.upsert(ownerId, "recurring_transaction", id, result);
+        return result;
     }
 
     @Transactional
@@ -127,6 +144,7 @@ public class RecurringTransactionService {
         schedule.softDelete(Instant.now());
         repository.save(schedule);
         auditLogService.record(ownerId, null, "recurring_transaction", id, "delete");
+        changeCapture.tombstone(ownerId, "recurring_transaction", id);
     }
 
     @Transactional

@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_finance/core/database/app_database.dart';
 import 'package:personal_finance/core/database/database_migrations.dart';
 import 'package:personal_finance/core/database/database_tables.dart';
-import 'package:personal_finance/features/budgets/data/models/budget.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {

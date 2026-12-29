@@ -7,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 import '../services/crypto_utils.dart';
+import '../utils/currency_amount.dart';
 import 'backend_sync_client.dart';
 import 'sync_outbox_repository.dart';
 
@@ -36,7 +37,17 @@ class SyncRunResult {
 
 /// Coordinates local-first SQLite outbox push and cursor-based pull sync.
 class SyncCoordinator {
-  static const _serverSupportedTypes = {'category', 'account', 'transaction'};
+  static const _serverSupportedTypes = {
+    'category',
+    'account',
+    'transaction',
+    'budget',
+    'loan',
+    'loan_repayment',
+    'recurring_transaction',
+    'financial_goal',
+    'investment',
+  };
   static const _uuid = Uuid();
 
   final Database database;
@@ -57,8 +68,8 @@ class SyncCoordinator {
     this.baseRetryDelay = const Duration(seconds: 2),
     DateTime Function()? nowProvider,
     Random? random,
-  })  : _nowProvider = nowProvider ?? (() => DateTime.now().toUtc()),
-        _random = random ?? Random();
+  }) : _nowProvider = nowProvider ?? (() => DateTime.now().toUtc()),
+       _random = random ?? Random();
 
   /// Runs a complete push -> pull synchronization cycle with single-flight protection.
   Future<SyncRunResult> synchronize(
@@ -78,30 +89,27 @@ class SyncCoordinator {
         database,
         ownerId: localOwnerId,
       );
-      final pushed = await pushAll(
-        ownerId: localOwnerId,
-        limit: pushBatchSize,
-      );
-      final pulled = await pullAll(
-        localOwnerId,
-        limit: pullPageSize,
-      );
+      final pushed = await pushAll(ownerId: localOwnerId, limit: pushBatchSize);
+      final pulled = await pullAll(localOwnerId, limit: pullPageSize);
 
-      final blockedCount = Sqflite.firstIntValue(
+      final blockedCount =
+          Sqflite.firstIntValue(
             await database.rawQuery(
               "SELECT COUNT(*) FROM sync_outbox WHERE owner_id = ? AND status = 'blocked'",
               [localOwnerId],
             ),
           ) ??
           0;
-      final retryCount = Sqflite.firstIntValue(
+      final retryCount =
+          Sqflite.firstIntValue(
             await database.rawQuery(
               "SELECT COUNT(*) FROM sync_outbox WHERE owner_id = ? AND status = 'retry'",
               [localOwnerId],
             ),
           ) ??
           0;
-      final conflictCount = Sqflite.firstIntValue(
+      final conflictCount =
+          Sqflite.firstIntValue(
             await database.rawQuery(
               "SELECT COUNT(*) FROM sync_conflicts WHERE owner_id = ? AND status = 'open'",
               [localOwnerId],
@@ -148,7 +156,8 @@ class SyncCoordinator {
     } on TimeoutException catch (_) {
       await _recordLinkError(localOwnerId, 'Sync request timed out');
       return SyncRunResult(
-        errorMessage: 'Sync request timed out; pending changes remain queued locally.',
+        errorMessage:
+            'Sync request timed out; pending changes remain queued locally.',
         completedAt: _nowProvider(),
       );
     } on IOException catch (_) {
@@ -331,24 +340,53 @@ class SyncCoordinator {
 
   List<Map<String, Object?>> _orderPushBatch(List<Map<String, Object?>> rows) {
     final nonDeleteCategories = rows
-        .where((r) => r['entity_type'] == 'category' && r['operation'] != 'delete')
+        .where(
+          (r) => r['entity_type'] == 'category' && r['operation'] != 'delete',
+        )
         .toList();
     final deleteCategories = rows
-        .where((r) => r['entity_type'] == 'category' && r['operation'] == 'delete')
+        .where(
+          (r) => r['entity_type'] == 'category' && r['operation'] == 'delete',
+        )
         .toList();
     final nonDeleteAccounts = rows
-        .where((r) => r['entity_type'] == 'account' && r['operation'] != 'delete')
+        .where(
+          (r) => r['entity_type'] == 'account' && r['operation'] != 'delete',
+        )
         .toList();
     final deleteAccounts = rows
-        .where((r) => r['entity_type'] == 'account' && r['operation'] == 'delete')
+        .where(
+          (r) => r['entity_type'] == 'account' && r['operation'] == 'delete',
+        )
         .toList();
-    final transactions =
-        rows.where((r) => r['entity_type'] == 'transaction').toList();
+    final transactions = rows
+        .where((r) => r['entity_type'] == 'transaction')
+        .toList();
+    final budgets = rows.where((r) => r['entity_type'] == 'budget').toList();
+    final loans = rows.where((r) => r['entity_type'] == 'loan').toList();
+    final repayments = rows
+        .where((r) => r['entity_type'] == 'loan_repayment')
+        .toList();
+    final recurring = rows
+        .where((r) => r['entity_type'] == 'recurring_transaction')
+        .toList();
+    final goals = rows
+        .where((r) => r['entity_type'] == 'financial_goal')
+        .toList();
+    final investments = rows
+        .where((r) => r['entity_type'] == 'investment')
+        .toList();
 
     return [
       ..._topologicalCategories(nonDeleteCategories),
       ...nonDeleteAccounts,
       ...transactions,
+      ...budgets,
+      ...recurring,
+      ...loans,
+      ...goals,
+      ...investments,
+      ...repayments,
       ...deleteAccounts,
       ...deleteCategories.reversed,
     ];
@@ -424,7 +462,8 @@ class SyncCoordinator {
         'last_synced_at': nowIso,
       });
     } else {
-      final prev = (existingState.single['server_revision'] as num?)?.toInt() ?? 0;
+      final prev =
+          (existingState.single['server_revision'] as num?)?.toInt() ?? 0;
       await txn.update(
         'sync_state',
         {
@@ -483,14 +522,14 @@ class SyncCoordinator {
       final currency = (payload['currencyCode'] as String?) ?? 'INR';
       if (payload['openingBalanceMinor'] == null &&
           payload['openingBalanceDecimal'] != null) {
-        payload['openingBalanceMinor'] = _toMinorUnits(
+        payload['openingBalanceMinor'] = CurrencyAmount.parseMinorUnits(
           payload['openingBalanceDecimal'].toString(),
           currency,
         );
       }
       if (payload['creditLimitMinor'] == null &&
           payload['creditLimitDecimal'] != null) {
-        payload['creditLimitMinor'] = _toMinorUnits(
+        payload['creditLimitMinor'] = CurrencyAmount.parseMinorUnits(
           payload['creditLimitDecimal'].toString(),
           currency,
         );
@@ -500,7 +539,7 @@ class SyncCoordinator {
       }
     }
     if (type == 'transaction' && row['operation'] != 'delete') {
-      payload['amountMinor'] ??= _toMinorUnits(
+      payload['amountMinor'] ??= CurrencyAmount.parseMinorUnits(
         payload['amountDecimal'].toString(),
         payload['currencyCode'] as String,
       );
@@ -533,15 +572,17 @@ class SyncCoordinator {
         final errorCode = isAuth
             ? 'AUTH_REQUIRED'
             : (maxReached && retryable)
-                ? 'MAX_RETRIES_EXCEEDED'
-                : (error?.statusCode.toString() ?? 'NETWORK_ERROR');
+            ? 'MAX_RETRIES_EXCEEDED'
+            : (error?.statusCode.toString() ?? 'NETWORK_ERROR');
 
         DateTime? nextAttempt;
         if (!permanent) {
           final baseMs =
               baseRetryDelay.inMilliseconds * (1 << (attempts - 1).clamp(0, 5));
           final jitterBound = (baseMs * 0.25).round();
-          final jitterMs = jitterBound > 0 ? _random.nextInt(jitterBound + 1) : 0;
+          final jitterMs = jitterBound > 0
+              ? _random.nextInt(jitterBound + 1)
+              : 0;
           nextAttempt = now.add(Duration(milliseconds: baseMs + jitterMs));
         }
 
@@ -559,30 +600,6 @@ class SyncCoordinator {
         );
       }
     });
-  }
-
-  int _toMinorUnits(String amount, String currency) {
-    const zeroDigits = {'JPY', 'KRW', 'VND'};
-    const threeDigits = {'BHD', 'JOD', 'KWD', 'OMR', 'TND'};
-    final digits = zeroDigits.contains(currency)
-        ? 0
-        : threeDigits.contains(currency)
-            ? 3
-            : 2;
-    final match = RegExp(r'^([+-]?)(\d+)(?:\.(\d*))?$').firstMatch(amount.trim());
-    if (match == null) {
-      throw FormatException('Invalid decimal amount in pending sync operation');
-    }
-    final sign = match.group(1) == '-' ? -1 : 1;
-    final whole = BigInt.parse(match.group(2)!);
-    final fraction = match.group(3) ?? '';
-    final kept = fraction.padRight(digits, '0').substring(0, digits);
-    final scale = BigInt.from(digits == 0 ? 1 : digits == 3 ? 1000 : 100);
-    var minor = whole * scale + BigInt.parse(kept.isEmpty ? '0' : kept);
-    if (fraction.length > digits && int.parse(fraction[digits]) >= 5) {
-      minor += BigInt.one;
-    }
-    return (sign < 0 ? -minor : minor).toInt();
   }
 
   /// Paginates through all available remote changes safely, advancing cursor page by page.
@@ -681,11 +698,12 @@ class SyncCoordinator {
         if (pendingLocal.isNotEmpty) {
           final latestLocal = pendingLocal.last;
           final localOp = latestLocal['operation'] as String;
-          final conflictType = (remoteOperation == 'tombstone' && localOp != 'delete')
+          final conflictType =
+              (remoteOperation == 'tombstone' && localOp != 'delete')
               ? 'update_vs_delete'
               : (localOp == 'delete' && remoteOperation != 'tombstone')
-                  ? 'delete_vs_update'
-                  : 'concurrent_update';
+              ? 'delete_vs_update'
+              : 'concurrent_update';
           await _recordConflict(
             txn: txn,
             ownerId: localOwnerId,
@@ -724,7 +742,12 @@ class SyncCoordinator {
           continue;
         }
 
-        final hierarchyOk = await _applyChange(txn, localOwnerId, change, payload);
+        final hierarchyOk = await _applyChange(
+          txn,
+          localOwnerId,
+          change,
+          payload,
+        );
         if (!hierarchyOk) {
           await _recordConflict(
             txn: txn,
@@ -835,7 +858,7 @@ class SyncCoordinator {
           'local_operation': localOperation,
           'remote_operation': remoteOperation,
           'local_payload_json': localPayloadJson,
-          if (remotePayloadJson != null) 'remote_payload_json': remotePayloadJson,
+          'remote_payload_json': ?remotePayloadJson,
           'local_base_revision': localBaseRevision,
           'server_revision': serverRevision,
         },
@@ -890,10 +913,12 @@ class SyncCoordinator {
         'sync_conflicts',
         {
           'remote_operation': remoteOperation,
-          'remote_payload_json':
-              remotePayload == null ? null : jsonEncode(remotePayload),
+          'remote_payload_json': remotePayload == null
+              ? null
+              : jsonEncode(remotePayload),
           'server_revision': serverRevision,
-          if (remoteOperation == 'tombstone') 'conflict_type': 'update_vs_delete',
+          if (remoteOperation == 'tombstone')
+            'conflict_type': 'update_vs_delete',
         },
         where: 'id = ?',
         whereArgs: [row['id']],
@@ -1021,7 +1046,8 @@ class SyncCoordinator {
           'sync_conflicts',
           {
             'status': 'resolved_keep_local',
-            'resolution_note': 'Re-queued local version on top of revision $serverRev',
+            'resolution_note':
+                'Re-queued local version on top of revision $serverRev',
             'resolved_at': nowIso,
           },
           where: 'id = ?',
@@ -1080,9 +1106,18 @@ class SyncCoordinator {
         'parent_id': parentId,
       };
       if (existing.isEmpty) {
-        await txn.insert('categories', values, conflictAlgorithm: ConflictAlgorithm.abort);
+        await txn.insert(
+          'categories',
+          values,
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
       } else {
-        await txn.update('categories', values, where: 'id = ?', whereArgs: [id]);
+        await txn.update(
+          'categories',
+          values,
+          where: 'id = ?',
+          whereArgs: [id],
+        );
       }
       return true;
     }
@@ -1098,8 +1133,10 @@ class SyncCoordinator {
         return true;
       }
       final currency = payload['currencyCode'] as String;
-      final opening =
-          _minorToDecimal((payload['openingBalanceMinor'] as num).toInt(), currency);
+      final opening = _minorToDecimal(
+        (payload['openingBalanceMinor'] as num).toInt(),
+        currency,
+      );
       final existing = await txn.query(
         'accounts',
         columns: ['id', 'opening_balance', 'current_balance', 'account_token'],
@@ -1121,7 +1158,10 @@ class SyncCoordinator {
           'current_balance': opening,
           'status': payload['status'] ?? 'active',
           'credit_limit': payload['creditLimitMinor'] != null
-              ? _minorToDecimal((payload['creditLimitMinor'] as num).toInt(), currency)
+              ? _minorToDecimal(
+                  (payload['creditLimitMinor'] as num).toInt(),
+                  currency,
+                )
               : 0.0,
           'interest_rate': (payload['interestRate'] as num?)?.toDouble() ?? 0.0,
           'opened_at': payload['openedAt'],
@@ -1133,15 +1173,20 @@ class SyncCoordinator {
         await txn.update(
           'accounts',
           {
+            'user_id': ownerId,
             'name': payload['name'],
             'type': payload['type'],
             'institution': payload['institution'],
             'masked_reference': payload['maskedReference'],
             'status': payload['status'] ?? 'active',
             'credit_limit': payload['creditLimitMinor'] != null
-                ? _minorToDecimal((payload['creditLimitMinor'] as num).toInt(), currency)
+                ? _minorToDecimal(
+                    (payload['creditLimitMinor'] as num).toInt(),
+                    currency,
+                  )
                 : 0.0,
-            'interest_rate': (payload['interestRate'] as num?)?.toDouble() ?? 0.0,
+            'interest_rate':
+                (payload['interestRate'] as num?)?.toDouble() ?? 0.0,
             'opened_at': payload['openedAt'],
             'notes': payload['notes'],
             if (token == null || token.isEmpty)
@@ -1150,6 +1195,244 @@ class SyncCoordinator {
           where: 'id = ?',
           whereArgs: [id],
         );
+      }
+      return true;
+    }
+
+    if (entityType == 'budget') {
+      if (isTombstone) {
+        await txn.update(
+          'budgets',
+          {'is_deleted': 1, 'sync_status': 'local_only'},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        return true;
+      }
+
+      if (entityType == 'loan') {
+        if (isTombstone) {
+          await txn.delete('loans', where: 'id = ?', whereArgs: [id]);
+          return true;
+        }
+        final currency = payload['currencyCode'] as String;
+        final values = {
+          'id': id,
+          'account_id': payload['accountId'],
+          'borrower_lender_name': payload['borrowerLenderName'],
+          'loan_type': (payload['loanType'] as String).toLowerCase(),
+          'principal': _minorToDecimal(
+            (payload['principalMinor'] as num).toInt(),
+            currency,
+          ),
+          'outstanding_balance': _minorToDecimal(
+            (payload['outstandingMinor'] as num).toInt(),
+            currency,
+          ),
+          'interest_rate': (payload['interestRate'] as num?)?.toDouble() ?? 0.0,
+          'is_flexible_interest': payload['flexibleInterest'] == true ? 1 : 0,
+          'term_months': payload['termMonths'] ?? 12,
+          'emi_amount': _minorToDecimal(
+            (payload['emiAmountMinor'] as num?)?.toInt() ?? 0,
+            currency,
+          ),
+          'start_date': payload['startDate'],
+          'status': (payload['status'] as String).toLowerCase(),
+        };
+        final existing = await txn.query(
+          'loans',
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('loans', values);
+        } else {
+          await txn.update('loans', values, where: 'id = ?', whereArgs: [id]);
+        }
+        return true;
+      }
+
+      if (entityType == 'financial_goal') {
+        if (isTombstone) {
+          await txn.delete('financial_goals', where: 'id = ?', whereArgs: [id]);
+          return true;
+        }
+        final currency = payload['currencyCode'] as String;
+        final values = {
+          'id': id,
+          'name': payload['name'],
+          'target_amount': _minorToDecimal(
+            (payload['targetMinor'] as num).toInt(),
+            currency,
+          ),
+          'current_amount': _minorToDecimal(
+            (payload['currentMinor'] as num).toInt(),
+            currency,
+          ),
+          'target_date': payload['targetDate'],
+          'linked_account_id': payload['linkedAccountId'],
+          'icon': payload['icon'] ?? 'savings',
+          'is_completed': payload['completed'] == true ? 1 : 0,
+        };
+        final existing = await txn.query(
+          'financial_goals',
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('financial_goals', values);
+        } else {
+          await txn.update(
+            'financial_goals',
+            values,
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        }
+        return true;
+      }
+
+      if (entityType == 'investment') {
+        if (isTombstone) {
+          await txn.delete('investments', where: 'id = ?', whereArgs: [id]);
+          return true;
+        }
+
+        if (entityType == 'recurring_transaction') {
+          if (isTombstone) {
+            await txn.delete(
+              'recurring_transactions',
+              where: 'id = ?',
+              whereArgs: [id],
+            );
+            return true;
+          }
+          final currency = payload['currencyCode'] as String;
+          final values = {
+            'id': id,
+            'title': payload['title'],
+            'source_account_id': payload['sourceAccountId'],
+            'destination_account_id': payload['destinationAccountId'],
+            'type': (payload['type'] as String).toLowerCase(),
+            'category_id': payload['categoryId'],
+            'amount': _minorToDecimal(
+              (payload['amountMinor'] as num).toInt(),
+              currency,
+            ),
+            'frequency': (payload['frequency'] as String).toLowerCase(),
+            'start_date': payload['startDate'],
+            'end_date': payload['endDate'],
+            'next_execution_date': payload['nextExecutionDate'],
+            'is_active': payload['active'] == false ? 0 : 1,
+            'is_flexible_amount': payload['flexibleAmount'] == true ? 1 : 0,
+            'interval_count': payload['intervalCount'] ?? 1,
+            'interval_unit': payload['intervalUnit'] ?? 'months',
+          };
+          final existing = await txn.query(
+            'recurring_transactions',
+            where: 'id = ?',
+            whereArgs: [id],
+            limit: 1,
+          );
+          if (existing.isEmpty) {
+            await txn.insert('recurring_transactions', values);
+          } else {
+            await txn.update(
+              'recurring_transactions',
+              values,
+              where: 'id = ?',
+              whereArgs: [id],
+            );
+          }
+          return true;
+        }
+        final currency = payload['currencyCode'] as String;
+        final now = _nowProvider().toIso8601String();
+        final values = {
+          'id': id,
+          'name': payload['name'],
+          'type': (payload['type'] as String).toLowerCase(),
+          'account_id': payload['accountId'],
+          'invested_amount': _minorToDecimal(
+            (payload['investedMinor'] as num).toInt(),
+            currency,
+          ),
+          'current_value': _minorToDecimal(
+            (payload['currentValueMinor'] as num).toInt(),
+            currency,
+          ),
+          'expected_return_rate':
+              (payload['expectedReturnRate'] as num?)?.toDouble() ?? 0.0,
+          'start_date': payload['startDate'],
+          'maturity_date': payload['maturityDate'],
+          'frequency': payload['frequency'],
+          'maturity_amount': payload['maturityAmountMinor'] == null
+              ? null
+              : _minorToDecimal(
+                  (payload['maturityAmountMinor'] as num).toInt(),
+                  currency,
+                ),
+          'notes': payload['notes'],
+          'status': (payload['status'] as String).toLowerCase(),
+          'created_at': now,
+          'updated_at': now,
+          'is_deleted': 0,
+        };
+        final existing = await txn.query(
+          'investments',
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('investments', values);
+        } else {
+          await txn.update(
+            'investments',
+            values,
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        }
+        return true;
+      }
+      final currency = payload['currencyCode'] as String;
+      final amountMinor = (payload['amountLimitMinor'] as num).toInt();
+      final amount = _minorToDecimal(amountMinor, currency);
+      final existing = await txn.query(
+        'budgets',
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      final values = {
+        'id': id,
+        'owner_id': ownerId,
+        'name': payload['name'],
+        'category_id': payload['categoryId'],
+        'account_id': payload['accountId'],
+        'currency_code': currency,
+        'scope': (payload['scope'] as String).toLowerCase(),
+        'period_type': (payload['periodType'] as String).toLowerCase(),
+        'amount_limit': amount,
+        'amount_limit_minor': amountMinor,
+        'start_date': (payload['startDate'] as String).length >= 10
+            ? (payload['startDate'] as String).substring(0, 10)
+            : payload['startDate'],
+        'end_date': (payload['endDate'] as String).length >= 10
+            ? (payload['endDate'] as String).substring(0, 10)
+            : payload['endDate'],
+        'is_recurring': payload['recurring'] == true ? 1 : 0,
+        'is_deleted': 0,
+        'sync_status': 'sync_ready',
+      };
+      if (existing.isEmpty) {
+        await txn.insert('budgets', values);
+      } else {
+        await txn.update('budgets', values, where: 'id = ?', whereArgs: [id]);
       }
       return true;
     }
@@ -1172,6 +1455,7 @@ class SyncCoordinator {
           sourceAccountId: existing['source_account_id'] as String,
           destinationAccountId: existing['destination_account_id'] as String?,
           amount: (existing['amount'] as num).toDouble(),
+          ownerId: ownerId,
           isReversal: true,
         );
         await txn.update(
@@ -1185,13 +1469,17 @@ class SyncCoordinator {
     }
 
     final currency = payload['currencyCode'] as String;
-    final amount = _minorToDecimal((payload['amountMinor'] as num).toInt(), currency);
+    final amount = _minorToDecimal(
+      (payload['amountMinor'] as num).toInt(),
+      currency,
+    );
     final type = payload['type'] as String;
     final status = (payload['status'] as String?) ?? 'completed';
     final sourceId = payload['sourceAccountId'] as String;
     final destId = payload['destinationAccountId'] as String?;
     final occurredAt =
-        (payload['occurredAtUtc'] as String?) ?? _nowProvider().toIso8601String();
+        (payload['occurredAtUtc'] as String?) ??
+        _nowProvider().toIso8601String();
     final txValues = {
       'id': id,
       'source_account_id': sourceId,
@@ -1220,10 +1508,16 @@ class SyncCoordinator {
           sourceAccountId: existing['source_account_id'] as String,
           destinationAccountId: existing['destination_account_id'] as String?,
           amount: (existing['amount'] as num).toDouble(),
+          ownerId: ownerId,
           isReversal: true,
         );
       }
-      await txn.update('transactions', txValues, where: 'id = ?', whereArgs: [id]);
+      await txn.update(
+        'transactions',
+        txValues,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
     } else {
       await txn.insert('transactions', txValues);
     }
@@ -1235,6 +1529,8 @@ class SyncCoordinator {
       sourceAccountId: sourceId,
       destinationAccountId: destId,
       amount: amount,
+      currencyCode: currency,
+      ownerId: ownerId,
       isReversal: false,
     );
     return true;
@@ -1247,50 +1543,86 @@ class SyncCoordinator {
     required String sourceAccountId,
     required String? destinationAccountId,
     required double amount,
+    String? currencyCode,
+    required String ownerId,
     required bool isReversal,
   }) async {
     if (status.toLowerCase() != 'completed') return;
-    final sign = isReversal ? -1.0 : 1.0;
+    final sourceRows = await txn.query(
+      'accounts',
+      columns: ['currency', 'user_id'],
+      where: 'id = ?',
+      whereArgs: [sourceAccountId],
+      limit: 1,
+    );
+    if (sourceRows.isEmpty) {
+      throw StateError(
+        'Referenced source account $sourceAccountId does not exist.',
+      );
+    }
+    final sourceCurrency =
+        currencyCode ?? sourceRows.single['currency'] as String;
+    final baseMinor = CurrencyAmount.toMinorUnits(amount, sourceCurrency);
+    final signedMinor = isReversal ? -baseMinor : baseMinor;
     switch (type.toLowerCase()) {
       case 'income':
       case 'refund':
       case 'adjustment':
-        await txn.rawUpdate(
-          'UPDATE accounts SET current_balance = current_balance + ? WHERE id = ?',
-          [amount * sign, sourceAccountId],
+        await CurrencyAmount.applySqliteBalanceDelta(
+          txn,
+          accountId: sourceAccountId,
+          currencyCode: sourceCurrency,
+          deltaMinor: signedMinor,
         );
         break;
       case 'expense':
       case 'reversal':
-        await txn.rawUpdate(
-          'UPDATE accounts SET current_balance = current_balance + ? WHERE id = ?',
-          [-amount * sign, sourceAccountId],
+        await CurrencyAmount.applySqliteBalanceDelta(
+          txn,
+          accountId: sourceAccountId,
+          currencyCode: sourceCurrency,
+          deltaMinor: -signedMinor,
         );
         break;
       case 'transfer':
-        await txn.rawUpdate(
-          'UPDATE accounts SET current_balance = current_balance + ? WHERE id = ?',
-          [-amount * sign, sourceAccountId],
-        );
-        if (destinationAccountId != null && destinationAccountId.isNotEmpty) {
-          await txn.rawUpdate(
-            'UPDATE accounts SET current_balance = current_balance + ? WHERE id = ?',
-            [amount * sign, destinationAccountId],
+        if (destinationAccountId == null || destinationAccountId.isEmpty) {
+          throw StateError(
+            'A synchronized transfer must include a destination account.',
           );
         }
+        final destinationRows = await txn.query(
+          'accounts',
+          columns: ['currency', 'user_id'],
+          where: 'id = ?',
+          whereArgs: [destinationAccountId],
+          limit: 1,
+        );
+        if (destinationRows.isEmpty ||
+            (destinationRows.single['currency'] as String).toUpperCase() !=
+                sourceCurrency.toUpperCase() ||
+            destinationRows.single['user_id'] != sourceRows.single['user_id']) {
+          throw StateError(
+            'Synchronized transfer accounts must have the same owner and currency.',
+          );
+        }
+        await CurrencyAmount.applySqliteBalanceDelta(
+          txn,
+          accountId: sourceAccountId,
+          currencyCode: sourceCurrency,
+          deltaMinor: -signedMinor,
+        );
+        await CurrencyAmount.applySqliteBalanceDelta(
+          txn,
+          accountId: destinationAccountId,
+          currencyCode: sourceCurrency,
+          deltaMinor: signedMinor,
+        );
         break;
     }
   }
 
   double _minorToDecimal(int minor, String currency) {
-    const zeroDigits = {'JPY', 'KRW', 'VND'};
-    const threeDigits = {'BHD', 'JOD', 'KWD', 'OMR', 'TND'};
-    final digits = zeroDigits.contains(currency)
-        ? 0
-        : threeDigits.contains(currency)
-            ? 3
-            : 2;
-    return minor / (digits == 0 ? 1 : digits == 3 ? 1000 : 100);
+    return CurrencyAmount.fromMinorUnits(minor, currency);
   }
 }
 

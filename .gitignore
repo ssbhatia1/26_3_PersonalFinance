@@ -66,3 +66,6 @@ backend/.mvn/wrapper/maven-wrapper.jar
 *.db-journal
 *.db-wal
 *.db-shm
+
+# Android generated build files
+frontend/android/build/

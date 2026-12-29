@@ -4,21 +4,23 @@ import 'dart:math';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 
-/// Encrypts the existing JSON backup as a portable authenticated envelope.
+/// Encrypts backups using authenticated AES-256-GCM envelope encryption (v2):
+/// - A fresh random 256-bit DEK encrypts the backup payload.
+/// - A PBKDF2-HMAC-SHA256 KEK (600,000 iterations) wraps the DEK with a unique nonce & AAD.
+/// - Preserves full decryption compatibility with legacy v1 envelopes.
 ///
-/// Passwords and derived keys are never persisted. The caller owns the
-/// passphrase lifetime; Dart strings themselves cannot be reliably zeroized.
+/// Passwords and derived keys are never persisted.
 class EncryptedBackupService {
   const EncryptedBackupService() : _iterations = pbkdf2Iterations;
 
   @visibleForTesting
-  const EncryptedBackupService.testing({required int iterations})
-    : _iterations = iterations;
+  const EncryptedBackupService.testing({required this._iterations});
 
   final int _iterations;
 
   static const formatName = 'personal-finance-encrypted-backup';
-  static const formatVersion = 1;
+  static const formatVersion = 2;
+  static const legacyFormatVersion = 1;
   static const cipherName = 'AES-256-GCM';
   static const kdfName = 'PBKDF2-HMAC-SHA256';
   static const pbkdf2Iterations = 600000;
@@ -60,37 +62,59 @@ class EncryptedBackupService {
       (_) => random.nextInt(256),
       growable: false,
     );
-    final nonce = await cipher.newNonce();
-    final key = await _kdf().deriveKeyFromPassword(
+    final dekBytes = List<int>.generate(
+      keyBits ~/ 8,
+      (_) => random.nextInt(256),
+      growable: false,
+    );
+    final dek = SecretKey(dekBytes);
+    final kek = await _kdf().deriveKeyFromPassword(
       password: passphrase,
       nonce: salt,
     );
+
     try {
+      final dataNonce = cipher.newNonce();
+      final dekNonce = cipher.newNonce();
       final kdfHeader = <String, dynamic>{
         'algorithm': kdfName,
         'iterations': _iterations,
         'keyBits': keyBits,
         'salt': base64Encode(salt),
       };
-      final aad = _authenticatedHeader(kdfHeader, nonce);
-      final box = await cipher.encrypt(
-        plaintextBytes,
-        secretKey: key,
-        nonce: nonce,
-        aad: aad,
+
+      final dekAad = _dekHeaderAad(kdfHeader, dekNonce);
+      final wrappedDekBox = await cipher.encrypt(
+        dekBytes,
+        secretKey: kek,
+        nonce: dekNonce,
+        aad: dekAad,
       );
+
+      final payloadAad = _payloadHeaderAad(formatVersion, kdfHeader, dataNonce);
+      final payloadBox = await cipher.encrypt(
+        plaintextBytes,
+        secretKey: dek,
+        nonce: dataNonce,
+        aad: payloadAad,
+      );
+
       return jsonEncode({
         'format': formatName,
         'version': formatVersion,
         'contentType': _contentType,
         'cipher': cipherName,
         'kdf': kdfHeader,
-        'nonce': base64Encode(box.nonce),
-        'ciphertext': base64Encode(box.cipherText),
-        'tag': base64Encode(box.mac.bytes),
+        'wrappedDek': base64Encode(wrappedDekBox.cipherText),
+        'dekNonce': base64Encode(wrappedDekBox.nonce),
+        'dekTag': base64Encode(wrappedDekBox.mac.bytes),
+        'nonce': base64Encode(payloadBox.nonce),
+        'ciphertext': base64Encode(payloadBox.cipherText),
+        'tag': base64Encode(payloadBox.mac.bytes),
       });
     } finally {
-      key.destroy();
+      dekBytes.fillRange(0, dekBytes.length, 0);
+      kek.destroy();
     }
   }
 
@@ -111,24 +135,63 @@ class EncryptedBackupService {
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('Invalid encrypted backup envelope.');
     }
-    final header = _validateEnvelope(decoded);
-    final kdfHeader = header.kdfHeader;
 
-    final key = await _kdf().deriveKeyFromPassword(
+    final header = _validateEnvelope(decoded);
+    final cipher = AesGcm.with256bits();
+    final kek = await _kdf().deriveKeyFromPassword(
       password: passphrase,
       nonce: header.salt,
     );
+
     try {
-      final box = SecretBox(
-        header.ciphertext,
-        nonce: header.nonce,
-        mac: Mac(header.tag),
-      );
-      final plaintext = await AesGcm.with256bits().decrypt(
-        box,
-        secretKey: key,
-        aad: _authenticatedHeader(kdfHeader, header.nonce),
-      );
+      final List<int> plaintext;
+      if (header.version == legacyFormatVersion) {
+        final box = SecretBox(
+          header.ciphertext,
+          nonce: header.nonce,
+          mac: Mac(header.tag),
+        );
+        plaintext = await cipher.decrypt(
+          box,
+          secretKey: kek,
+          aad: _payloadHeaderAad(
+            legacyFormatVersion,
+            header.kdfHeader,
+            header.nonce,
+          ),
+        );
+      } else {
+        final dekBox = SecretBox(
+          header.wrappedDek!,
+          nonce: header.dekNonce!,
+          mac: Mac(header.dekTag!),
+        );
+        final unwrappedDekBytes = await cipher.decrypt(
+          dekBox,
+          secretKey: kek,
+          aad: _dekHeaderAad(header.kdfHeader, header.dekNonce!),
+        );
+        final dek = SecretKey(unwrappedDekBytes);
+        try {
+          final payloadBox = SecretBox(
+            header.ciphertext,
+            nonce: header.nonce,
+            mac: Mac(header.tag),
+          );
+          plaintext = await cipher.decrypt(
+            payloadBox,
+            secretKey: dek,
+            aad: _payloadHeaderAad(
+              formatVersion,
+              header.kdfHeader,
+              header.nonce,
+            ),
+          );
+        } finally {
+          unwrappedDekBytes.fillRange(0, unwrappedDekBytes.length, 0);
+        }
+      }
+
       if (plaintext.isEmpty || plaintext.length > maximumPlaintextBytes) {
         throw const FormatException('Decrypted backup has an invalid size.');
       }
@@ -142,12 +205,11 @@ class EncryptedBackupService {
         'Could not authenticate backup. The passphrase may be wrong or the file was altered.',
       );
     } finally {
-      key.destroy();
+      kek.destroy();
     }
   }
 
-  /// Re-encrypts a portable backup under a new passphrase without touching the
-  /// local database. Callers should save the returned envelope as a new file.
+  /// Rotates passphrase by decrypting and producing a fresh v2 envelope with a new random DEK and salt.
   Future<String> rotatePassphrase(
     String envelope, {
     required String oldPassphrase,
@@ -163,20 +225,40 @@ class EncryptedBackupService {
     bits: keyBits,
   );
 
-  List<int> _authenticatedHeader(Map<String, dynamic> kdf, List<int> nonce) =>
+  List<int> _dekHeaderAad(Map<String, dynamic> kdf, List<int> dekNonce) =>
       utf8.encode(
         jsonEncode({
           'format': formatName,
           'version': formatVersion,
-          'contentType': _contentType,
           'cipher': cipherName,
           'kdf': kdf,
-          'nonce': base64Encode(nonce),
+          'dekNonce': base64Encode(dekNonce),
         }),
       );
 
+  List<int> _payloadHeaderAad(
+    int version,
+    Map<String, dynamic> kdf,
+    List<int> nonce,
+  ) => utf8.encode(
+    jsonEncode({
+      'format': formatName,
+      'version': version,
+      'contentType': _contentType,
+      'cipher': cipherName,
+      'kdf': kdf,
+      'nonce': base64Encode(nonce),
+    }),
+  );
+
   _ValidatedEnvelope _validateEnvelope(Map<String, dynamic> json) {
-    const allowedFields = {
+    final version = json['version'];
+    if (json['format'] != formatName ||
+        (version != legacyFormatVersion && version != formatVersion)) {
+      throw const FormatException('Unsupported encrypted backup format.');
+    }
+
+    const allowedV1 = {
       'format',
       'version',
       'contentType',
@@ -186,12 +268,17 @@ class EncryptedBackupService {
       'ciphertext',
       'tag',
     };
-    if (json.keys.any((key) => !allowedFields.contains(key))) {
+    const allowedV2 = {
+      ...allowedV1,
+      'wrappedDek',
+      'dekNonce',
+      'dekTag',
+    };
+    final allowed = version == legacyFormatVersion ? allowedV1 : allowedV2;
+    if (json.keys.any((key) => !allowed.contains(key))) {
       throw const FormatException('Encrypted backup contains unknown metadata.');
     }
-    if (json['format'] != formatName || json['version'] != formatVersion) {
-      throw const FormatException('Unsupported encrypted backup format.');
-    }
+
     if (json['contentType'] != _contentType || json['cipher'] != cipherName) {
       throw const FormatException('Unsupported encrypted backup algorithms.');
     }
@@ -225,12 +312,31 @@ class EncryptedBackupService {
           'Encrypted backup has invalid field sizes.',
         );
       }
+
+      List<int>? wrappedDek;
+      List<int>? dekNonce;
+      List<int>? dekTag;
+      if (version == formatVersion) {
+        wrappedDek = base64Decode(_stringField(json, 'wrappedDek'));
+        dekNonce = base64Decode(_stringField(json, 'dekNonce'));
+        dekTag = base64Decode(_stringField(json, 'dekTag'));
+        if (wrappedDek.length != (keyBits ~/ 8) ||
+            dekNonce.length != nonceLengthBytes ||
+            dekTag.length != tagLengthBytes) {
+          throw const FormatException('Encrypted DEK metadata has invalid sizes.');
+        }
+      }
+
       return _ValidatedEnvelope(
+        version: version as int,
         kdfHeader: kdf,
         salt: salt,
         nonce: nonce,
         ciphertext: ciphertext,
         tag: tag,
+        wrappedDek: wrappedDek,
+        dekNonce: dekNonce,
+        dekTag: dekTag,
       );
     } on FormatException {
       rethrow;
@@ -250,16 +356,24 @@ class EncryptedBackupService {
 
 class _ValidatedEnvelope {
   const _ValidatedEnvelope({
+    required this.version,
     required this.kdfHeader,
     required this.salt,
     required this.nonce,
     required this.ciphertext,
     required this.tag,
+    this.wrappedDek,
+    this.dekNonce,
+    this.dekTag,
   });
 
+  final int version;
   final Map<String, dynamic> kdfHeader;
   final List<int> salt;
   final List<int> nonce;
   final List<int> ciphertext;
   final List<int> tag;
+  final List<int>? wrappedDek;
+  final List<int>? dekNonce;
+  final List<int>? dekTag;
 }

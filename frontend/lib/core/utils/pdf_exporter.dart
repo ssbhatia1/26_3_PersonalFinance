@@ -29,11 +29,11 @@ class PdfExporter {
     final double totalAssets = summary['totalAssets'] ??
         accounts
             .where((a) => a.isAsset)
-            .fold(0.0, (s, a) => s + (a.currentBalance ?? 0.0));
+            .fold(0.0, (s, a) => s + a.currentBalance);
     final double totalLiabilities = summary['totalLiabilities'] ??
         accounts
             .where((a) => a.isLiability)
-            .fold(0.0, (s, a) => s + (a.currentBalance?.abs() ?? 0.0));
+            .fold(0.0, (s, a) => s + a.currentBalance.abs());
     final double netWorth = summary['netWorth'] ?? (totalAssets - totalLiabilities);
 
     final totalIncome = transactions
@@ -154,12 +154,12 @@ class PdfExporter {
                   ),
                   _buildPdfKpi(
                     'Total Assets',
-                    '$currency ${(totalAssets ?? 0.0).toStringAsFixed(2)}',
+                    '$currency ${totalAssets.toStringAsFixed(2)}',
                     PdfColors.green700,
                   ),
                   _buildPdfKpi(
                     'Liabilities',
-                    '$currency ${(totalLiabilities ?? 0.0).toStringAsFixed(2)}',
+                    '$currency ${totalLiabilities.toStringAsFixed(2)}',
                     PdfColors.orange800,
                   ),
                   _buildPdfKpi(

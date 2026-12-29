@@ -9,6 +9,7 @@ import com.personalfinance.features.transactions.service.TransactionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -19,8 +20,10 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -48,9 +51,21 @@ public class TransactionController {
     }
 
     @GetMapping
-    public ApiResponse<List<TransactionResponse>> list() {
+    public ApiResponse<List<TransactionResponse>> list(
+            @RequestParam(required = false) String type,
+            @RequestParam(required = false) String accountId,
+            @RequestParam(required = false) String categoryId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) Integer limit) {
+        String ownerId = currentUserContext.requireCurrentPrincipalName();
+        boolean hasFilters = type != null || accountId != null || categoryId != null
+                || startDate != null || endDate != null || search != null || limit != null;
         return ApiResponse.ok("Transactions loaded",
-                transactionService.list(currentUserContext.requireCurrentPrincipalName()));
+                hasFilters
+                        ? transactionService.listFiltered(ownerId, type, accountId, categoryId, startDate, endDate, search, limit)
+                        : transactionService.list(ownerId));
     }
 
     @GetMapping("/{id}")

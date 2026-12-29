@@ -1,9 +1,5 @@
-import 'package:uuid/uuid.dart';
-
 class SeedData {
   SeedData._();
-
-  static const _uuid = Uuid();
 
   static final List<Map<String, dynamic>> defaultCategories = [
     // Income Categories

@@ -1,6 +1,7 @@
 package com.personalfinance.features.budgets.service;
 
 import com.personalfinance.common.exception.ResourceNotFoundException;
+import com.personalfinance.common.exception.ConflictException;
 import com.personalfinance.features.accounts.entity.AccountEntity;
 import com.personalfinance.features.accounts.repository.AccountRepository;
 import com.personalfinance.features.audit.service.AuditLogService;
@@ -15,6 +16,7 @@ import com.personalfinance.features.budgets.repository.BudgetSpendRow;
 import com.personalfinance.features.categories.entity.CategoryEntity;
 import com.personalfinance.features.categories.entity.CategoryType;
 import com.personalfinance.features.categories.repository.CategoryRepository;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,27 +34,40 @@ public class BudgetService {
     private final CategoryRepository categoryRepository;
     private final AccountRepository accountRepository;
     private final AuditLogService auditLogService;
+    private final SyncChangeCaptureService changeCapture;
 
     public BudgetService(BudgetRepository budgetRepository, CategoryRepository categoryRepository,
-                         AccountRepository accountRepository, AuditLogService auditLogService) {
+                         AccountRepository accountRepository, AuditLogService auditLogService,
+                         SyncChangeCaptureService changeCapture) {
         this.budgetRepository = budgetRepository;
         this.categoryRepository = categoryRepository;
         this.accountRepository = accountRepository;
         this.auditLogService = auditLogService;
+        this.changeCapture = changeCapture;
     }
 
     @Transactional
     public BudgetResponse create(String ownerId, CreateBudgetRequest request) {
+        return create(ownerId, UUID.randomUUID().toString(), request);
+    }
+
+    @Transactional
+    public BudgetResponse create(String ownerId, String budgetId, CreateBudgetRequest request) {
         validate(request.scope(), request.periodType(), request.categoryId(), request.accountId(),
                 request.amountLimitMinor(), request.currencyCode(), request.startDate(), request.endDate());
         validateReferences(ownerId, request.scope(), request.categoryId(), request.accountId(), request.currencyCode());
-        BudgetEntity entity = new BudgetEntity(UUID.randomUUID().toString(), ownerId, normalizeName(request.name()),
+        if (budgetRepository.findByIdAndOwnerIdAndDeletedAtIsNull(budgetId, ownerId).isPresent()) {
+            throw new ConflictException("Budget already exists");
+        }
+        BudgetEntity entity = new BudgetEntity(budgetId, ownerId, normalizeName(request.name()),
                 request.scope(), request.periodType(), normalize(request.categoryId()), normalize(request.accountId()),
                 request.amountLimitMinor(), request.currencyCode(), request.startDate(), request.endDate(),
                 Boolean.TRUE.equals(request.recurring()));
         BudgetEntity saved = budgetRepository.save(entity);
         auditLogService.record(ownerId, null, "budget", saved.getId(), "create");
-        return response(findSummaryRow(ownerId, saved.getId()));
+        BudgetResponse created = response(findSummaryRow(ownerId, saved.getId()));
+        changeCapture.upsert(ownerId, "budget", saved.getId(), created);
+        return created;
     }
 
     @Transactional(readOnly = true)
@@ -78,7 +93,9 @@ public class BudgetService {
                 request.currencyCode(), request.startDate(), request.endDate(), request.recurring());
         budgetRepository.save(budget);
         auditLogService.record(ownerId, null, "budget", id, "update");
-        return response(findSummaryRow(ownerId, id));
+        BudgetResponse updated = response(findSummaryRow(ownerId, id));
+        changeCapture.upsert(ownerId, "budget", id, updated);
+        return updated;
     }
 
     @Transactional
@@ -88,6 +105,7 @@ public class BudgetService {
         budget.softDelete(Instant.now());
         budgetRepository.save(budget);
         auditLogService.record(ownerId, null, "budget", id, "delete");
+        changeCapture.tombstone(ownerId, "budget", id);
     }
 
     private BudgetSpendRow findSummaryRow(String ownerId, String id) {

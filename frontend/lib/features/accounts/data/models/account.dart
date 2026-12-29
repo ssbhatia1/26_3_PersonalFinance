@@ -1,3 +1,5 @@
+import '../../../../core/utils/currency_amount.dart';
+
 class Account {
   final String id;
   final String? userId;
@@ -41,7 +43,9 @@ class Account {
       : 'tok_acc_${id.replaceAll('-', '').padRight(16, '0').substring(0, 16)}';
 
   bool get isCreditCard => type.toLowerCase().contains('credit card');
-  bool get isLoan => type.toLowerCase().contains('loan') || type.toLowerCase().contains('borrowed');
+  bool get isLoan =>
+      type.toLowerCase().contains('loan') ||
+      type.toLowerCase().contains('borrowed');
   bool get isLiability => isCreditCard || isLoan;
   bool get isAsset => !isLiability;
 
@@ -104,6 +108,15 @@ class Account {
       'status': status,
       'credit_limit': creditLimit,
       'interest_rate': interestRate,
+      'opening_balance_minor': CurrencyAmount.toMinorUnits(
+        openingBalance,
+        currency,
+      ),
+      'current_balance_minor': CurrencyAmount.toMinorUnits(
+        currentBalance,
+        currency,
+      ),
+      'credit_limit_minor': CurrencyAmount.toMinorUnits(creditLimit, currency),
       'opened_at': openedAt?.toIso8601String(),
       'notes': notes,
       'is_deleted': isDeleted ? 1 : 0,
@@ -125,10 +138,11 @@ class Account {
       status: (map['status'] as String?) ?? 'active',
       creditLimit: (map['credit_limit'] as num?)?.toDouble() ?? 0.0,
       interestRate: (map['interest_rate'] as num?)?.toDouble() ?? 0.0,
-      openedAt: map['opened_at'] != null ? DateTime.tryParse(map['opened_at'] as String) : null,
+      openedAt: map['opened_at'] != null
+          ? DateTime.tryParse(map['opened_at'] as String)
+          : null,
       notes: map['notes'] as String?,
       isDeleted: (map['is_deleted'] as int?) == 1,
     );
   }
 }
-

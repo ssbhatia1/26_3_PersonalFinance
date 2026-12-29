@@ -70,6 +70,12 @@ public class SyncChangeCaptureService {
             case "account" -> "accounts";
             case "category" -> "categories";
             case "transaction" -> "transactions";
+            case "budget" -> "budgets";
+            case "loan" -> "loans";
+            case "loan_repayment" -> "loan_repayments";
+            case "recurring_transaction" -> "recurring_transactions";
+            case "financial_goal" -> "financial_goals";
+            case "investment" -> "investments";
             default -> throw new IllegalArgumentException("Unsupported sync entity type");
         };
     }

@@ -334,6 +334,75 @@ class AttachmentRepository {
     }
   }
 
+  /// Saves a receipt attachment linked to an owned account prior to transaction confirmation.
+  Future<AttachmentModel> copyAndSaveReceiptAttachment({
+    required String accountId,
+    required String ownerId,
+    String? sourcePath,
+    Uint8List? fileBytes,
+    required String fileName,
+    String? fileType,
+  }) async {
+    if (accountId.trim().isEmpty) {
+      throw ArgumentError('An account is required for this receipt attachment.');
+    }
+    final cleanFileName = _sanitizeFileName(fileName);
+    final detectedType = _detectMimeType(cleanFileName);
+    if (detectedType == 'application/octet-stream') {
+      throw ArgumentError('This file type is not supported.');
+    }
+    if (fileType != null &&
+        fileType.trim().isNotEmpty &&
+        fileType != detectedType) {
+      throw ArgumentError('Attachment type does not match its file extension.');
+    }
+    final id = _uuid.v4();
+    if (fileBytes != null) {
+      _validateFileBytes(fileName: cleanFileName, bytes: fileBytes);
+      final attachment = AttachmentModel(
+        id: id,
+        accountId: accountId,
+        fileName: cleanFileName,
+        filePath: 'web:pending',
+        fileType: detectedType,
+        fileSize: fileBytes.length,
+        uploadedAt: DateTime.now(),
+        fileData: fileBytes,
+      );
+      return addAttachment(attachment, ownerId: ownerId);
+    }
+    if (kIsWeb || sourcePath == null) {
+      throw ArgumentError('Attachment bytes are required on the web.');
+    }
+    await validateSourceFile(sourcePath: sourcePath, fileName: fileName);
+    final sourceFile = File(sourcePath);
+    final attachmentsDir = await getAttachmentsDirectory();
+    final ext = p.extension(cleanFileName);
+    final destPath = p.join(attachmentsDir.path, '$id$ext');
+    final temporaryPath = p.join(attachmentsDir.path, '.$id.tmp');
+    final actualSize = await sourceFile.length();
+    final attachment = AttachmentModel(
+      id: id,
+      accountId: accountId,
+      fileName: cleanFileName,
+      filePath: p.basename(destPath),
+      fileType: detectedType,
+      fileSize: actualSize,
+      uploadedAt: DateTime.now(),
+    );
+    try {
+      await sourceFile.copy(temporaryPath);
+      await File(temporaryPath).rename(destPath);
+      return await addAttachment(attachment, ownerId: ownerId);
+    } catch (_) {
+      final temporaryFile = File(temporaryPath);
+      if (await temporaryFile.exists()) await temporaryFile.delete();
+      final destinationFile = File(destPath);
+      if (await destinationFile.exists()) await destinationFile.delete();
+      rethrow;
+    }
+  }
+
   /// Delete an attachment record and remove the file from storage
   Future<void> deleteAttachment(
     String attachmentId, {

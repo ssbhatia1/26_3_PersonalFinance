@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'backend_session_storage.dart';
 
 class SyncHttpException implements Exception {
@@ -245,6 +246,308 @@ class BackendSyncClient {
     );
   }
 
+  Future<List<Map<String, dynamic>>> supportCategories() async {
+    final decoded = await _requestRaw('GET', '/api/v1/support/categories');
+    final data = decoded['data'];
+    if (data is! List) return const [];
+    return data.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> supportTickets({
+    int page = 0,
+    int size = 20,
+    String? status,
+    String? search,
+  }) {
+    final query = <String, String>{
+      'page': '$page',
+      'size': '$size',
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+    };
+    final uri = baseUri
+        .resolve('/api/v1/support/tickets')
+        .replace(queryParameters: query);
+    return _request('GET', uri.toString());
+  }
+
+  Future<Map<String, dynamic>> getSupportTicket(String ticketId) => _request(
+    'GET',
+    '/api/v1/support/tickets/${Uri.encodeComponent(ticketId)}',
+  );
+
+  Future<Map<String, dynamic>> createSupportTicket(Map<String, dynamic> body) =>
+      _request('POST', '/api/v1/support/tickets', body: body);
+
+  Future<Map<String, dynamic>> replyToSupportTicket(
+    String ticketId,
+    String message,
+  ) => _request(
+    'POST',
+    '/api/v1/support/tickets/${Uri.encodeComponent(ticketId)}/replies',
+    body: {'message': message},
+  );
+
+  Future<Map<String, dynamic>> agentSupportTickets({
+    int page = 0,
+    int size = 20,
+    String? status,
+    String? priority,
+    String? search,
+  }) {
+    final query = <String, String>{
+      'page': '$page',
+      'size': '$size',
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (priority != null && priority.isNotEmpty) 'priority': priority,
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+    };
+    final uri = baseUri
+        .resolve('/api/v1/support/agent/tickets')
+        .replace(queryParameters: query);
+    return _request('GET', uri.toString());
+  }
+
+  Future<Map<String, dynamic>> getAgentSupportTicket(String ticketId) =>
+      _request(
+        'GET',
+        '/api/v1/support/agent/tickets/${Uri.encodeComponent(ticketId)}',
+      );
+
+  Future<Map<String, dynamic>> updateAgentSupportTicket(
+    String ticketId,
+    Map<String, dynamic> body,
+  ) => _request(
+    'PATCH',
+    '/api/v1/support/agent/tickets/${Uri.encodeComponent(ticketId)}',
+    body: body,
+  );
+
+  Future<Map<String, dynamic>> agentReplyToSupportTicket(
+    String ticketId, {
+    required String message,
+    required String visibility,
+  }) => _request(
+    'POST',
+    '/api/v1/support/agent/tickets/${Uri.encodeComponent(ticketId)}/messages',
+    body: {'message': message, 'visibility': visibility},
+  );
+
+  Future<Map<String, dynamic>> supportNotificationProviderStatus() =>
+      _request('GET', '/api/v1/support/notifications/provider-status');
+
+  Future<Map<String, dynamic>> supportSlaReport() =>
+      _request('GET', '/api/v1/support/agent/sla/report');
+
+  Future<List<Map<String, dynamic>>> supportSlaPolicies() async {
+    final decoded = await _requestRaw(
+      'GET',
+      '/api/v1/support/agent/sla/policies',
+    );
+    final data = decoded['data'];
+    if (data is! List) return const [];
+    return data.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> updateSupportSlaPolicy(
+    String priority,
+    Map<String, dynamic> body,
+  ) => _request(
+    'PUT',
+    '/api/v1/support/agent/sla/policies/${Uri.encodeComponent(priority)}',
+    body: body,
+  );
+
+  Future<List<Map<String, dynamic>>> supportSlaEscalationRules() async {
+    final decoded = await _requestRaw(
+      'GET',
+      '/api/v1/support/agent/sla/escalations',
+    );
+    final data = decoded['data'];
+    if (data is! List) return const [];
+    return data.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> updateSupportSlaEscalationRule(
+    String priority,
+    int level,
+    Map<String, dynamic> body,
+  ) => _request(
+    'PUT',
+    '/api/v1/support/agent/sla/escalations/'
+        '${Uri.encodeComponent(priority)}/$level',
+    body: body,
+  );
+
+  Future<List<Map<String, dynamic>>> supportHolidays() async {
+    final decoded = await _requestRaw(
+      'GET',
+      '/api/v1/support/agent/sla/holidays',
+    );
+    final data = decoded['data'];
+    if (data is! List) return const [];
+    return data.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> putSupportHoliday(String date, String name) =>
+      _request(
+        'PUT',
+        '/api/v1/support/agent/sla/holidays/${Uri.encodeComponent(date)}',
+        body: {'date': date, 'name': name},
+      );
+
+  Future<void> deleteSupportHoliday(String date) async {
+    await _request(
+      'DELETE',
+      '/api/v1/support/agent/sla/holidays/${Uri.encodeComponent(date)}',
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> supportAgents() async {
+    final decoded = await _requestRaw('GET', '/api/v1/support/agent/agents');
+    final data = decoded['data'];
+    if (data is! List) return const [];
+    return data.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> supportAssignees() async {
+    final decoded = await _requestRaw('GET', '/api/v1/support/agent/assignees');
+    final data = decoded['data'];
+    if (data is! List) return const [];
+    return data.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> upsertSupportAgent(
+    String userId,
+    Map<String, dynamic> body,
+  ) => _request(
+    'PUT',
+    '/api/v1/support/agent/agents/${Uri.encodeComponent(userId)}',
+    body: body,
+  );
+
+  Future<Map<String, dynamic>> uploadSupportAttachment({
+    required String ticketId,
+    required String fileName,
+    required List<int> bytes,
+  }) async {
+    try {
+      return await _executeMultipart(
+        uri: baseUri.resolve(
+          '/api/v1/support/tickets/${Uri.encodeComponent(ticketId)}/attachments',
+        ),
+        bearerToken: accessToken(),
+        deviceId: deviceId,
+        requestTimeout: requestTimeout,
+        fileName: fileName,
+        bytes: bytes,
+      );
+    } on SyncHttpException catch (error) {
+      if (!error.isUnauthorized || onRefreshAccessToken == null) rethrow;
+      final refreshedToken = await _refreshSingleFlight();
+      if (refreshedToken == null || refreshedToken.isEmpty) rethrow;
+      return _executeMultipart(
+        uri: baseUri.resolve(
+          '/api/v1/support/tickets/${Uri.encodeComponent(ticketId)}/attachments',
+        ),
+        bearerToken: refreshedToken,
+        deviceId: deviceId,
+        requestTimeout: requestTimeout,
+        fileName: fileName,
+        bytes: bytes,
+      );
+    }
+  }
+
+  Future<List<int>> downloadSupportAttachment({
+    required String ticketId,
+    required String attachmentId,
+  }) async {
+    final path =
+        '/api/v1/support/tickets/${Uri.encodeComponent(ticketId)}/attachments/'
+        '${Uri.encodeComponent(attachmentId)}';
+    try {
+      return await _executeBinary(
+        uri: baseUri.resolve(path),
+        bearerToken: accessToken(),
+        deviceId: deviceId,
+        requestTimeout: requestTimeout,
+      );
+    } on SyncHttpException catch (error) {
+      if (!error.isUnauthorized || onRefreshAccessToken == null) rethrow;
+      final refreshedToken = await _refreshSingleFlight();
+      if (refreshedToken == null || refreshedToken.isEmpty) rethrow;
+      return _executeBinary(
+        uri: baseUri.resolve(path),
+        bearerToken: refreshedToken,
+        deviceId: deviceId,
+        requestTimeout: requestTimeout,
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> assistantProviderStatus() =>
+      _request('GET', '/api/v1/assistant/provider-status');
+
+  Future<List<Map<String, dynamic>>> listAssistantConversations() async {
+    final decoded = await _requestRaw('GET', '/api/v1/assistant/conversations');
+    final data = decoded['data'];
+    if (data is! List) return const [];
+    return data.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> getAssistantConversation(
+    String conversationId,
+  ) => _request(
+    'GET',
+    '/api/v1/assistant/conversations/${Uri.encodeComponent(conversationId)}',
+  );
+
+  Future<void> deleteAssistantConversation(String conversationId) async {
+    await _request(
+      'DELETE',
+      '/api/v1/assistant/conversations/${Uri.encodeComponent(conversationId)}',
+    );
+  }
+
+  Future<Map<String, dynamic>> askAssistant({
+    String? conversationId,
+    required String question,
+    DateTime? periodStart,
+    DateTime? periodEnd,
+    String? currencyCode,
+  }) => _request(
+    'POST',
+    '/api/v1/assistant/messages',
+    body: {
+      if (conversationId != null && conversationId.isNotEmpty)
+        'conversationId': conversationId,
+      'question': question,
+      if (periodStart != null) 'periodStart': _dateOnly(periodStart),
+      if (periodEnd != null) 'periodEnd': _dateOnly(periodEnd),
+      if (currencyCode != null && currencyCode.isNotEmpty)
+        'currencyCode': currencyCode,
+    },
+  );
+
+  Future<Map<String, dynamic>> assistantInsights({
+    DateTime? periodStart,
+    DateTime? periodEnd,
+    String? currencyCode,
+  }) {
+    final query = <String, String>{};
+    if (periodStart != null) query['periodStart'] = _dateOnly(periodStart);
+    if (periodEnd != null) query['periodEnd'] = _dateOnly(periodEnd);
+    if (currencyCode != null && currencyCode.isNotEmpty) {
+      query['currencyCode'] = currencyCode;
+    }
+    final uri = Uri(
+      path: '/api/v1/assistant/insights',
+      queryParameters: query.isEmpty ? null : query,
+    ).toString();
+    return _request('GET', uri);
+  }
+
   static Uri dashboardSummaryUri({
     required Uri baseUri,
     required DateTime startDate,
@@ -260,6 +563,69 @@ class BackendSyncClient {
 
   static String _dateOnly(DateTime date) =>
       '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+  Future<Map<String, dynamic>> stageStatementBatch({
+    required String accountId,
+    required String fileName,
+    required String formatType,
+    required String sha256,
+    required List<Map<String, dynamic>> rows,
+  }) => _request(
+    'POST',
+    '/api/v1/statements/batches',
+    body: {
+      'accountId': accountId,
+      'fileName': fileName,
+      'formatType': formatType,
+      'sha256': sha256,
+      'rows': rows,
+    },
+  );
+
+  Future<Map<String, dynamic>> getStatementBatch(String batchId) => _request(
+    'GET',
+    '/api/v1/statements/batches/${Uri.encodeComponent(batchId)}',
+  );
+
+  Future<List<Map<String, dynamic>>> listStatementRows(String batchId) async {
+    final decoded = await _requestRaw(
+      'GET',
+      '/api/v1/statements/batches/${Uri.encodeComponent(batchId)}/rows',
+    );
+    final data = decoded['data'];
+    if (data is! List) return const [];
+    return data.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> confirmStatementBatch({
+    required String batchId,
+    required List<String> stagingIds,
+  }) => _request(
+    'POST',
+    '/api/v1/statements/batches/${Uri.encodeComponent(batchId)}/confirm',
+    body: {'stagingIds': stagingIds},
+  );
+
+  Future<Map<String, dynamic>> suggestCategories({
+    String? merchant,
+    String? description,
+    String? referenceNumber,
+  }) => _request(
+    'POST',
+    '/api/v1/categorization/suggest',
+    body: {
+      'merchant': ?merchant,
+      'description': ?description,
+      'referenceNumber': ?referenceNumber,
+    },
+  );
+
+  Future<Map<String, dynamic>> forecastingRunway({DateTime? asOfDate}) {
+    final uri = asOfDate == null
+        ? '/api/v1/forecasting/runway'
+        : '/api/v1/forecasting/runway?asOfDate=${_dateOnly(asOfDate)}';
+    return _request('GET', uri);
+  }
 
   Future<Map<String, dynamic>> acknowledge(int cursor) async {
     return _request(
@@ -331,37 +697,33 @@ class BackendSyncClient {
   Future<Map<String, dynamic>> createAccountRemote(
     Map<String, dynamic> body, {
     String? idempotencyKey,
-  }) =>
-      _request(
-        'POST',
-        '/api/v1/accounts',
-        body: body,
-        extraHeaders: idempotencyKey != null
-            ? {'Idempotency-Key': idempotencyKey}
-            : null,
-      );
+  }) => _request(
+    'POST',
+    '/api/v1/accounts',
+    body: body,
+    extraHeaders: idempotencyKey != null
+        ? {'Idempotency-Key': idempotencyKey}
+        : null,
+  );
 
   Future<Map<String, dynamic>> updateAccountRemote(
     String accountId,
     Map<String, dynamic> body,
-  ) =>
-      _request('PUT', '/api/v1/accounts/$accountId', body: body);
+  ) => _request('PUT', '/api/v1/accounts/$accountId', body: body);
 
   Future<Map<String, dynamic>> patchAccountRemote(
     String accountId,
     Map<String, dynamic> body,
-  ) =>
-      _request('PATCH', '/api/v1/accounts/$accountId', body: body);
+  ) => _request('PATCH', '/api/v1/accounts/$accountId', body: body);
 
   Future<Map<String, dynamic>> updateAccountStatusRemote(
     String accountId,
     String status,
-  ) =>
-      _request(
-        'PATCH',
-        '/api/v1/accounts/$accountId/status',
-        body: {'status': status},
-      );
+  ) => _request(
+    'PATCH',
+    '/api/v1/accounts/$accountId/status',
+    body: {'status': status},
+  );
 
   Future<void> deleteAccountRemote(String accountId) async {
     await _request('DELETE', '/api/v1/accounts/$accountId');
@@ -371,15 +733,14 @@ class BackendSyncClient {
     String accountId,
     Map<String, dynamic> body, {
     String? idempotencyKey,
-  }) =>
-      _request(
-        'POST',
-        '/api/v1/accounts/$accountId/adjustments',
-        body: body,
-        extraHeaders: idempotencyKey != null
-            ? {'Idempotency-Key': idempotencyKey}
-            : null,
-      );
+  }) => _request(
+    'POST',
+    '/api/v1/accounts/$accountId/adjustments',
+    body: body,
+    extraHeaders: idempotencyKey != null
+        ? {'Idempotency-Key': idempotencyKey}
+        : null,
+  );
 
   Future<List<Map<String, dynamic>>> listAccountAdjustmentsRemote(
     String accountId,
@@ -561,6 +922,111 @@ class BackendSyncClient {
       return decoded;
     } finally {
       client.close(force: true);
+    }
+  }
+
+  static Future<Map<String, dynamic>> _executeMultipart({
+    required Uri uri,
+    required String? bearerToken,
+    required String? deviceId,
+    required Duration requestTimeout,
+    required String fileName,
+    required List<int> bytes,
+  }) async {
+    final boundary =
+        'pf_${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(1 << 32)}';
+    final safeName = fileName.replaceAll(RegExp(r'["\r\n]'), '_');
+    final requestClient = HttpClient()..connectionTimeout = requestTimeout;
+    try {
+      final request = await requestClient.postUrl(uri).timeout(requestTimeout);
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers.contentType = ContentType(
+        'multipart',
+        'form-data',
+        parameters: {'boundary': boundary},
+      );
+      if (bearerToken != null && bearerToken.isNotEmpty) {
+        request.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer $bearerToken',
+        );
+      }
+      if (deviceId != null && deviceId.isNotEmpty) {
+        request.headers.set('X-Device-Id', deviceId);
+      }
+      request.add(
+        utf8.encode(
+          '--$boundary\r\n'
+          'Content-Disposition: form-data; name="file"; filename="$safeName"\r\n'
+          'Content-Type: application/octet-stream\r\n\r\n',
+        ),
+      );
+      request.add(bytes);
+      request.add(utf8.encode('\r\n--$boundary--\r\n'));
+      final response = await request.close().timeout(requestTimeout);
+      final text = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(requestTimeout);
+      final dynamic parsed = text.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(text);
+      final decoded = parsed is Map
+          ? Map<String, dynamic>.from(parsed)
+          : <String, dynamic>{'data': parsed};
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw SyncHttpException(
+          response.statusCode,
+          request.uri,
+          errorCode: decoded['code'] as String?,
+          serverMessage: decoded['message'] as String?,
+        );
+      }
+      return Map<String, dynamic>.from(decoded['data'] as Map? ?? decoded);
+    } finally {
+      requestClient.close(force: true);
+    }
+  }
+
+  static Future<List<int>> _executeBinary({
+    required Uri uri,
+    required String? bearerToken,
+    required String? deviceId,
+    required Duration requestTimeout,
+  }) async {
+    final requestClient = HttpClient()..connectionTimeout = requestTimeout;
+    try {
+      final request = await requestClient.getUrl(uri).timeout(requestTimeout);
+      request.headers.set(HttpHeaders.acceptHeader, '*/*');
+      if (bearerToken != null && bearerToken.isNotEmpty) {
+        request.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Bearer $bearerToken',
+        );
+      }
+      if (deviceId != null && deviceId.isNotEmpty) {
+        request.headers.set('X-Device-Id', deviceId);
+      }
+      final response = await request.close().timeout(requestTimeout);
+      final content = await response
+          .fold<List<int>>(<int>[], (bytes, chunk) => bytes..addAll(chunk))
+          .timeout(requestTimeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        final decoded = content.isEmpty
+            ? <String, dynamic>{}
+            : Map<String, dynamic>.from(
+                jsonDecode(utf8.decode(content)) as Map,
+              );
+        throw SyncHttpException(
+          response.statusCode,
+          request.uri,
+          errorCode: decoded['code'] as String?,
+          serverMessage: decoded['message'] as String?,
+        );
+      }
+      return content;
+    } finally {
+      requestClient.close(force: true);
     }
   }
 }

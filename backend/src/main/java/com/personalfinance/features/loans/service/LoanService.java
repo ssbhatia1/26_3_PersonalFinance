@@ -18,6 +18,7 @@ import com.personalfinance.features.transactions.entity.TransactionStatus;
 import com.personalfinance.features.transactions.entity.TransactionType;
 import com.personalfinance.features.transactions.repository.TransactionRepository;
 import com.personalfinance.features.transactions.service.TransactionService;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,20 +43,28 @@ public class LoanService {
     private final LoanRepaymentRepository repaymentRepository;
     private final TransactionRepository transactionRepository;
     private final TransactionService transactionService;
+    private final SyncChangeCaptureService changeCapture;
 
     public LoanService(LoanRepository loanRepository, AccountRepository accountRepository,
                        AuditLogService auditLogService, LoanRepaymentRepository repaymentRepository,
-                       TransactionRepository transactionRepository, TransactionService transactionService) {
+                       TransactionRepository transactionRepository, TransactionService transactionService,
+                       SyncChangeCaptureService changeCapture) {
         this.loanRepository = loanRepository;
         this.accountRepository = accountRepository;
         this.auditLogService = auditLogService;
         this.repaymentRepository = repaymentRepository;
         this.transactionRepository = transactionRepository;
         this.transactionService = transactionService;
+        this.changeCapture = changeCapture;
     }
 
     @Transactional
     public LoanResponse create(String ownerId, CreateLoanRequest request) {
+        return create(ownerId, UUID.randomUUID().toString(), request);
+    }
+
+    @Transactional
+    public LoanResponse create(String ownerId, String loanId, CreateLoanRequest request) {
         validateTerms(request.borrowerLenderName(), request.principalMinor(), request.interestRate(),
                 request.termMonths(), request.emiAmountMinor(), request.startDate());
         AccountEntity account = requireOwnedAccount(ownerId, request.accountId());
@@ -63,7 +72,7 @@ public class LoanService {
         if (status == LoanStatus.CLOSED) {
             throw new IllegalArgumentException("A loan with outstanding principal cannot be created closed");
         }
-        LoanEntity loan = new LoanEntity(UUID.randomUUID().toString(), ownerId, account.getId(),
+        LoanEntity loan = new LoanEntity(loanId, ownerId, account.getId(),
                 request.borrowerLenderName().trim(), request.loanType(), request.principalMinor(),
                 account.getCurrencyCode(), request.interestRate() == null ? BigDecimal.ZERO : request.interestRate(),
                 Boolean.TRUE.equals(request.flexibleInterest()), request.termMonths(),
@@ -82,7 +91,9 @@ public class LoanService {
                     TransactionStatus.COMPLETED, "Loan principal disbursement"));
         }
         auditLogService.record(ownerId, null, "loan", saved.getId(), "create");
-        return response(saved);
+        LoanResponse result = response(saved);
+        changeCapture.upsert(ownerId, "loan", saved.getId(), result);
+        return result;
     }
 
     @Transactional(readOnly = true)
@@ -117,7 +128,9 @@ public class LoanService {
                 request.status());
         LoanEntity saved = loanRepository.save(loan);
         auditLogService.record(ownerId, null, "loan", id, "update");
-        return response(saved);
+        LoanResponse result = response(saved);
+        changeCapture.upsert(ownerId, "loan", id, result);
+        return result;
     }
 
     @Transactional
@@ -132,6 +145,7 @@ public class LoanService {
         loan.softDelete(Instant.now());
         loanRepository.save(loan);
         auditLogService.record(ownerId, null, "loan", id, "delete");
+        changeCapture.tombstone(ownerId, "loan", id);
     }
 
     @Transactional(readOnly = true)

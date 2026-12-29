@@ -11,6 +11,7 @@ import com.personalfinance.features.investments.entity.InvestmentEntity;
 import com.personalfinance.features.investments.entity.InvestmentStatus;
 import com.personalfinance.features.investments.entity.InvestmentType;
 import com.personalfinance.features.investments.repository.InvestmentRepository;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,29 +31,38 @@ public class InvestmentService {
     private final InvestmentRepository investmentRepository;
     private final AccountRepository accountRepository;
     private final AuditLogService auditLogService;
+    private final SyncChangeCaptureService changeCapture;
 
     public InvestmentService(InvestmentRepository investmentRepository, AccountRepository accountRepository,
-                             AuditLogService auditLogService) {
+                             AuditLogService auditLogService, SyncChangeCaptureService changeCapture) {
         this.investmentRepository = investmentRepository;
         this.accountRepository = accountRepository;
         this.auditLogService = auditLogService;
+        this.changeCapture = changeCapture;
     }
 
     @Transactional
     public InvestmentResponse create(String ownerId, CreateInvestmentRequest request) {
+        return create(ownerId, UUID.randomUUID().toString(), request);
+    }
+
+    @Transactional
+    public InvestmentResponse create(String ownerId, String investmentId, CreateInvestmentRequest request) {
         validate(request.name(), request.investedMinor(), request.currentValueMinor(), request.maturityAmountMinor(),
                 request.currencyCode(), request.expectedReturnRate(), request.startDate(), request.maturityDate(),
                 request.frequency());
         String accountId = normalize(request.accountId());
         validateAccount(ownerId, accountId);
-        InvestmentEntity investment = new InvestmentEntity(UUID.randomUUID().toString(), ownerId,
+        InvestmentEntity investment = new InvestmentEntity(investmentId, ownerId,
                 request.name().trim(), request.type(), accountId, request.investedMinor(), request.currentValueMinor(),
                 request.maturityAmountMinor(), request.currencyCode(), rateOrZero(request.expectedReturnRate()),
                 request.startDate(), request.maturityDate(), normalize(request.frequency()), request.notes(),
                 request.status() == null ? InvestmentStatus.ACTIVE : request.status());
         InvestmentEntity saved = investmentRepository.save(investment);
         auditLogService.record(ownerId, null, "investment", saved.getId(), "create");
-        return response(saved);
+        InvestmentResponse result = response(saved);
+        changeCapture.upsert(ownerId, "investment", saved.getId(), result);
+        return result;
     }
 
     @Transactional(readOnly = true)
@@ -84,7 +94,9 @@ public class InvestmentService {
                 request.status());
         InvestmentEntity saved = investmentRepository.save(investment);
         auditLogService.record(ownerId, null, "investment", id, "update");
-        return response(saved);
+        InvestmentResponse result = response(saved);
+        changeCapture.upsert(ownerId, "investment", id, result);
+        return result;
     }
 
     @Transactional
@@ -94,6 +106,7 @@ public class InvestmentService {
         investment.softDelete(Instant.now());
         investmentRepository.save(investment);
         auditLogService.record(ownerId, null, "investment", id, "delete");
+        changeCapture.tombstone(ownerId, "investment", id);
     }
 
     @Transactional(readOnly = true)

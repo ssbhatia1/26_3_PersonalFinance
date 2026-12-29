@@ -12,6 +12,24 @@ import com.personalfinance.features.authentication.repository.DeviceRepository;
 import com.personalfinance.features.categories.dto.CreateCategoryRequest;
 import com.personalfinance.features.categories.dto.UpdateCategoryRequest;
 import com.personalfinance.features.categories.service.CategoryService;
+import com.personalfinance.features.budgets.dto.CreateBudgetRequest;
+import com.personalfinance.features.budgets.dto.UpdateBudgetRequest;
+import com.personalfinance.features.budgets.service.BudgetService;
+import com.personalfinance.features.loans.dto.CreateLoanRequest;
+import com.personalfinance.features.loans.dto.UpdateLoanRequest;
+import com.personalfinance.features.loans.service.LoanService;
+import com.personalfinance.features.loans.dto.CreateLoanRepaymentRequest;
+import com.personalfinance.features.loans.dto.UpdateLoanRepaymentRequest;
+import com.personalfinance.features.loans.service.LoanRepaymentService;
+import com.personalfinance.features.recurringtransactions.dto.CreateRecurringTransactionRequest;
+import com.personalfinance.features.recurringtransactions.dto.UpdateRecurringTransactionRequest;
+import com.personalfinance.features.recurringtransactions.service.RecurringTransactionService;
+import com.personalfinance.features.financialgoals.dto.CreateFinancialGoalRequest;
+import com.personalfinance.features.financialgoals.dto.UpdateFinancialGoalRequest;
+import com.personalfinance.features.financialgoals.service.FinancialGoalService;
+import com.personalfinance.features.investments.dto.CreateInvestmentRequest;
+import com.personalfinance.features.investments.dto.UpdateInvestmentRequest;
+import com.personalfinance.features.investments.service.InvestmentService;
 import com.personalfinance.features.synchronization.dto.SyncOperation;
 import com.personalfinance.features.synchronization.dto.SyncPullResponse;
 import com.personalfinance.features.synchronization.dto.SyncPushRequest;
@@ -48,15 +66,30 @@ public class SyncService {
     private final AccountService accounts;
     private final CategoryService categories;
     private final TransactionService transactions;
+    private final BudgetService budgets;
+    private final LoanService loans;
+    private final LoanRepaymentService loanRepayments;
+    private final RecurringTransactionService recurringTransactions;
+    private final FinancialGoalService financialGoals;
+    private final InvestmentService investments;
     private final TransactionTemplate operationTransaction;
 
     public SyncService(ObjectMapper mapper, JdbcTemplate jdbc, EntityManager entityManager,
                        DeviceRepository devices, AccountService accounts,
-                       CategoryService categories, TransactionService transactions,
+                       CategoryService categories, TransactionService transactions, BudgetService budgets,
+                       LoanService loans, LoanRepaymentService loanRepayments,
+                       RecurringTransactionService recurringTransactions,
+                       FinancialGoalService financialGoals, InvestmentService investments,
                        PlatformTransactionManager transactionManager) {
         this.mapper = mapper; this.jdbc = jdbc; this.entityManager = entityManager;
         this.devices = devices; this.accounts = accounts;
         this.categories = categories; this.transactions = transactions;
+        this.budgets = budgets;
+        this.loans = loans;
+        this.loanRepayments = loanRepayments;
+        this.recurringTransactions = recurringTransactions;
+        this.financialGoals = financialGoals;
+        this.investments = investments;
         this.operationTransaction = new TransactionTemplate(transactionManager);
         this.operationTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -196,6 +229,12 @@ public class SyncService {
                 case "category" -> { if ("create".equals(op.operation())) categories.createWithId(ownerId, op.entityId(), mapper.treeToValue(op.payload(), CreateCategoryRequest.class)); else if ("update".equals(op.operation())) categories.update(ownerId, op.entityId(), mapper.treeToValue(op.payload(), UpdateCategoryRequest.class)); else categories.delete(ownerId, op.entityId()); }
                 case "account" -> { if ("create".equals(op.operation())) accounts.createWithId(ownerId, op.entityId(), mapper.treeToValue(op.payload(), CreateAccountRequest.class)); else if ("update".equals(op.operation())) accounts.update(ownerId, op.entityId(), mapper.treeToValue(op.payload(), UpdateAccountRequest.class)); else accounts.delete(ownerId, op.entityId()); }
                 case "transaction" -> { if ("create".equals(op.operation())) transactions.createWithId(ownerId, op.entityId(), mapper.treeToValue(op.payload(), CreateTransactionRequest.class)); else if ("update".equals(op.operation())) transactions.update(ownerId, op.entityId(), mapper.treeToValue(op.payload(), UpdateTransactionRequest.class)); else transactions.delete(ownerId, op.entityId()); }
+                case "budget" -> { if ("create".equals(op.operation())) budgets.create(ownerId, op.entityId(), mapper.treeToValue(op.payload(), CreateBudgetRequest.class)); else if ("update".equals(op.operation())) budgets.update(ownerId, op.entityId(), mapper.treeToValue(op.payload(), UpdateBudgetRequest.class)); else budgets.delete(ownerId, op.entityId()); }
+                case "loan" -> { if ("create".equals(op.operation())) loans.create(ownerId, op.entityId(), mapper.treeToValue(op.payload(), CreateLoanRequest.class)); else if ("update".equals(op.operation())) loans.update(ownerId, op.entityId(), mapper.treeToValue(op.payload(), UpdateLoanRequest.class)); else loans.delete(ownerId, op.entityId()); }
+                case "loan_repayment" -> { if ("create".equals(op.operation())) loanRepayments.create(ownerId, op.payload().path("loanId").asText(), op.payload().path("idempotencyKey").asText(), mapper.treeToValue(op.payload(), CreateLoanRepaymentRequest.class)); else if ("update".equals(op.operation())) loanRepayments.update(ownerId, op.payload().path("loanId").asText(), op.entityId(), mapper.treeToValue(op.payload(), UpdateLoanRepaymentRequest.class)); else loanRepayments.cancel(ownerId, op.payload().path("loanId").asText(), op.entityId()); }
+                case "recurring_transaction" -> { if ("create".equals(op.operation())) recurringTransactions.create(ownerId, op.entityId(), mapper.treeToValue(op.payload(), CreateRecurringTransactionRequest.class)); else if ("update".equals(op.operation())) recurringTransactions.update(ownerId, op.entityId(), mapper.treeToValue(op.payload(), UpdateRecurringTransactionRequest.class)); else recurringTransactions.cancel(ownerId, op.entityId()); }
+                case "financial_goal" -> { if ("create".equals(op.operation())) financialGoals.create(ownerId, op.entityId(), mapper.treeToValue(op.payload(), CreateFinancialGoalRequest.class)); else if ("update".equals(op.operation())) financialGoals.update(ownerId, op.entityId(), mapper.treeToValue(op.payload(), UpdateFinancialGoalRequest.class)); else financialGoals.delete(ownerId, op.entityId()); }
+                case "investment" -> { if ("create".equals(op.operation())) investments.create(ownerId, op.entityId(), mapper.treeToValue(op.payload(), CreateInvestmentRequest.class)); else if ("update".equals(op.operation())) investments.update(ownerId, op.entityId(), mapper.treeToValue(op.payload(), UpdateInvestmentRequest.class)); else investments.delete(ownerId, op.entityId()); }
                 default -> throw new IllegalArgumentException("Unsupported sync entity type: " + op.entityType());
             }
         } catch (ConflictException | ResourceNotFoundException ex) {
@@ -219,7 +258,8 @@ public class SyncService {
     }
 
     private long currentRevision(String ownerId, SyncOperation operation) {
-        if (!Set.of("category", "account", "transaction").contains(operation.entityType())) {
+        if (!Set.of("category", "account", "transaction", "budget", "loan", "loan_repayment",
+                "recurring_transaction", "financial_goal", "investment").contains(operation.entityType())) {
             return 0L;
         }
         return entityState(operation.entityType(), operation.entityId(), ownerId).serverRevision();
@@ -234,7 +274,18 @@ public class SyncService {
     }
 
     private record EntityState(boolean exists, long serverRevision, boolean deleted) { }
-    private static String table(String type) { return switch (type) { case "category" -> "categories"; case "account" -> "accounts"; case "transaction" -> "transactions"; default -> throw new IllegalArgumentException("Unsupported sync entity type: " + type); }; }
+    private static String table(String type) { return switch (type) {
+        case "category" -> "categories";
+        case "account" -> "accounts";
+        case "transaction" -> "transactions";
+        case "budget" -> "budgets";
+        case "loan" -> "loans";
+        case "loan_repayment" -> "loan_repayments";
+        case "recurring_transaction" -> "recurring_transactions";
+        case "financial_goal" -> "financial_goals";
+        case "investment" -> "investments";
+        default -> throw new IllegalArgumentException("Unsupported sync entity type: " + type);
+    }; }
     private JsonNode parse(String value) { try { return value == null ? null : mapper.readTree(value); } catch (Exception ex) { throw new IllegalStateException(ex); } }
     private byte[] jsonBytes(JsonNode node) { try { return mapper.writeValueAsBytes(node); } catch (Exception ex) { throw new IllegalStateException(ex); } }
     private byte[] hash(JsonNode node) { try { return MessageDigest.getInstance("SHA-256").digest(jsonBytes(node)); } catch (Exception ex) { throw new IllegalStateException(ex); } }

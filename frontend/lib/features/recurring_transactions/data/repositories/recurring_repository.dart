@@ -6,15 +6,22 @@ import '../models/payment_record.dart';
 import '../models/recurring_transaction.dart';
 import '../../../transactions/data/models/transaction.dart';
 import '../../../transactions/data/repositories/transaction_repository.dart';
+import '../../../../core/sync/sync_outbox_repository.dart';
+import '../../../../core/utils/currency_amount.dart';
 
 class RecurringRepository {
   final AppDatabase _dbManager;
   final TransactionRepository _transactionRepository;
+  final SyncOutboxRepository _syncOutbox;
   final _uuid = const Uuid();
 
-  RecurringRepository([AppDatabase? dbManager, TransactionRepository? txRepo])
-    : _dbManager = dbManager ?? AppDatabase.instance,
-      _transactionRepository = txRepo ?? TransactionRepository(dbManager);
+  RecurringRepository([
+    AppDatabase? dbManager,
+    TransactionRepository? txRepo,
+    SyncOutboxRepository? syncOutbox,
+  ]) : _dbManager = dbManager ?? AppDatabase.instance,
+       _transactionRepository = txRepo ?? TransactionRepository(dbManager),
+       _syncOutbox = syncOutbox ?? const SyncOutboxRepository();
 
   Future<List<RecurringTransaction>> getAllRecurring({
     required String userId,
@@ -72,6 +79,42 @@ class RecurringRepository {
         item.toMap(),
         conflictAlgorithm: ConflictAlgorithm.fail,
       );
+      final accountRows = await txn.query(
+        DatabaseTables.accounts,
+        columns: ['currency'],
+        where: 'id = ?',
+        whereArgs: [item.sourceAccountId],
+        limit: 1,
+      );
+      final currency = accountRows.isEmpty
+          ? 'INR'
+          : accountRows.single['currency'] as String? ?? 'INR';
+      await _syncOutbox.enqueueLinkedMutation(
+        transaction: txn,
+        localOwnerId: userId,
+        entityType: 'recurring_transaction',
+        entityId: item.id,
+        operation: 'create',
+        payload: {
+          'title': item.title,
+          'sourceAccountId': item.sourceAccountId,
+          'destinationAccountId': item.destinationAccountId,
+          'categoryId': item.categoryId,
+          'type': item.type,
+          'amountMinor': CurrencyAmount.toMinorUnits(item.amount, currency),
+          'currencyCode': currency,
+          'frequency': item.frequency,
+          'intervalCount': item.intervalCount,
+          'intervalUnit': item.intervalUnit,
+          'startDate': item.startDate.toIso8601String().substring(0, 10),
+          'endDate': item.endDate?.toIso8601String().substring(0, 10),
+          'nextExecutionDate': item.nextExecutionDate
+              .toIso8601String()
+              .substring(0, 10),
+          'flexibleAmount': item.isFlexibleAmount,
+          'active': item.isActive,
+        },
+      );
 
       if (createInitialPaymentRecord) {
         final initialRecord = PaymentRecordModel(
@@ -125,7 +168,53 @@ class RecurringRepository {
         whereArgs: [item.id, existing.sourceAccountId],
       );
       if (changed != 1) throw StateError('Schedule was already changed.');
+      await _enqueueRecurringMutation(txn, userId, item, 'update');
     });
+  }
+
+  Future<void> _enqueueRecurringMutation(
+    DatabaseExecutor txn,
+    String ownerId,
+    RecurringTransaction item,
+    String operation,
+  ) async {
+    final accountRows = await txn.query(
+      DatabaseTables.accounts,
+      columns: ['currency'],
+      where: 'id = ?',
+      whereArgs: [item.sourceAccountId],
+      limit: 1,
+    );
+    final currency = accountRows.isEmpty
+        ? 'INR'
+        : accountRows.single['currency'] as String? ?? 'INR';
+    await _syncOutbox.enqueueLinkedMutation(
+      transaction: txn,
+      localOwnerId: ownerId,
+      entityType: 'recurring_transaction',
+      entityId: item.id,
+      operation: operation,
+      payload: {
+        'title': item.title,
+        'sourceAccountId': item.sourceAccountId,
+        'destinationAccountId': item.destinationAccountId,
+        'categoryId': item.categoryId,
+        'type': item.type,
+        'amountMinor': CurrencyAmount.toMinorUnits(item.amount, currency),
+        'currencyCode': currency,
+        'frequency': item.frequency,
+        'intervalCount': item.intervalCount,
+        'intervalUnit': item.intervalUnit,
+        'startDate': item.startDate.toIso8601String().substring(0, 10),
+        'endDate': item.endDate?.toIso8601String().substring(0, 10),
+        'nextExecutionDate': item.nextExecutionDate.toIso8601String().substring(
+          0,
+          10,
+        ),
+        'flexibleAmount': item.isFlexibleAmount,
+        'active': item.isActive,
+      },
+    );
   }
 
   Future<void> toggleActive(
@@ -147,6 +236,12 @@ class RecurringRepository {
         whereArgs: [id, schedule.sourceAccountId],
       );
       if (changed != 1) throw StateError('Schedule was already changed.');
+      await _enqueueRecurringMutation(
+        txn,
+        userId,
+        schedule.copyWith(isActive: isActive),
+        'update',
+      );
     });
   }
 
@@ -168,6 +263,14 @@ class RecurringRepository {
         DatabaseTables.recurringTransactions,
         where: 'id = ?',
         whereArgs: [id],
+      );
+      await _syncOutbox.enqueueLinkedMutation(
+        transaction: txn,
+        localOwnerId: userId,
+        entityType: 'recurring_transaction',
+        entityId: id,
+        operation: 'delete',
+        payload: {'id': id},
       );
     });
   }

@@ -67,6 +67,12 @@ class AppDatabase {
             await DatabaseMigrations.applyV14(db);
             await DatabaseMigrations.applyV15(db);
             await DatabaseMigrations.applyV16(db);
+            await DatabaseMigrations.applyV17(db);
+            await DatabaseMigrations.applyV18(db);
+            await DatabaseMigrations.applyV19(db);
+            await DatabaseMigrations.applyV20(db);
+            await DatabaseMigrations.applyV21(db);
+            await DatabaseMigrations.applyV22(db);
             if (_seedInMemory) {
               await _seedInitialData(db, includeDemo: true);
             }
@@ -97,6 +103,24 @@ class AppDatabase {
             if (oldVersion < 16 && newVersion >= 16) {
               await DatabaseMigrations.applyV16(db);
             }
+            if (oldVersion < 17 && newVersion >= 17) {
+              await DatabaseMigrations.applyV17(db);
+            }
+            if (oldVersion < 18 && newVersion >= 18) {
+              await DatabaseMigrations.applyV18(db);
+            }
+            if (oldVersion < 19 && newVersion >= 19) {
+              await DatabaseMigrations.applyV19(db);
+            }
+            if (oldVersion < 20 && newVersion >= 20) {
+              await DatabaseMigrations.applyV20(db);
+            }
+            if (oldVersion < 21 && newVersion >= 21) {
+              await DatabaseMigrations.applyV21(db);
+            }
+            if (oldVersion < 22 && newVersion >= 22) {
+              await DatabaseMigrations.applyV22(db);
+            }
             await _ensureDemoUser(db);
           },
         ),
@@ -124,6 +148,12 @@ class AppDatabase {
         await DatabaseMigrations.applyV14(db);
         await DatabaseMigrations.applyV15(db);
         await DatabaseMigrations.applyV16(db);
+        await DatabaseMigrations.applyV17(db);
+        await DatabaseMigrations.applyV18(db);
+        await DatabaseMigrations.applyV19(db);
+        await DatabaseMigrations.applyV20(db);
+        await DatabaseMigrations.applyV21(db);
+        await DatabaseMigrations.applyV22(db);
         await _seedInitialData(db, includeDemo: false);
         await _ensureDemoUser(db);
       },
@@ -154,6 +184,24 @@ class AppDatabase {
         }
         if (oldVersion < 16 && newVersion >= 16) {
           await DatabaseMigrations.applyV16(db);
+        }
+        if (oldVersion < 17 && newVersion >= 17) {
+          await DatabaseMigrations.applyV17(db);
+        }
+        if (oldVersion < 18 && newVersion >= 18) {
+          await DatabaseMigrations.applyV18(db);
+        }
+        if (oldVersion < 19 && newVersion >= 19) {
+          await DatabaseMigrations.applyV19(db);
+        }
+        if (oldVersion < 20 && newVersion >= 20) {
+          await DatabaseMigrations.applyV20(db);
+        }
+        if (oldVersion < 21 && newVersion >= 21) {
+          await DatabaseMigrations.applyV21(db);
+        }
+        if (oldVersion < 22 && newVersion >= 22) {
+          await DatabaseMigrations.applyV22(db);
         }
         await _ensureDemoUser(db);
       },
@@ -722,6 +770,11 @@ class AppDatabase {
     final db = await database;
     await db.transaction((txn) async {
       for (final statement in [
+        'DELETE FROM ${DatabaseTables.exchangeRates};',
+        'DELETE FROM ${DatabaseTables.cloudBackupRecords};',
+        'DELETE FROM ${DatabaseTables.aiMessages};',
+        'DELETE FROM ${DatabaseTables.aiConversations};',
+        'DELETE FROM ${DatabaseTables.receiptOcrRecords};',
         'DELETE FROM ${DatabaseTables.automationRuleExecutions};',
         'DELETE FROM ${DatabaseTables.automationRules};',
         'DELETE FROM ${DatabaseTables.localNotifications};',
@@ -734,14 +787,6 @@ class AppDatabase {
         'DELETE FROM ${DatabaseTables.sensitiveTokens};',
         'DELETE FROM ${DatabaseTables.financialNotes};',
         'DELETE FROM ${DatabaseTables.users};',
-        'DELETE FROM ${DatabaseTables.automationRuleExecutions};',
-        'DELETE FROM ${DatabaseTables.automationRules};',
-        'DELETE FROM ${DatabaseTables.localNotifications};',
-        'DELETE FROM ${DatabaseTables.householdAccountShares};',
-        'DELETE FROM ${DatabaseTables.householdMembers};',
-        'DELETE FROM ${DatabaseTables.households};',
-        'DELETE FROM ${DatabaseTables.taxCategoryTags};',
-        'DELETE FROM ${DatabaseTables.supportRequests};',
         'DELETE FROM ${DatabaseTables.accountAdjustments};',
         'DELETE FROM ${DatabaseTables.investments};',
         'DELETE FROM ${DatabaseTables.financialGoals};',
@@ -779,6 +824,11 @@ class AppDatabase {
     final db = await database;
     await db.transaction((txn) async {
       for (final statement in [
+        'DELETE FROM ${DatabaseTables.exchangeRates};',
+        'DELETE FROM ${DatabaseTables.cloudBackupRecords};',
+        'DELETE FROM ${DatabaseTables.aiMessages};',
+        'DELETE FROM ${DatabaseTables.aiConversations};',
+        'DELETE FROM ${DatabaseTables.receiptOcrRecords};',
         'DELETE FROM ${DatabaseTables.automationRuleExecutions};',
         'DELETE FROM ${DatabaseTables.automationRules};',
         'DELETE FROM ${DatabaseTables.localNotifications};',

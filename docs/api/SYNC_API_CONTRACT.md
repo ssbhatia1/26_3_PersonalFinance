@@ -169,3 +169,6 @@ Response `data`:
 1. Implement and verify the ISO 4217 currency fraction-digit source used by conversion.
 2. Exact required fields and enum mappings for the three first-slice entity payloads.
 3. Migration from global PostgreSQL entity primary keys to the selected owner-scoped composite identity, while preserving existing records.
+# Profile update queue boundary
+
+Profile fields use the authenticated `/api/v1/users/me` API and are not part of the financial sync push feed. The Flutter client resolves the local user through `sync_account_links`, verifies the stored backend session owner and returned profile ID, then sends updates. When network/server failures are retryable, only the latest full name, email, and username snapshot is coalesced under a local-owner-specific SQLite settings key and retried before the next normal sync run. Authentication failures and conflicts remain recoverable locally and are not silently applied to another identity. Password changes are online-only and never enter any retry queue.

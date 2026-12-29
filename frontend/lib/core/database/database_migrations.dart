@@ -1,9 +1,521 @@
 import 'package:sqflite/sqflite.dart';
+import '../utils/currency_amount.dart';
 
 class DatabaseMigrations {
   DatabaseMigrations._();
 
-  static const int currentVersion = 16;
+  static const int currentVersion = 22;
+
+  static Future<void> applyV22(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS statement_import_batches (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        format_type TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('staged', 'reviewed', 'confirmed', 'cancelled', 'failed')),
+        sha256 TEXT NOT NULL,
+        schema_version INTEGER NOT NULL DEFAULT 22,
+        staged_count INTEGER NOT NULL DEFAULT 0,
+        duplicate_count INTEGER NOT NULL DEFAULT 0,
+        reconciled_count INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+      );
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS statement_import_staging (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        transaction_date TEXT NOT NULL,
+        description TEXT,
+        reference_number TEXT,
+        amount REAL NOT NULL,
+        direction TEXT NOT NULL CHECK (direction IN ('inflow', 'outflow', 'unknown')),
+        currency_code TEXT NOT NULL,
+        duplicate_of_transaction_id TEXT,
+        review_status TEXT NOT NULL CHECK (review_status IN ('pending', 'matched', 'duplicate', 'confirmed', 'rejected')),
+        confidence REAL NOT NULL DEFAULT 0 CHECK (confidence >= 0 AND confidence <= 1),
+        raw_row_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (batch_id) REFERENCES statement_import_batches(id) ON DELETE CASCADE,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (duplicate_of_transaction_id) REFERENCES transactions(id) ON DELETE SET NULL
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_statement_staging_batch
+      ON statement_import_staging(batch_id, review_status);
+    ''');
+  }
+
+  static Future<void> applyV21(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS canonical_money_migration (
+        table_name TEXT PRIMARY KEY,
+        row_count INTEGER NOT NULL DEFAULT 0,
+        resolved_count INTEGER NOT NULL DEFAULT 0,
+        unresolved_count INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK (status IN ('complete', 'unresolved')),
+        migrated_at TEXT NOT NULL
+      );
+    ''');
+
+    await _addColumn(db, 'accounts', 'opening_balance_minor', 'INTEGER');
+    await _addColumn(db, 'accounts', 'current_balance_minor', 'INTEGER');
+    await _addColumn(db, 'accounts', 'credit_limit_minor', 'INTEGER');
+    await _addColumn(db, 'transactions', 'amount_minor', 'INTEGER');
+    await _addColumn(db, 'budgets', 'amount_limit_minor', 'INTEGER');
+    await _addColumn(db, 'recurring_transactions', 'amount_minor', 'INTEGER');
+    await _addColumn(db, 'loans', 'principal_minor', 'INTEGER');
+    await _addColumn(db, 'loans', 'outstanding_minor', 'INTEGER');
+    await _addColumn(db, 'loans', 'emi_amount_minor', 'INTEGER');
+    await _addColumn(db, 'loan_repayments', 'payment_minor', 'INTEGER');
+    await _addColumn(db, 'loan_repayments', 'principal_minor', 'INTEGER');
+    await _addColumn(db, 'loan_repayments', 'interest_minor', 'INTEGER');
+    await _addColumn(db, 'financial_goals', 'target_amount_minor', 'INTEGER');
+    await _addColumn(db, 'financial_goals', 'current_amount_minor', 'INTEGER');
+    await _addColumn(db, 'investments', 'invested_amount_minor', 'INTEGER');
+    await _addColumn(db, 'investments', 'current_value_minor', 'INTEGER');
+    await _addColumn(db, 'investments', 'maturity_amount_minor', 'INTEGER');
+
+    await _backfillAccountMinor(db);
+    await _backfillTransactionMinor(db);
+    await _backfillBudgetMinor(db);
+    await _backfillRecurringMinor(db);
+    await _backfillLoanMinor(db);
+    await _backfillRepaymentMinor(db);
+    await _backfillGoalMinor(db);
+    await _backfillInvestmentMinor(db);
+  }
+
+  static Future<bool> _hasTable(DatabaseExecutor db, String tableName) async {
+    final rows = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+      [tableName],
+    );
+    return rows.isNotEmpty;
+  }
+
+  static Future<void> _addColumn(
+    DatabaseExecutor db,
+    String table,
+    String column,
+    String type,
+  ) async {
+    if (!await _hasTable(db, table)) return;
+    final columns = await db.rawQuery('PRAGMA table_info($table)');
+    if (columns.any((row) => row['name'] == column)) return;
+    await db.execute('ALTER TABLE $table ADD COLUMN $column $type');
+  }
+
+  static int _minorFor(num? major, String? currencyCode) {
+    if (major == null) return 0;
+    return CurrencyAmount.toMinorUnits(
+      major.toDouble(),
+      currencyCode?.trim().toUpperCase() ?? 'INR',
+    );
+  }
+
+  static Future<void> _record(
+    DatabaseExecutor db,
+    String tableName,
+    int rowCount,
+    int resolvedCount,
+  ) async {
+    final unresolved = rowCount - resolvedCount;
+    await db.execute(
+      '''
+      INSERT OR REPLACE INTO canonical_money_migration
+        (table_name, row_count, resolved_count, unresolved_count, status, migrated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    ''',
+      [
+        tableName,
+        rowCount,
+        resolvedCount,
+        unresolved,
+        unresolved == 0 ? 'complete' : 'unresolved',
+        DateTime.now().toUtc().toIso8601String(),
+      ],
+    );
+  }
+
+  static Future<void> _backfillAccountMinor(DatabaseExecutor db) async {
+    if (!await _hasTable(db, 'accounts')) return;
+    final rows = await db.query('accounts');
+    var resolved = 0;
+    for (final row in rows) {
+      final currency = (row['currency'] as String? ?? 'INR').toUpperCase();
+      await db.update(
+        'accounts',
+        {
+          'opening_balance_minor': _minorFor(
+            row['opening_balance'] as num?,
+            currency,
+          ),
+          'current_balance_minor': _minorFor(
+            row['current_balance'] as num?,
+            currency,
+          ),
+          'credit_limit_minor': _minorFor(
+            row['credit_limit'] as num?,
+            currency,
+          ),
+        },
+        where: 'id = ?',
+        whereArgs: [row['id']],
+      );
+      resolved++;
+    }
+    await _record(db, 'accounts', rows.length, resolved);
+  }
+
+  static Future<void> _backfillTransactionMinor(DatabaseExecutor db) async {
+    if (!await _hasTable(db, 'transactions')) return;
+    final rows = await db.rawQuery(
+      'SELECT t.id, t.amount, a.currency FROM transactions t LEFT JOIN accounts a ON a.id = t.source_account_id',
+    );
+    var resolved = 0;
+    for (final row in rows) {
+      final currency = row['currency'] as String?;
+      if (currency == null) continue;
+      await db.update(
+        'transactions',
+        {'amount_minor': _minorFor(row['amount'] as num?, currency)},
+        where: 'id = ?',
+        whereArgs: [row['id']],
+      );
+      resolved++;
+    }
+    await _record(db, 'transactions', rows.length, resolved);
+  }
+
+  static Future<void> _backfillBudgetMinor(DatabaseExecutor db) async {
+    if (!await _hasTable(db, 'budgets')) return;
+    final rows = await db.rawQuery(
+      'SELECT b.id, b.amount_limit, COALESCE(b.currency_code, a.currency) AS currency FROM budgets b LEFT JOIN accounts a ON a.id = b.account_id',
+    );
+    var resolved = 0;
+    for (final row in rows) {
+      final currency = row['currency'] as String?;
+      if (currency == null) continue;
+      await db.update(
+        'budgets',
+        {
+          'amount_limit_minor': _minorFor(
+            row['amount_limit'] as num?,
+            currency,
+          ),
+        },
+        where: 'id = ?',
+        whereArgs: [row['id']],
+      );
+      resolved++;
+    }
+    await _record(db, 'budgets', rows.length, resolved);
+  }
+
+  static Future<void> _backfillRecurringMinor(DatabaseExecutor db) async {
+    if (!await _hasTable(db, 'recurring_transactions')) return;
+    final rows = await db.rawQuery(
+      'SELECT r.id, r.amount, a.currency FROM recurring_transactions r LEFT JOIN accounts a ON a.id = r.source_account_id',
+    );
+    var resolved = 0;
+    for (final row in rows) {
+      final currency = row['currency'] as String?;
+      if (currency == null) continue;
+      await db.update(
+        'recurring_transactions',
+        {'amount_minor': _minorFor(row['amount'] as num?, currency)},
+        where: 'id = ?',
+        whereArgs: [row['id']],
+      );
+      resolved++;
+    }
+    await _record(db, 'recurring_transactions', rows.length, resolved);
+  }
+
+  static Future<void> _backfillLoanMinor(DatabaseExecutor db) async {
+    if (!await _hasTable(db, 'loans')) return;
+    final rows = await db.rawQuery(
+      'SELECT l.id, l.principal, l.outstanding_balance, l.emi_amount, a.currency FROM loans l LEFT JOIN accounts a ON a.id = l.account_id',
+    );
+    var resolved = 0;
+    for (final row in rows) {
+      final currency = row['currency'] as String?;
+      if (currency == null) continue;
+      await db.update(
+        'loans',
+        {
+          'principal_minor': _minorFor(row['principal'] as num?, currency),
+          'outstanding_minor': _minorFor(
+            row['outstanding_balance'] as num?,
+            currency,
+          ),
+          'emi_amount_minor': _minorFor(row['emi_amount'] as num?, currency),
+        },
+        where: 'id = ?',
+        whereArgs: [row['id']],
+      );
+      resolved++;
+    }
+    await _record(db, 'loans', rows.length, resolved);
+  }
+
+  static Future<void> _backfillRepaymentMinor(DatabaseExecutor db) async {
+    if (!await _hasTable(db, 'loan_repayments')) return;
+    final rows = await db.rawQuery(
+      'SELECT r.id, r.payment_amount, r.principal_amount, r.interest_amount, a.currency FROM loan_repayments r LEFT JOIN accounts a ON a.id = r.account_id',
+    );
+    var resolved = 0;
+    for (final row in rows) {
+      final currency = row['currency'] as String?;
+      if (currency == null) continue;
+      await db.update(
+        'loan_repayments',
+        {
+          'payment_minor': _minorFor(row['payment_amount'] as num?, currency),
+          'principal_minor': _minorFor(
+            row['principal_amount'] as num?,
+            currency,
+          ),
+          'interest_minor': _minorFor(row['interest_amount'] as num?, currency),
+        },
+        where: 'id = ?',
+        whereArgs: [row['id']],
+      );
+      resolved++;
+    }
+    await _record(db, 'loan_repayments', rows.length, resolved);
+  }
+
+  static Future<void> _backfillGoalMinor(DatabaseExecutor db) async {
+    if (!await _hasTable(db, 'financial_goals')) return;
+    final rows = await db.rawQuery(
+      'SELECT g.id, g.target_amount, g.current_amount, a.currency FROM financial_goals g LEFT JOIN accounts a ON a.id = g.linked_account_id',
+    );
+    var resolved = 0;
+    for (final row in rows) {
+      final currency = row['currency'] as String?;
+      if (currency == null) continue;
+      await db.update(
+        'financial_goals',
+        {
+          'target_amount_minor': _minorFor(
+            row['target_amount'] as num?,
+            currency,
+          ),
+          'current_amount_minor': _minorFor(
+            row['current_amount'] as num?,
+            currency,
+          ),
+        },
+        where: 'id = ?',
+        whereArgs: [row['id']],
+      );
+      resolved++;
+    }
+    await _record(db, 'financial_goals', rows.length, resolved);
+  }
+
+  static Future<void> _backfillInvestmentMinor(DatabaseExecutor db) async {
+    if (!await _hasTable(db, 'investments')) return;
+    final rows = await db.rawQuery(
+      'SELECT i.id, i.invested_amount, i.current_value, i.maturity_amount, a.currency FROM investments i LEFT JOIN accounts a ON a.id = i.account_id',
+    );
+    var resolved = 0;
+    for (final row in rows) {
+      final currency = row['currency'] as String?;
+      if (currency == null) continue;
+      await db.update(
+        'investments',
+        {
+          'invested_amount_minor': _minorFor(
+            row['invested_amount'] as num?,
+            currency,
+          ),
+          'current_value_minor': _minorFor(
+            row['current_value'] as num?,
+            currency,
+          ),
+          'maturity_amount_minor': row['maturity_amount'] == null
+              ? null
+              : _minorFor(row['maturity_amount'] as num?, currency),
+        },
+        where: 'id = ?',
+        whereArgs: [row['id']],
+      );
+      resolved++;
+    }
+    await _record(db, 'investments', rows.length, resolved);
+  }
+
+  static Future<void> applyV20(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS exchange_rates (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        base_currency TEXT NOT NULL CHECK (length(trim(base_currency)) = 3),
+        quote_currency TEXT NOT NULL CHECK (length(trim(quote_currency)) = 3),
+        rate REAL NOT NULL CHECK (rate > 0),
+        source TEXT NOT NULL CHECK (length(trim(source)) BETWEEN 1 AND 120),
+        effective_at_utc TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        CHECK (base_currency != quote_currency),
+        UNIQUE (owner_id, base_currency, quote_currency),
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_exchange_rates_owner
+      ON exchange_rates(owner_id, base_currency, quote_currency);
+    ''');
+  }
+
+  static Future<void> applyV19(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS cloud_backup_records (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        provider_name TEXT NOT NULL,
+        object_key TEXT,
+        format_version INTEGER NOT NULL CHECK (format_version IN (1, 2)),
+        cipher_suite TEXT NOT NULL,
+        schema_version INTEGER NOT NULL CHECK (schema_version >= 1),
+        ciphertext_sha256 TEXT NOT NULL,
+        byte_size INTEGER NOT NULL CHECK (byte_size > 0),
+        upload_status TEXT NOT NULL CHECK (
+          upload_status IN ('local_only', 'pending_upload', 'uploaded', 'blocked', 'failed', 'deleted')
+        ),
+        idempotency_key TEXT,
+        error_code TEXT,
+        error_message TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        UNIQUE (owner_id, idempotency_key),
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_cloud_backup_owner_created
+      ON cloud_backup_records(owner_id, created_at DESC);
+    ''');
+  }
+
+  static Future<void> applyV18(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ai_conversations (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 160),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        deleted_at TEXT,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_ai_conversations_owner
+      ON ai_conversations(owner_id, updated_at DESC);
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ai_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+        content_text TEXT NOT NULL,
+        intent TEXT,
+        period_start TEXT,
+        period_end TEXT,
+        currency_filter TEXT,
+        provider_name TEXT NOT NULL,
+        provider_status TEXT NOT NULL CHECK (
+          provider_status IN ('grounded_local_only', 'completed', 'blocked', 'failed')
+        ),
+        grounded_facts_json TEXT,
+        disclaimers_json TEXT,
+        prompt_tokens INTEGER NOT NULL DEFAULT 0 CHECK (prompt_tokens >= 0),
+        completion_tokens INTEGER NOT NULL DEFAULT 0 CHECK (completion_tokens >= 0),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_ai_messages_conv_time
+      ON ai_messages(conversation_id, created_at ASC);
+    ''');
+  }
+
+  static Future<void> applyV17(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS receipt_ocr_records (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        attachment_id TEXT NOT NULL,
+        account_id TEXT,
+        confirmed_transaction_id TEXT,
+        provider_name TEXT NOT NULL,
+        ocr_status TEXT NOT NULL CHECK (
+          ocr_status IN ('pending', 'processing', 'completed', 'failed', 'blocked')
+        ),
+        review_status TEXT NOT NULL DEFAULT 'unreviewed' CHECK (
+          review_status IN ('unreviewed', 'edited', 'confirmed', 'rejected')
+        ),
+        raw_ocr_text TEXT,
+        raw_provider_payload_json TEXT,
+        merchant_name TEXT,
+        receipt_date_time TEXT,
+        currency_code TEXT,
+        total_amount REAL CHECK (total_amount IS NULL OR total_amount >= 0),
+        subtotal_amount REAL CHECK (subtotal_amount IS NULL OR subtotal_amount >= 0),
+        tax_amount REAL CHECK (tax_amount IS NULL OR tax_amount >= 0),
+        discount_amount REAL CHECK (discount_amount IS NULL OR discount_amount >= 0),
+        payment_method TEXT,
+        line_items_json TEXT,
+        field_confidence_json TEXT,
+        warnings_json TEXT,
+        error_code TEXT,
+        error_message TEXT,
+        retry_count INTEGER NOT NULL DEFAULT 0 CHECK (retry_count >= 0),
+        idempotency_key TEXT,
+        sync_status TEXT NOT NULL DEFAULT 'local_only' CHECK (
+          sync_status IN ('local_only', 'pending_upload', 'synced', 'blocked')
+        ),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        processed_at TEXT,
+        confirmed_at TEXT,
+        UNIQUE (owner_id, attachment_id),
+        UNIQUE (owner_id, confirmed_transaction_id),
+        FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (attachment_id) REFERENCES attachments(id) ON DELETE CASCADE,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE SET NULL,
+        FOREIGN KEY (confirmed_transaction_id) REFERENCES transactions(id) ON DELETE SET NULL
+      );
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_receipt_ocr_owner_status
+      ON receipt_ocr_records(owner_id, ocr_status, created_at DESC);
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_receipt_ocr_owner_review
+      ON receipt_ocr_records(owner_id, review_status, created_at DESC);
+    ''');
+  }
 
   static Future<void> applyV16(DatabaseExecutor db) async {
     await db.execute('''

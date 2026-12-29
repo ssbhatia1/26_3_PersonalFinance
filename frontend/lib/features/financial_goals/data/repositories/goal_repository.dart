@@ -5,15 +5,22 @@ import '../../../../core/database/database_tables.dart';
 import '../models/financial_goal.dart';
 import '../../../transactions/data/models/transaction.dart';
 import '../../../transactions/data/repositories/transaction_repository.dart';
+import '../../../../core/sync/sync_outbox_repository.dart';
+import '../../../../core/utils/currency_amount.dart';
 
 class GoalRepository {
   final AppDatabase _dbManager;
   final TransactionRepository _txRepo;
+  final SyncOutboxRepository _syncOutbox;
   final _uuid = const Uuid();
 
-  GoalRepository([AppDatabase? dbManager, TransactionRepository? txRepo])
-      : _dbManager = dbManager ?? AppDatabase.instance,
-        _txRepo = txRepo ?? TransactionRepository(dbManager);
+  GoalRepository([
+    AppDatabase? dbManager,
+    TransactionRepository? txRepo,
+    SyncOutboxRepository? syncOutbox,
+  ]) : _dbManager = dbManager ?? AppDatabase.instance,
+       _txRepo = txRepo ?? TransactionRepository(dbManager),
+       _syncOutbox = syncOutbox ?? const SyncOutboxRepository();
 
   Future<List<FinancialGoal>> getAllGoals({String? userId}) async {
     final db = await _dbManager.database;
@@ -21,11 +28,13 @@ class GoalRepository {
     List<dynamic>? whereArgs;
 
     if (userId != null) {
-      whereClause = 'WHERE (a.user_id = ? OR a.user_id IS NULL OR g.linked_account_id IS NULL)';
+      whereClause =
+          'WHERE (a.user_id = ? OR a.user_id IS NULL OR g.linked_account_id IS NULL)';
       whereArgs = [userId];
     }
 
-    final query = '''
+    final query =
+        '''
       SELECT 
         g.*,
         a.name AS linked_account_name
@@ -39,23 +48,103 @@ class GoalRepository {
     return rows.map((r) => FinancialGoal.fromMap(r)).toList();
   }
 
-  Future<void> createGoal(FinancialGoal goal) async {
+  Future<void> createGoal(FinancialGoal goal, {String? ownerId}) async {
     final db = await _dbManager.database;
-    await db.insert(
-      DatabaseTables.financialGoals,
-      goal.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.transaction((txn) async {
+      await txn.insert(
+        DatabaseTables.financialGoals,
+        goal.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      if (ownerId != null) {
+        String currency = 'INR';
+        if (goal.linkedAccountId != null) {
+          final accounts = await txn.query(
+            DatabaseTables.accounts,
+            columns: ['currency'],
+            where: 'id = ?',
+            whereArgs: [goal.linkedAccountId],
+            limit: 1,
+          );
+          if (accounts.isNotEmpty) {
+            currency = accounts.single['currency'] as String? ?? currency;
+          }
+        }
+        await _syncOutbox.enqueueLinkedMutation(
+          transaction: txn,
+          localOwnerId: ownerId,
+          entityType: 'financial_goal',
+          entityId: goal.id,
+          operation: 'create',
+          payload: {
+            'name': goal.name,
+            'targetMinor': CurrencyAmount.toMinorUnits(
+              goal.targetAmount,
+              currency,
+            ),
+            'currentMinor': CurrencyAmount.toMinorUnits(
+              goal.currentAmount,
+              currency,
+            ),
+            'currencyCode': currency,
+            'targetDate': goal.targetDate.toIso8601String().substring(0, 10),
+            'linkedAccountId': goal.linkedAccountId,
+            'icon': goal.icon,
+            'completed': goal.isCompleted,
+          },
+        );
+      }
+    });
   }
 
-  Future<void> updateGoal(FinancialGoal goal) async {
+  Future<void> updateGoal(FinancialGoal goal, {String? ownerId}) async {
     final db = await _dbManager.database;
-    await db.update(
-      DatabaseTables.financialGoals,
-      goal.toMap(),
-      where: 'id = ?',
-      whereArgs: [goal.id],
-    );
+    await db.transaction((txn) async {
+      await txn.update(
+        DatabaseTables.financialGoals,
+        goal.toMap(),
+        where: 'id = ?',
+        whereArgs: [goal.id],
+      );
+      if (ownerId != null) {
+        String currency = 'INR';
+        if (goal.linkedAccountId != null) {
+          final accounts = await txn.query(
+            DatabaseTables.accounts,
+            columns: ['currency'],
+            where: 'id = ?',
+            whereArgs: [goal.linkedAccountId],
+            limit: 1,
+          );
+          if (accounts.isNotEmpty) {
+            currency = accounts.single['currency'] as String? ?? currency;
+          }
+        }
+        await _syncOutbox.enqueueLinkedMutation(
+          transaction: txn,
+          localOwnerId: ownerId,
+          entityType: 'financial_goal',
+          entityId: goal.id,
+          operation: 'update',
+          payload: {
+            'name': goal.name,
+            'targetMinor': CurrencyAmount.toMinorUnits(
+              goal.targetAmount,
+              currency,
+            ),
+            'currentMinor': CurrencyAmount.toMinorUnits(
+              goal.currentAmount,
+              currency,
+            ),
+            'currencyCode': currency,
+            'targetDate': goal.targetDate.toIso8601String().substring(0, 10),
+            'linkedAccountId': goal.linkedAccountId,
+            'icon': goal.icon,
+            'completed': goal.isCompleted,
+          },
+        );
+      }
+    });
   }
 
   Future<void> contributeToGoal(
@@ -154,10 +243,7 @@ class GoalRepository {
 
       await txn.update(
         DatabaseTables.financialGoals,
-        {
-          'current_amount': newCurrent,
-          'is_completed': isDone ? 1 : 0,
-        },
+        {'current_amount': newCurrent, 'is_completed': isDone ? 1 : 0},
         where: 'id = ?',
         whereArgs: [goalId],
       );
@@ -183,8 +269,10 @@ class GoalRepository {
       if (maps.isEmpty) return;
 
       final goal = FinancialGoal.fromMap(maps.first);
-      final newCurrent =
-          (goal.currentAmount - withdrawAmount).clamp(0.0, double.infinity);
+      final newCurrent = (goal.currentAmount - withdrawAmount).clamp(
+        0.0,
+        double.infinity,
+      );
       final isDone = newCurrent >= goal.targetAmount;
 
       if (receivingAccountId != null &&
@@ -259,22 +347,31 @@ class GoalRepository {
 
       await txn.update(
         DatabaseTables.financialGoals,
-        {
-          'current_amount': newCurrent,
-          'is_completed': isDone ? 1 : 0,
-        },
+        {'current_amount': newCurrent, 'is_completed': isDone ? 1 : 0},
         where: 'id = ?',
         whereArgs: [goalId],
       );
     });
   }
 
-  Future<void> deleteGoal(String id) async {
+  Future<void> deleteGoal(String id, {String? ownerId}) async {
     final db = await _dbManager.database;
-    await db.delete(
-      DatabaseTables.financialGoals,
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    await db.transaction((txn) async {
+      await txn.delete(
+        DatabaseTables.financialGoals,
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (ownerId != null) {
+        await _syncOutbox.enqueueLinkedMutation(
+          transaction: txn,
+          localOwnerId: ownerId,
+          entityType: 'financial_goal',
+          entityId: id,
+          operation: 'delete',
+          payload: {'id': id},
+        );
+      }
+    });
   }
 }

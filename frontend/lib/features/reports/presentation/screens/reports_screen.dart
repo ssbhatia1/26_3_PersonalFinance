@@ -2775,14 +2775,18 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen>
 
     IconData getAccountIcon(String typeStr) {
       final t = typeStr.toLowerCase();
-      if (t.contains('bank') || t.contains('savings') || t.contains('checking'))
+      if (t.contains('bank') || t.contains('savings') || t.contains('checking')) {
         return Icons.account_balance_rounded;
-      if (t.contains('card') || t.contains('credit'))
+      }
+      if (t.contains('card') || t.contains('credit')) {
         return Icons.credit_card_rounded;
-      if (t.contains('cash') || t.contains('wallet'))
+      }
+      if (t.contains('cash') || t.contains('wallet')) {
         return Icons.payments_rounded;
-      if (t.contains('invest') || t.contains('demat') || t.contains('mutual'))
+      }
+      if (t.contains('invest') || t.contains('demat') || t.contains('mutual')) {
         return Icons.trending_up_rounded;
+      }
       return Icons.account_balance_wallet_rounded;
     }
 

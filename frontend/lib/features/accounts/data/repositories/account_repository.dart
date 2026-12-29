@@ -476,9 +476,9 @@ class AccountRepository {
       'totalReferenceCount': totalReferences,
       'hasActiveReferences': totalReferences > 0,
       'referenceBreakdown': breakdown,
-      'currentBalance': account?.currentBalance ?? 0.0,
-      'currency': account?.currency ?? 'INR',
-      'accountName': account?.name ?? 'Account',
+      'currentBalance': account.currentBalance,
+      'currency': account.currency,
+      'accountName': account.name,
     };
   }
 

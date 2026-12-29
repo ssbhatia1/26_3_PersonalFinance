@@ -11,6 +11,7 @@ import com.personalfinance.features.budgets.repository.BudgetRepository;
 import com.personalfinance.features.budgets.repository.BudgetSpendRow;
 import com.personalfinance.features.budgets.service.BudgetService;
 import com.personalfinance.features.categories.repository.CategoryRepository;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -30,6 +31,7 @@ class BudgetServiceTest {
     @Mock private CategoryRepository categoryRepository;
     @Mock private AccountRepository accountRepository;
     @Mock private AuditLogService auditLogService;
+    @Mock private SyncChangeCaptureService changeCapture;
     @InjectMocks private BudgetService service;
 
     @Test

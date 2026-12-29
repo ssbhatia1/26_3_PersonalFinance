@@ -23,6 +23,7 @@ Registers a user and their first device, hashes the password using PBKDF2-HMAC-S
   "email": "person@example.test",
   "password": "minimum-12-characters",
   "fullName": "Example Person",
+  "username": "example_person",
   "device": {
     "deviceId": "stable-client-device-id",
     "platform": "android",
@@ -30,6 +31,8 @@ Registers a user and their first device, hashes the password using PBKDF2-HMAC-S
   }
 }
 ```
+
+`username` is optional for existing registration clients. When omitted, the backend assigns a unique generated username; supplied usernames are case-normalized and must match `[A-Za-z0-9_.-]{3,64}`.
 
 ### `POST /api/v1/auth/login`
 
@@ -61,11 +64,15 @@ The access token is an HS256 JWT with a 15-minute default lifetime. Configure `J
 
 ### `GET /api/v1/users/me`
 
-Returns the current user's ID, email, display name, and creation time.
+Returns the authenticated user's ID, email, username, display name, and creation time. Usernames may be absent for legacy users until updated.
 
 ### `PUT /api/v1/users/me`
 
-Updates the current user's display name. Request: `{"fullName":"Updated Name"}`.
+Partially updates the authenticated user's profile. Supported optional fields are `fullName`, `email`, and `username`; omitted fields are preserved and explicit null/non-string values are rejected. Email is normalized to lowercase. Duplicate normalized email or username values return `409`. Full-name-only requests remain supported.
+
+### `POST /api/v1/users/me/password`
+
+Requires `currentPassword`, `newPassword` (12–128 characters), and `confirmPassword`. The backend verifies the current password, hashes the new password with the configured encoder, then revokes all active refresh tokens for that user. Existing signed access tokens remain valid until their normal expiry (15 minutes by default).
 
 ## Devices
 
@@ -89,10 +96,30 @@ Validation failures do not create receipts. Receipt retention currently has no a
 
 Returns the caller's audit events newest-first. Page is zero-based and size is limited to 100. Event payload snapshots are not returned.
 
+## Attachments
+
+All attachment routes require authentication and scope metadata and content to the authenticated owner.
+
+### `POST /api/v1/attachments`
+
+Accepts `multipart/form-data` with a `file` part and exactly one parent parameter: `transactionId` or `accountId`. The parent must be owned by the caller. Uploads are limited to 10 MiB by default and accept PDF, PNG, JPEG, or UTF-8 plain text whose detected content matches its extension and declared media type. Returns `201` with metadata and SHA-256 checksum; binary content is kept in the configured private server filesystem storage directory.
+
+### `GET /api/v1/attachments`
+
+Lists the caller's non-deleted attachment metadata.
+
+### `GET /api/v1/attachments/{id}/content`
+
+Downloads content only when the attachment belongs to the caller. The response includes `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; content length and SHA-256 are checked against persisted metadata before serving.
+
+### `DELETE /api/v1/attachments/{id}`
+
+Deletes the caller's attachment metadata and stored content. Attachments are not yet included in Flutter remote synchronization or cloud backup, and server-side file encryption is not implemented.
+
 ## Error status codes
 
 `400` malformed request or request-parameter validation failure, `401` missing/invalid credentials, `404` resource not found within the caller's ownership scope, `409` duplicate/conflicting state, `422` a syntactically valid request that violates a domain or report-query rule, `429` authentication rate limit, `500` unexpected server failure. Internal exception details are logged server-side and are not returned.
 
 ## Not yet implemented
 
-Transfers, budgets, recurring transactions, loans/repayments, goals, investments, attachment upload/storage, and synchronization endpoints are outside this document's implemented route set. Their schemas exist in Flyway; each API needs verified service invariants, owner scoping, and PostgreSQL integration coverage before use.
+Transfers, budgets, recurring transactions, loans/repayments, goals, investments, and synchronization endpoints are outside this document's implemented route set. Their schemas exist in Flyway; each API needs verified service invariants, owner scoping, and PostgreSQL integration coverage before use.

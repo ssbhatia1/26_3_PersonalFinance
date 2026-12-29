@@ -38,6 +38,12 @@ verified against the latest source code before implementation.
 
 ## 4. Authentication Architecture
 
+The observations below describe areas that still need a broader security
+review. Profile-management work has added the authenticated backend profile
+routes and refresh-token revocation on password change; see
+[`architecture/PROFILE_MANAGEMENT.md`](architecture/PROFILE_MANAGEMENT.md) for
+the current implementation and verification status.
+
 ### 4.1 Local Authentication
 
 Existing local authentication must be reviewed before release.
@@ -52,7 +58,7 @@ Requirements:
 
 ### 4.2 Online Authentication
 
-The proposed backend should provide:
+The backend currently provides:
 
 - User registration.
 - Login and logout.
@@ -62,11 +68,26 @@ The proposed backend should provide:
 - Device registration.
 - Account recovery.
 
-The backend must validate every authenticated request independently.
+The backend validates authenticated requests independently. Profile and password
+routes use the authenticated principal as the owner; client-supplied owner IDs
+are not accepted for these operations.
+
+### 4.3 Linked and local-only password changes
+
+For a linked local profile, the backend verifies the current password and its
+successful response is authoritative. Flutter does not gate that request on a
+possibly stale local password hash. After backend success, the local hash is
+replaced so local sign-in remains usable offline. Backend rejection, session
+expiry, or network failure leaves the local hash unchanged; password requests
+are never placed in the profile retry queue. A profile with no backend mapping
+uses the existing local verification and local password-change path.
 
 ## 5. Password Security
 
-The inspected implementation uses repeated salted SHA-256 hashing.
+The local Flutter authentication repository uses a locally managed salted hash
+scheme and still requires a dedicated production security review. The backend
+password-change route uses the configured Spring `PasswordEncoder`; its
+configuration and migration implications must be verified in backend tests.
 
 This should be replaced for production authentication with a dedicated
 password hashing algorithm such as:

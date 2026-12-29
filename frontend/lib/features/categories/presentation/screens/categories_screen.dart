@@ -117,9 +117,9 @@ class _CategoriesManagementScreenState
     );
 
     if (shouldDelete == true) {
-      final success = await ref
-          .read(categoryManagementProvider.notifier)
-          .deleteCategory(category.id);
+      final notifier = ref.read(categoryManagementProvider.notifier);
+      final success = await notifier.deleteCategory(category.id);
+      final errorMsg = ref.read(categoryManagementProvider).error;
 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -127,7 +127,7 @@ class _CategoriesManagementScreenState
             content: Text(
               success
                   ? 'Category "${category.name}" deleted'
-                  : 'Failed to delete category',
+                  : (errorMsg ?? 'Failed to delete category'),
             ),
           ),
         );

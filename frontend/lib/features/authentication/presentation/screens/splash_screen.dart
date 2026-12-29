@@ -27,9 +27,7 @@ class SplashScreen extends ConsumerStatefulWidget {
 class _SplashScreenState extends ConsumerState<SplashScreen>
     with SingleTickerProviderStateMixin {
   late AnimationController _animController;
-  late Animation<double> _scaleAnimation;
   late Animation<double> _fadeAnimation;
-  late Animation<double> _pulseAnimation;
 
   String _loadingStatus = 'Initializing secure local ledger...';
   bool _minTimerDone = false;
@@ -44,13 +42,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     _animController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1600),
-    );
-
-    _scaleAnimation = Tween<double>(begin: 0.8, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _animController,
-        curve: const Interval(0.0, 0.6, curve: Curves.easeOutBack),
-      ),
     );
 
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(

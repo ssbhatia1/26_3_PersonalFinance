@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 
 import java.math.BigInteger;
 import java.security.MessageDigest;
@@ -46,11 +47,13 @@ public class LoanRepaymentService {
     private final TransactionService transactionService;
     private final AuditLogService auditLogService;
     private final ObjectMapper objectMapper;
+    private final SyncChangeCaptureService changeCapture;
 
     public LoanRepaymentService(LoanRepository loanRepository, LoanRepaymentRepository repaymentRepository,
                                 LoanRepaymentIdempotencyRepository idempotencyRepository,
                                 TransactionRepository transactionRepository, TransactionService transactionService,
-                                AuditLogService auditLogService, ObjectMapper objectMapper) {
+                                AuditLogService auditLogService, ObjectMapper objectMapper,
+                                SyncChangeCaptureService changeCapture) {
         this.loanRepository = loanRepository;
         this.repaymentRepository = repaymentRepository;
         this.idempotencyRepository = idempotencyRepository;
@@ -58,6 +61,7 @@ public class LoanRepaymentService {
         this.transactionService = transactionService;
         this.auditLogService = auditLogService;
         this.objectMapper = objectMapper;
+        this.changeCapture = changeCapture;
     }
 
     @Transactional
@@ -96,6 +100,7 @@ public class LoanRepaymentService {
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Could not store repayment idempotency response", ex);
         }
+        changeCapture.upsert(ownerId, "loan_repayment", saved.getId(), response);
         return response;
     }
 
@@ -163,8 +168,10 @@ public class LoanRepaymentService {
         loan.setOutstandingMinor(nextOutstanding);
         repaymentRepository.saveAndFlush(repayment);
         auditLogService.record(ownerId, null, "loan_repayment", repaymentId, "update");
-        return response(repayment, updatedTransaction.status() == TransactionStatus.REVERSED
+        LoanRepaymentResponse result = response(repayment, updatedTransaction.status() == TransactionStatus.REVERSED
                 ? RepaymentStatus.REVERSED : RepaymentStatus.COMPLETED);
+        changeCapture.upsert(ownerId, "loan_repayment", repaymentId, result);
+        return result;
     }
 
     @Transactional
@@ -185,7 +192,9 @@ public class LoanRepaymentService {
                 TransactionStatus.REVERSED, transaction.getNotes()));
         loan.setOutstandingMinor(nextOutstanding);
         auditLogService.record(ownerId, null, "loan_repayment", repaymentId, "reverse");
-        return response(repayment, RepaymentStatus.REVERSED);
+        LoanRepaymentResponse result = response(repayment, RepaymentStatus.REVERSED);
+        changeCapture.upsert(ownerId, "loan_repayment", repaymentId, result);
+        return result;
     }
 
     @Transactional(readOnly = true)

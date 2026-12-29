@@ -31,8 +31,8 @@ class BackendSyncSession {
   bool get isAccessTokenExpired {
     if (accessTokenExpiresAt == null) return false;
     return DateTime.now().toUtc().isAfter(
-          accessTokenExpiresAt!.subtract(const Duration(seconds: 30)),
-        );
+      accessTokenExpiresAt!.subtract(const Duration(seconds: 30)),
+    );
   }
 
   BackendSyncSession copyWith({
@@ -55,16 +55,16 @@ class BackendSyncSession {
   }
 
   Map<String, dynamic> toJson() => {
-        'localOwnerId': localOwnerId,
-        'remoteOwnerId': remoteOwnerId,
-        'remoteEmail': remoteEmail,
-        'remoteFullName': remoteFullName,
-        'deviceId': deviceId,
-        'baseUrl': baseUrl,
-        'accessToken': accessToken,
-        'refreshToken': refreshToken,
-        'accessTokenExpiresAt': accessTokenExpiresAt?.toUtc().toIso8601String(),
-      };
+    'localOwnerId': localOwnerId,
+    'remoteOwnerId': remoteOwnerId,
+    'remoteEmail': remoteEmail,
+    'remoteFullName': remoteFullName,
+    'deviceId': deviceId,
+    'baseUrl': baseUrl,
+    'accessToken': accessToken,
+    'refreshToken': refreshToken,
+    'accessTokenExpiresAt': accessTokenExpiresAt?.toUtc().toIso8601String(),
+  };
 
   factory BackendSyncSession.fromJson(Map<String, dynamic> json) {
     final expiresRaw = json['accessTokenExpiresAt'] as String?;
@@ -77,8 +77,9 @@ class BackendSyncSession {
       baseUrl: json['baseUrl'] as String,
       accessToken: json['accessToken'] as String,
       refreshToken: json['refreshToken'] as String,
-      accessTokenExpiresAt:
-          expiresRaw == null ? null : DateTime.tryParse(expiresRaw)?.toUtc(),
+      accessTokenExpiresAt: expiresRaw == null
+          ? null
+          : DateTime.tryParse(expiresRaw)?.toUtc(),
     );
   }
 }
@@ -97,8 +98,8 @@ class SecureBackendSessionStorage implements BackendSessionStorage {
   final FlutterSecureStorage _storage;
 
   const SecureBackendSessionStorage({
-    FlutterSecureStorage storage = const FlutterSecureStorage(),
-  }) : _storage = storage;
+    this._storage = const FlutterSecureStorage(),
+  });
 
   @override
   Future<BackendSyncSession?> readSession(String localOwnerId) async {

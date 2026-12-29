@@ -4,7 +4,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../authentication/presentation/providers/auth_provider.dart';
 import '../../../settings/presentation/providers/settings_provider.dart';
+import '../../../../shared/providers/database_provider.dart';
+import '../../data/repositories/cloud_backup_repository.dart';
 import '../../data/services/encrypted_backup_service.dart';
 
 class BackupRestoreScreen extends ConsumerStatefulWidget {
@@ -219,6 +222,39 @@ class _BackupRestoreScreenState extends ConsumerState<BackupRestoreScreen> {
             icon: const Icon(Icons.upload_file_outlined),
             label: const Text('Restore encrypted or legacy backup'),
           ),
+          const SizedBox(height: 20),
+          _CloudBackupStatusCard(
+            busy: _busy,
+            onQueueCloudBackup: () async {
+              final ownerId = ref.read(authProvider).user?.id;
+              if (ownerId == null) {
+                _message('Sign in to create an encrypted cloud backup snapshot.');
+                return;
+              }
+              final passphrase = await _askPassphrase(confirm: true);
+              if (passphrase == null || !mounted) return;
+              setState(() => _busy = true);
+              try {
+                final res = await ref
+                    .read(cloudBackupRepositoryProvider)
+                    .createAndUploadEncryptedBackup(
+                      ownerId: ownerId,
+                      passphrase: passphrase,
+                    );
+                if (mounted) {
+                  _message(
+                    res.record.uploadStatus == 'uploaded'
+                        ? 'Encrypted backup uploaded to cloud storage.'
+                        : 'Encrypted v2 envelope created locally (cloud upload ${res.record.uploadStatus}).',
+                  );
+                }
+              } catch (e) {
+                if (mounted) _message('Cloud backup failed: $e');
+              } finally {
+                if (mounted) setState(() => _busy = false);
+              }
+            },
+          ),
           if (_busy)
             const Padding(
               padding: EdgeInsets.only(top: 24),
@@ -228,4 +264,89 @@ class _BackupRestoreScreenState extends ConsumerState<BackupRestoreScreen> {
       ),
     ),
   );
+}
+
+class _CloudBackupStatusCard extends ConsumerWidget {
+  final bool busy;
+  final VoidCallback onQueueCloudBackup;
+
+  const _CloudBackupStatusCard({
+    required this.busy,
+    required this.onQueueCloudBackup,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final repo = ref.watch(cloudBackupRepositoryProvider);
+    final ownerId = ref.watch(authProvider.select((s) => s.user?.id));
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  repo.isCloudConfigured
+                      ? Icons.cloud_done_outlined
+                      : Icons.cloud_off_outlined,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    repo.isCloudConfigured
+                        ? 'Cloud Backup Provider: ${repo.cloudProviderName}'
+                        : 'Cloud Backup Upload: BLOCKED (no cloud storage configured)',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Uses AES-256-GCM envelope encryption (random 256-bit DEK wrapped by '
+              'PBKDF2-HMAC-SHA256 KEK). Plaintext data is never uploaded, and '
+              'forgotten passphrases cannot be recovered by the server.',
+              style: TextStyle(fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: busy || ownerId == null ? null : onQueueCloudBackup,
+              icon: const Icon(Icons.cloud_upload_outlined),
+              label: const Text('Create & Test Cloud Backup Envelope (v2)'),
+            ),
+            if (ownerId != null)
+              FutureBuilder<List<CloudBackupRecord>>(
+                future: repo.listRecords(ownerId),
+                builder: (context, snap) {
+                  final items = snap.data ?? const <CloudBackupRecord>[];
+                  if (items.isEmpty) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Recent Envelope Backups (${items.length}):',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        for (final r in items.take(3))
+                          Text(
+                            '• v${r.formatVersion} • ${r.byteSize} B • ${r.uploadStatus}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

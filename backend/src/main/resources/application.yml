@@ -25,9 +25,14 @@ spring:
 
 server:
   port: ${PORT:8080}
+  shutdown: graceful
+  forward-headers-strategy: framework
   error:
     include-message: never
     include-stacktrace: never
+
+spring.lifecycle:
+  timeout-per-shutdown-phase: 20s
 
 app:
   scheduler:
@@ -41,12 +46,48 @@ app:
     retry-limit: 1
   security:
     jwt-secret-base64: ${JWT_SECRET_BASE64:}
+    allowed-origin-patterns: ${CORS_ALLOWED_ORIGIN_PATTERNS:*}
     access-token-ttl: PT15M
     refresh-token-ttl: P30D
   attachments:
     storage-directory: ${ATTACHMENT_STORAGE_DIRECTORY:./data/attachments}
     max-size-bytes: ${ATTACHMENT_MAX_SIZE_BYTES:10485760}
+  support:
+    sla-scan-interval: ${SUPPORT_SLA_SCAN_INTERVAL:PT1M}
+    max-attachment-bytes: ${SUPPORT_MAX_ATTACHMENT_BYTES:5242880}
+  ocr:
+    provider: ${OCR_PROVIDER:unconfigured}
+    timeout-ms: ${OCR_TIMEOUT_MS:10000}
+    max-size-bytes: ${OCR_MAX_SIZE_BYTES:10485760}
+  backup:
+    cloud-provider: ${CLOUD_BACKUP_PROVIDER:unconfigured}
+    max-backup-bytes: ${CLOUD_BACKUP_MAX_BYTES:52428800}
+    quota-bytes-per-user: ${CLOUD_BACKUP_QUOTA_BYTES:268435456}
+    retention-days: ${CLOUD_BACKUP_RETENTION_DAYS:90}
+  ai:
+    provider: ${AI_PROVIDER:gemini}
+    model: ${GEMINI_MODEL:${AI_MODEL:gemini-flash-latest}}
+    api-key: ${GEMINI_API_KEY:${AI_API_KEY:}}
+    base-url: ${GEMINI_API_BASE_URL:https://generativelanguage.googleapis.com}
+    connect-timeout-ms: ${GEMINI_CONNECT_TIMEOUT_MS:5000}
+    timeout-ms: ${GEMINI_RESPONSE_TIMEOUT_MS:${AI_TIMEOUT_MS:15000}}
+    max-retries: ${GEMINI_MAX_RETRIES:1}
+    max-tokens: ${AI_MAX_TOKENS:1024}
+    rate-limit-per-minute: ${AI_RATE_LIMIT_PER_MINUTE:20}
 
 logging:
   pattern:
     level: "%5p [${spring.application.name:},%X{correlationId:-}]"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  health:
+    db:
+      enabled: true

@@ -27,6 +27,11 @@ class DatabaseTables {
   static const String automationRuleExecutions = 'automation_rule_executions';
   static const String localNotifications = 'local_notifications';
   static const String supportRequests = 'support_requests';
+  static const String receiptOcrRecords = 'receipt_ocr_records';
+  static const String aiConversations = 'ai_conversations';
+  static const String aiMessages = 'ai_messages';
+  static const String cloudBackupRecords = 'cloud_backup_records';
+  static const String exchangeRates = 'exchange_rates';
 
   static const List<String> createTableStatements = [
     '''

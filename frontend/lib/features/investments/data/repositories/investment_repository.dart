@@ -3,14 +3,24 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/database_tables.dart';
 import '../models/investment.dart';
+import '../../../../core/sync/sync_outbox_repository.dart';
+import '../../../../core/utils/currency_amount.dart';
 
 class InvestmentRepository {
   final AppDatabase _dbManager;
+  final SyncOutboxRepository _syncOutbox;
   final _uuid = const Uuid();
 
-  InvestmentRepository([AppDatabase? dbManager]) : _dbManager = dbManager ?? AppDatabase.instance;
+  InvestmentRepository([
+    AppDatabase? dbManager,
+    SyncOutboxRepository? syncOutbox,
+  ]) : _dbManager = dbManager ?? AppDatabase.instance,
+       _syncOutbox = syncOutbox ?? const SyncOutboxRepository();
 
-  Future<List<Investment>> getAllInvestments({bool includeDeleted = false, String? userId}) async {
+  Future<List<Investment>> getAllInvestments({
+    bool includeDeleted = false,
+    String? userId,
+  }) async {
     final db = await _dbManager.database;
     final whereClauses = <String>[];
     final whereArgs = <dynamic>[];
@@ -20,11 +30,15 @@ class InvestmentRepository {
     }
 
     // Never show investments linked to untokenized accounts
-    whereClauses.add("(i.account_id IS NULL OR i.account_id IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != ''))");
+    whereClauses.add(
+      "(i.account_id IS NULL OR i.account_id IN (SELECT id FROM accounts WHERE account_token IS NOT NULL AND account_token != ''))",
+    );
 
     if (userId != null) {
       if (userId == 'usr_demo_primary') {
-        whereClauses.add('(a.user_id = ? OR a.user_id IS NULL OR i.account_id IS NULL)');
+        whereClauses.add(
+          '(a.user_id = ? OR a.user_id IS NULL OR i.account_id IS NULL)',
+        );
         whereArgs.add(userId);
       } else {
         whereClauses.add('a.user_id = ?');
@@ -32,8 +46,11 @@ class InvestmentRepository {
       }
     }
 
-    final where = whereClauses.isNotEmpty ? 'WHERE ${whereClauses.join(' AND ')}' : '';
-    final query = '''
+    final where = whereClauses.isNotEmpty
+        ? 'WHERE ${whereClauses.join(' AND ')}'
+        : '';
+    final query =
+        '''
       SELECT 
         i.*,
         a.name AS account_name
@@ -42,13 +59,17 @@ class InvestmentRepository {
       $where
       ORDER BY i.created_at DESC
     ''';
-    final maps = await db.rawQuery(query, whereArgs.isNotEmpty ? whereArgs : null);
+    final maps = await db.rawQuery(
+      query,
+      whereArgs.isNotEmpty ? whereArgs : null,
+    );
     return maps.map((m) => Investment.fromMap(m)).toList();
   }
 
   Future<Investment?> getInvestmentById(String id) async {
     final db = await _dbManager.database;
-    final query = '''
+    final query =
+        '''
       SELECT 
         i.*,
         a.name AS account_name
@@ -64,7 +85,8 @@ class InvestmentRepository {
 
   Future<List<Investment>> getInvestmentsByAccount(String accountId) async {
     final db = await _dbManager.database;
-    final query = '''
+    final query =
+        '''
       SELECT 
         i.*,
         a.name AS account_name
@@ -77,36 +99,118 @@ class InvestmentRepository {
     return maps.map((m) => Investment.fromMap(m)).toList();
   }
 
-  Future<void> createInvestment(Investment investment) async {
+  Future<void> createInvestment(
+    Investment investment, {
+    String? ownerId,
+  }) async {
     final db = await _dbManager.database;
     final id = investment.id.isEmpty ? _uuid.v4() : investment.id;
     final item = investment.copyWith(id: id);
-    await db.insert(
-      DatabaseTables.investments,
-      item.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.transaction((txn) async {
+      await txn.insert(
+        DatabaseTables.investments,
+        item.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      if (ownerId != null) {
+        await _enqueueInvestmentMutation(txn, ownerId, item, 'create');
+      }
+    });
   }
 
-  Future<void> updateInvestment(Investment investment) async {
+  Future<void> updateInvestment(
+    Investment investment, {
+    String? ownerId,
+  }) async {
     final db = await _dbManager.database;
     final updated = investment.copyWith(updatedAt: DateTime.now());
-    await db.update(
-      DatabaseTables.investments,
-      updated.toMap(),
-      where: 'id = ?',
-      whereArgs: [investment.id],
+    await db.transaction((txn) async {
+      await txn.update(
+        DatabaseTables.investments,
+        updated.toMap(),
+        where: 'id = ?',
+        whereArgs: [investment.id],
+      );
+      if (ownerId != null) {
+        await _enqueueInvestmentMutation(txn, ownerId, updated, 'update');
+      }
+    });
+  }
+
+  Future<void> _enqueueInvestmentMutation(
+    DatabaseExecutor txn,
+    String ownerId,
+    Investment investment,
+    String operation,
+  ) async {
+    String currency = 'INR';
+    if (investment.accountId != null) {
+      final accounts = await txn.query(
+        DatabaseTables.accounts,
+        columns: ['currency'],
+        where: 'id = ?',
+        whereArgs: [investment.accountId],
+        limit: 1,
+      );
+      if (accounts.isNotEmpty) {
+        currency = accounts.single['currency'] as String? ?? currency;
+      }
+    }
+    await _syncOutbox.enqueueLinkedMutation(
+      transaction: txn,
+      localOwnerId: ownerId,
+      entityType: 'investment',
+      entityId: investment.id,
+      operation: operation,
+      payload: {
+        'name': investment.name,
+        'type': investment.type.code,
+        'accountId': investment.accountId,
+        'investedMinor': CurrencyAmount.toMinorUnits(
+          investment.investedAmount,
+          currency,
+        ),
+        'currentValueMinor': CurrencyAmount.toMinorUnits(
+          investment.currentValue,
+          currency,
+        ),
+        'maturityAmountMinor': investment.maturityAmount == null
+            ? null
+            : CurrencyAmount.toMinorUnits(investment.maturityAmount!, currency),
+        'currencyCode': currency,
+        'expectedReturnRate': investment.expectedReturnRate,
+        'startDate': investment.startDate.toIso8601String().substring(0, 10),
+        'maturityDate': investment.maturityDate?.toIso8601String().substring(
+          0,
+          10,
+        ),
+        'frequency': investment.frequency,
+        'notes': investment.notes,
+        'status': investment.status,
+      },
     );
   }
 
-  Future<void> deleteInvestment(String id) async {
+  Future<void> deleteInvestment(String id, {String? ownerId}) async {
     final db = await _dbManager.database;
-    await db.update(
-      DatabaseTables.investments,
-      {'is_deleted': 1, 'updated_at': DateTime.now().toIso8601String()},
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    await db.transaction((txn) async {
+      await txn.update(
+        DatabaseTables.investments,
+        {'is_deleted': 1, 'updated_at': DateTime.now().toIso8601String()},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (ownerId != null) {
+        await _syncOutbox.enqueueLinkedMutation(
+          transaction: txn,
+          localOwnerId: ownerId,
+          entityType: 'investment',
+          entityId: id,
+          operation: 'delete',
+          payload: {'id': id},
+        );
+      }
+    });
   }
 
   Future<Map<String, dynamic>> getInvestmentSummary() async {
@@ -124,7 +228,9 @@ class InvestmentRepository {
     }
 
     final totalProfitLoss = totalCurrentValue - totalInvested;
-    final totalProfitLossPercent = totalInvested > 0 ? (totalProfitLoss / totalInvested) * 100 : 0.0;
+    final totalProfitLossPercent = totalInvested > 0
+        ? (totalProfitLoss / totalInvested) * 100
+        : 0.0;
 
     return {
       'totalInvested': totalInvested,

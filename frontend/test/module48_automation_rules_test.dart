@@ -53,6 +53,8 @@ void main() {
       'type': 'expense',
       'amount': 900,
       'date': '2026-04-10T10:00:00.000Z',
+      'created_at': now,
+      'updated_at': now,
       'description': 'Zomato Order',
       'status': 'completed',
       'is_deleted': 0,
@@ -69,13 +71,13 @@ void main() {
     });
     await db.insert(DatabaseTables.recurringTransactions, {
       'id': 'rec1',
-      'name': 'Internet Bill',
+      'title': 'Internet Bill',
       'type': 'expense',
       'amount': 799,
-      'account_id': 'a1',
+      'source_account_id': 'a1',
       'frequency': 'monthly',
-      'next_due_date': '2026-04-12T00:00:00.000Z',
-      'auto_record': 0,
+      'start_date': '2026-04-01T00:00:00.000Z',
+      'next_execution_date': '2026-04-12T00:00:00.000Z',
       'is_active': 1,
     });
     return appDb;

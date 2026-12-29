@@ -18,6 +18,12 @@ import '../../features/tax_planning/data/repositories/tax_planning_repository.da
 import '../../features/household/data/repositories/household_repository.dart';
 import '../../features/automation_rules/data/repositories/automation_rule_repository.dart';
 import '../../features/support_services/data/repositories/support_repository.dart';
+import '../../features/support_services/data/repositories/remote_helpdesk_repository.dart';
+import '../../features/receipt_ocr/data/repositories/receipt_ocr_repository.dart';
+import '../../features/ai_assistant/data/repositories/ai_assistant_repository.dart';
+import '../../features/backup_restore/data/repositories/cloud_backup_repository.dart';
+import '../../features/multi_currency/data/repositories/multi_currency_repository.dart';
+import '../../features/commitments/data/repositories/commitment_analyzer_repository.dart';
 
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
   return AppDatabase.instance;
@@ -119,3 +125,48 @@ final supportRepositoryProvider = Provider<SupportRepository>((ref) {
   final db = ref.watch(appDatabaseProvider);
   return SupportRepository(db);
 });
+
+final remoteHelpdeskRepositoryProvider = Provider<RemoteHelpdeskRepository>((
+  ref,
+) {
+  return RemoteHelpdeskRepository(
+    database: ref.watch(appDatabaseProvider),
+    sessionStorage: ref.watch(backendSessionStorageProvider),
+  );
+});
+
+final receiptOcrRepositoryProvider = Provider<ReceiptOcrRepository>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  final attachments = ref.watch(attachmentRepositoryProvider);
+  final transactions = ref.watch(transactionRepositoryProvider);
+  return ReceiptOcrRepository(
+    dbManager: db,
+    attachmentRepository: attachments,
+    transactionRepository: transactions,
+  );
+});
+
+final aiAssistantRepositoryProvider = Provider<AiAssistantRepository>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  final sessionStorage = ref.watch(backendSessionStorageProvider);
+  return AiAssistantRepository(dbManager: db, sessionStorage: sessionStorage);
+});
+
+final cloudBackupRepositoryProvider = Provider<CloudBackupRepository>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  final settings = ref.watch(settingsRepositoryProvider);
+  return CloudBackupRepository(dbManager: db, settingsRepository: settings);
+});
+
+final multiCurrencyRepositoryProvider = Provider<MultiCurrencyRepository>((
+  ref,
+) {
+  final db = ref.watch(appDatabaseProvider);
+  return MultiCurrencyRepository(dbManager: db);
+});
+
+final commitmentAnalyzerRepositoryProvider =
+    Provider<CommitmentAnalyzerRepository>((ref) {
+      final db = ref.watch(appDatabaseProvider);
+      return CommitmentAnalyzerRepository(dbManager: db);
+    });

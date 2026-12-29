@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/database/database_tables.dart';
 import '../../../../core/sync/sync_outbox_repository.dart';
+import '../../../../core/utils/currency_amount.dart';
 import '../../../financial_goals/data/models/financial_goal.dart';
 import '../models/transaction.dart';
 
@@ -35,11 +36,17 @@ class TransactionRepository {
     TransactionModel tx,
   ) async {
     _validateTransaction(tx);
-    await _validateAccountsActive(txn, tx);
+    final currencyCode = await _validateAccountsActive(txn, tx);
+    await _validateCategoryExists(txn, tx.categoryId, tx.type);
+    _validateCurrencyPrecision(tx, currencyCode);
     await _applyBalanceDelta(txn, tx, isReversal: false);
+    final txMap = {
+      ...tx.toMap(),
+      'amount_minor': CurrencyAmount.toMinorUnits(tx.amount, currencyCode),
+    };
     await txn.insert(
       DatabaseTables.transactions,
-      tx.toMap(),
+      txMap,
       conflictAlgorithm: ConflictAlgorithm.fail,
     );
     await txn.insert(DatabaseTables.auditLogs, {
@@ -71,10 +78,10 @@ class TransactionRepository {
   ) async {
     _validateTransaction(updatedTx);
 
-    // 1. Fetch existing transaction
+    // 1. Fetch existing active transaction
     final existingMaps = await txn.query(
       DatabaseTables.transactions,
-      where: 'id = ?',
+      where: 'id = ? AND is_deleted = 0',
       whereArgs: [updatedTx.id],
       limit: 1,
     );
@@ -84,7 +91,9 @@ class TransactionRepository {
     }
 
     final oldTx = TransactionModel.fromMap(existingMaps.first);
-    await _validateAccountsActive(txn, updatedTx);
+    final currencyCode = await _validateAccountsActive(txn, updatedTx);
+    await _validateCategoryExists(txn, updatedTx.categoryId, updatedTx.type);
+    _validateCurrencyPrecision(updatedTx, currencyCode);
 
     // 2. Reverse previous balance effects
     await _applyBalanceDelta(txn, oldTx, isReversal: true);
@@ -95,30 +104,29 @@ class TransactionRepository {
     // 4. Update transaction row
     await txn.update(
       DatabaseTables.transactions,
-      updatedTx.toMap(),
+      {
+        ...updatedTx.toMap(),
+        'amount_minor': CurrencyAmount.toMinorUnits(
+          updatedTx.amount,
+          currencyCode,
+        ),
+      },
       where: 'id = ?',
       whereArgs: [updatedTx.id],
     );
 
     // 5. Record Audit Log
-    await txn.insert(
-      DatabaseTables.auditLogs,
-      {
-        'id': _uuid.v4(),
-        'entity_type': 'TRANSACTION',
-        'entity_id': updatedTx.id,
-        'action': 'UPDATE',
-        'previous_value_json': jsonEncode(oldTx.toMap()),
-        'new_value_json': jsonEncode(updatedTx.toMap()),
-        'timestamp': DateTime.now().toIso8601String(),
-      },
-    );
+    await txn.insert(DatabaseTables.auditLogs, {
+      'id': _uuid.v4(),
+      'entity_type': 'TRANSACTION',
+      'entity_id': updatedTx.id,
+      'action': 'UPDATE',
+      'previous_value_json': jsonEncode(oldTx.toMap()),
+      'new_value_json': jsonEncode(updatedTx.toMap()),
+      'timestamp': DateTime.now().toIso8601String(),
+    });
 
-    await _enqueueTransactionMutation(
-      txn,
-      updatedTx,
-      operation: 'update',
-    );
+    await _enqueueTransactionMutation(txn, updatedTx, operation: 'update');
   }
 
   /// Soft-delete a transaction and reverse its balance effect atomically
@@ -156,24 +164,17 @@ class TransactionRepository {
     );
 
     // 3. Audit log
-    await txn.insert(
-      DatabaseTables.auditLogs,
-      {
-        'id': _uuid.v4(),
-        'entity_type': 'TRANSACTION',
-        'entity_id': transactionId,
-        'action': 'DELETE',
-        'previous_value_json': jsonEncode(tx.toMap()),
-        'new_value_json': null,
-        'timestamp': DateTime.now().toIso8601String(),
-      },
-    );
+    await txn.insert(DatabaseTables.auditLogs, {
+      'id': _uuid.v4(),
+      'entity_type': 'TRANSACTION',
+      'entity_id': transactionId,
+      'action': 'DELETE',
+      'previous_value_json': jsonEncode(tx.toMap()),
+      'new_value_json': null,
+      'timestamp': DateTime.now().toIso8601String(),
+    });
 
-    await _enqueueTransactionMutation(
-      txn,
-      tx,
-      operation: 'delete',
-    );
+    await _enqueueTransactionMutation(txn, tx, operation: 'delete');
   }
 
   Future<void> _enqueueTransactionMutation(
@@ -215,8 +216,15 @@ class TransactionRepository {
             'sourceAccountId': tx.sourceAccountId,
             'destinationAccountId': tx.destinationAccountId,
             'categoryId': tx.categoryId,
-            'amountDecimal': tx.amount.toStringAsFixed(2),
-            'amountMinor': _toMinorUnits(tx.amount, sourceAccounts.single['currency'] as String),
+            'amountDecimal': tx.amount.toStringAsFixed(
+              CurrencyAmount.decimalDigits(
+                sourceAccounts.single['currency'] as String,
+              ),
+            ),
+            'amountMinor': CurrencyAmount.toMinorUnits(
+              tx.amount,
+              sourceAccounts.single['currency'] as String,
+            ),
             'currencyCode': sourceAccounts.single['currency'] as String,
             'localDate': SyncOutboxRepository.localDate(tx.date),
             'timezoneId': 'UTC',
@@ -238,49 +246,76 @@ class TransactionRepository {
     );
   }
 
-  int _toMinorUnits(double amount, String currency) {
-    const zeroDigits = {'JPY', 'KRW', 'VND'};
-    const threeDigits = {'BHD', 'JOD', 'KWD', 'OMR', 'TND'};
-    final digits = zeroDigits.contains(currency) ? 0 : threeDigits.contains(currency) ? 3 : 2;
-    final factor = digits == 0 ? 1 : digits == 3 ? 1000 : 100;
-    return (amount * factor).round();
-  }
-
   /// Helper to adjust account balances mathematically
-  Future<void> _applyBalanceDelta(DatabaseExecutor txn, TransactionModel tx, {required bool isReversal}) async {
+  Future<void> _applyBalanceDelta(
+    DatabaseExecutor txn,
+    TransactionModel tx, {
+    required bool isReversal,
+  }) async {
     if (tx.status.toLowerCase() != 'completed') return;
-    final sign = isReversal ? -1.0 : 1.0;
-    final amount = tx.amount;
+    final sourceRows = await txn.query(
+      DatabaseTables.accounts,
+      columns: ['currency'],
+      where: 'id = ?',
+      whereArgs: [tx.sourceAccountId],
+      limit: 1,
+    );
+    if (sourceRows.isEmpty) {
+      throw StateError(
+        'Referenced source account ${tx.sourceAccountId} does not exist.',
+      );
+    }
+    final sourceCurrency = sourceRows.single['currency'] as String;
+    final baseMinor = CurrencyAmount.toMinorUnits(tx.amount, sourceCurrency);
+    final sourceMinor = isReversal ? -baseMinor : baseMinor;
 
     if (tx.isIncome || tx.isRefund || tx.isAdjustment) {
-      // Income, refund, and positive adjustment increase source account balance
-      final delta = amount * sign;
-      await txn.rawUpdate(
-        'UPDATE ${DatabaseTables.accounts} SET current_balance = current_balance + ? WHERE id = ?',
-        [delta, tx.sourceAccountId],
+      await CurrencyAmount.applySqliteBalanceDelta(
+        txn,
+        accountId: tx.sourceAccountId,
+        currencyCode: sourceCurrency,
+        deltaMinor: sourceMinor,
       );
     } else if (tx.isExpense || tx.isReversal) {
-      // Expense and downward reversal decrease source account balance
-      final delta = -amount * sign;
-      await txn.rawUpdate(
-        'UPDATE ${DatabaseTables.accounts} SET current_balance = current_balance + ? WHERE id = ?',
-        [delta, tx.sourceAccountId],
+      await CurrencyAmount.applySqliteBalanceDelta(
+        txn,
+        accountId: tx.sourceAccountId,
+        currencyCode: sourceCurrency,
+        deltaMinor: -sourceMinor,
       );
     } else if (tx.isTransfer) {
       if (tx.destinationAccountId == null) {
         throw ArgumentError('Transfer destination account cannot be null');
       }
-      // Transfer decreases source account, increases destination account
-      final sourceDelta = -amount * sign;
-      final destDelta = amount * sign;
-
-      await txn.rawUpdate(
-        'UPDATE ${DatabaseTables.accounts} SET current_balance = current_balance + ? WHERE id = ?',
-        [sourceDelta, tx.sourceAccountId],
+      final destinationRows = await txn.query(
+        DatabaseTables.accounts,
+        columns: ['currency'],
+        where: 'id = ?',
+        whereArgs: [tx.destinationAccountId],
+        limit: 1,
       );
-      await txn.rawUpdate(
-        'UPDATE ${DatabaseTables.accounts} SET current_balance = current_balance + ? WHERE id = ?',
-        [destDelta, tx.destinationAccountId],
+      if (destinationRows.isEmpty) {
+        throw StateError(
+          'Referenced destination account ${tx.destinationAccountId} does not exist.',
+        );
+      }
+      final destinationCurrency = destinationRows.single['currency'] as String;
+      if (destinationCurrency != sourceCurrency) {
+        throw StateError(
+          'Transfers between accounts with different currencies are not supported.',
+        );
+      }
+      await CurrencyAmount.applySqliteBalanceDelta(
+        txn,
+        accountId: tx.sourceAccountId,
+        currencyCode: sourceCurrency,
+        deltaMinor: -sourceMinor,
+      );
+      await CurrencyAmount.applySqliteBalanceDelta(
+        txn,
+        accountId: tx.destinationAccountId!,
+        currencyCode: destinationCurrency,
+        deltaMinor: sourceMinor,
       );
     }
 
@@ -310,7 +345,8 @@ class TransactionRepository {
     );
     if (accMaps.isEmpty) return;
 
-    final balance = (accMaps.first['current_balance'] as num?)?.toDouble() ?? 0.0;
+    final balance =
+        (accMaps.first['current_balance'] as num?)?.toDouble() ?? 0.0;
     final newCurrent = balance < 0 ? 0.0 : balance;
 
     for (final map in goalMaps) {
@@ -318,17 +354,39 @@ class TransactionRepository {
       final isDone = newCurrent >= goal.targetAmount;
       await txn.update(
         DatabaseTables.financialGoals,
-        {
-          'current_amount': newCurrent,
-          'is_completed': isDone ? 1 : 0,
-        },
+        {'current_amount': newCurrent, 'is_completed': isDone ? 1 : 0},
         where: 'id = ?',
         whereArgs: [goal.id],
       );
     }
   }
 
+  static const Set<String> allowedTypes = {
+    'income',
+    'expense',
+    'transfer',
+    'refund',
+    'reversal',
+    'adjustment',
+  };
+
+  static const Set<String> allowedStatuses = {
+    'completed',
+    'pending',
+    'failed',
+    'cancelled',
+    'reversed',
+  };
+
   void _validateTransaction(TransactionModel tx) {
+    final normalizedType = tx.type.trim().toLowerCase();
+    if (!allowedTypes.contains(normalizedType)) {
+      throw ArgumentError('Unsupported transaction type: ${tx.type}');
+    }
+    final normalizedStatus = tx.status.trim().toLowerCase();
+    if (!allowedStatuses.contains(normalizedStatus)) {
+      throw ArgumentError('Unsupported transaction status: ${tx.status}');
+    }
     if (tx.amount <= 0 || !tx.amount.isFinite) {
       throw ArgumentError('Transaction amount must be greater than zero.');
     }
@@ -337,24 +395,76 @@ class TransactionRepository {
         throw ArgumentError('Destination account is required for transfers.');
       }
       if (tx.sourceAccountId == tx.destinationAccountId) {
-        throw ArgumentError('Source and destination accounts cannot be the same.');
+        throw ArgumentError(
+          'Source and destination accounts cannot be the same.',
+        );
       }
+    } else if (tx.destinationAccountId != null &&
+        tx.destinationAccountId!.isNotEmpty) {
+      throw ArgumentError('Only transfers may have a destination account.');
     }
   }
 
-  Future<void> _validateAccountsActive(
+  Future<void> _validateCategoryExists(
+    DatabaseExecutor txn,
+    String? categoryId,
+    String transactionType,
+  ) async {
+    if (categoryId == null || categoryId.trim().isEmpty) return;
+    final rows = await txn.query(
+      DatabaseTables.categories,
+      columns: ['id', 'type'],
+      where: 'id = ?',
+      whereArgs: [categoryId.trim()],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      throw StateError('Referenced category "$categoryId" does not exist.');
+    }
+    final categoryType = (rows.first['type'] as String?)?.trim().toLowerCase();
+    final normalizedTxType = transactionType.trim().toLowerCase();
+    if (normalizedTxType == 'income' &&
+        categoryType != null &&
+        categoryType != 'income' &&
+        categoryType != 'both') {
+      throw ArgumentError(
+        'Income transactions must use an income category (got "$categoryType").',
+      );
+    }
+    if (normalizedTxType == 'expense' &&
+        categoryType != null &&
+        categoryType != 'expense' &&
+        categoryType != 'both') {
+      throw ArgumentError(
+        'Expense transactions must use an expense category (got "$categoryType").',
+      );
+    }
+  }
+
+  void _validateCurrencyPrecision(TransactionModel tx, String currencyCode) {
+    if (!CurrencyAmount.isRepresentableMajorUnits(tx.amount, currencyCode)) {
+      final digits = CurrencyAmount.decimalDigits(currencyCode);
+      throw ArgumentError(
+        'Transaction amount must use no more than $digits decimal places for $currencyCode.',
+      );
+    }
+  }
+
+  Future<String> _validateAccountsActive(
     DatabaseExecutor txn,
     TransactionModel tx,
   ) async {
     final accountIds = [
       tx.sourceAccountId,
-      if (tx.destinationAccountId != null && tx.destinationAccountId!.isNotEmpty)
+      if (tx.destinationAccountId != null &&
+          tx.destinationAccountId!.isNotEmpty)
         tx.destinationAccountId!,
     ];
+    final accountRows = <Map<String, Object?>>[];
     for (final accountId in accountIds) {
       final rows = await txn.query(
         DatabaseTables.accounts,
-        columns: ['id', 'status', 'is_deleted'],
+        columns: ['id', 'status', 'is_deleted', 'user_id', 'currency'],
         where: 'id = ?',
         whereArgs: [accountId],
         limit: 1,
@@ -362,13 +472,34 @@ class TransactionRepository {
       if (rows.isEmpty || (rows.single['is_deleted'] as num?)?.toInt() == 1) {
         throw StateError('Referenced account $accountId does not exist.');
       }
-      final status = ((rows.single['status'] as String?) ?? 'active').toLowerCase();
+      final status = ((rows.single['status'] as String?) ?? 'active')
+          .toLowerCase();
       if (status != 'active') {
         throw StateError(
           'Transactions can only use active accounts (account status is $status).',
         );
       }
+      accountRows.add(rows.single);
     }
+    if (accountRows.length > 1) {
+      final owners = accountRows
+          .map((row) => row['user_id'] as String?)
+          .toSet();
+      final currencies = accountRows
+          .map((row) => (row['currency'] as String).toUpperCase())
+          .toSet();
+      if (owners.length != 1) {
+        throw StateError(
+          'A transaction cannot span accounts owned by different users.',
+        );
+      }
+      if (currencies.length != 1) {
+        throw StateError(
+          'Transactions cannot span accounts with different currencies.',
+        );
+      }
+    }
+    return (accountRows.first['currency'] as String).toUpperCase();
   }
 
   /// Query transactions with joins to account names and category metadata
@@ -381,7 +512,8 @@ class TransactionRepository {
     DateTime? startDate,
     DateTime? endDate,
     String? searchQuery,
-    String sortBy = 'date_desc', // 'date_desc', 'date_asc', 'amount_desc', 'amount_asc'
+    String sortBy =
+        'date_desc', // 'date_desc', 'date_asc', 'amount_desc', 'amount_asc'
     int? limit,
     int? offset,
   }) async {
@@ -394,7 +526,9 @@ class TransactionRepository {
     final whereArgs = <dynamic>[];
 
     if (accountId != null && accountId.isNotEmpty) {
-      whereClauses.add('(t.source_account_id = ? OR t.destination_account_id = ?)');
+      whereClauses.add(
+        '(t.source_account_id = ? OR t.destination_account_id = ?)',
+      );
       whereArgs.addAll([accountId, accountId]);
     }
     if (userId != null) {
@@ -427,7 +561,9 @@ class TransactionRepository {
       whereArgs.add(endDate.toIso8601String());
     }
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
-      whereClauses.add('(t.description LIKE ? OR t.payee_payer LIKE ? OR t.reference_number LIKE ?)');
+      whereClauses.add(
+        '(t.description LIKE ? OR t.payee_payer LIKE ? OR t.reference_number LIKE ?)',
+      );
       final term = '%${searchQuery.trim()}%';
       whereArgs.addAll([term, term, term]);
     }
@@ -449,7 +585,8 @@ class TransactionRepository {
         break;
     }
 
-    final query = '''
+    final query =
+        '''
       SELECT 
         t.*,
         sa.name AS source_account_name,
@@ -475,7 +612,8 @@ class TransactionRepository {
   /// Get single transaction by ID with joined metadata and attachment count
   Future<TransactionModel?> getTransactionById(String transactionId) async {
     final db = await _dbManager.database;
-    final query = '''
+    final query =
+        '''
       SELECT 
         t.*,
         sa.name AS source_account_name,
@@ -522,7 +660,8 @@ class TransactionRepository {
       [accountId, startDate.toIso8601String(), endDate.toIso8601String()],
     );
 
-    final totalSpending = (totalResult.first['total_spending'] as num?)?.toDouble() ?? 0.0;
+    final totalSpending =
+        (totalResult.first['total_spending'] as num?)?.toDouble() ?? 0.0;
     final txCount = (totalResult.first['tx_count'] as num?)?.toInt() ?? 0;
 
     // 2. Spending breakdown by category
@@ -581,7 +720,9 @@ class TransactionRepository {
 
     if (periodType == 'daily') {
       // 7 days of the reference week (Monday through Sunday)
-      final monday = referenceDate.subtract(Duration(days: referenceDate.weekday - 1));
+      final monday = referenceDate.subtract(
+        Duration(days: referenceDate.weekday - 1),
+      );
       final start = DateTime(monday.year, monday.month, monday.day);
       final end = start.add(const Duration(days: 7));
 
@@ -601,13 +742,17 @@ class TransactionRepository {
         [accountId, start.toIso8601String(), end.toIso8601String()],
       );
 
-      final mapByDay = {for (var r in rows) r['day_str'] as String: (r['day_total'] as num).toDouble()};
+      final mapByDay = {
+        for (var r in rows)
+          r['day_str'] as String: (r['day_total'] as num).toDouble(),
+      };
       final dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
       final result = <Map<String, dynamic>>[];
 
       for (int i = 0; i < 7; i++) {
         final d = start.add(Duration(days: i));
-        final key = "${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}";
+        final key =
+            "${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}";
         result.add({
           'label': dayNames[i],
           'fullDate': key,
@@ -618,14 +763,23 @@ class TransactionRepository {
     } else if (periodType == 'weekly') {
       // Weeks in reference month
       final firstDay = DateTime(referenceDate.year, referenceDate.month, 1);
-      final lastDay = DateTime(referenceDate.year, referenceDate.month + 1, 0, 23, 59, 59);
+      final lastDay = DateTime(
+        referenceDate.year,
+        referenceDate.month + 1,
+        0,
+        23,
+        59,
+        59,
+      );
 
       final result = <Map<String, dynamic>>[];
       var curStart = firstDay;
       int weekIdx = 1;
 
       while (curStart.isBefore(lastDay)) {
-        var curEnd = curStart.add(const Duration(days: 6, hours: 23, minutes: 59, seconds: 59));
+        var curEnd = curStart.add(
+          const Duration(days: 6, hours: 23, minutes: 59, seconds: 59),
+        );
         if (curEnd.isAfter(lastDay)) curEnd = lastDay;
 
         final rows = await db.rawQuery(
@@ -674,8 +828,24 @@ class TransactionRepository {
         [accountId, start.toIso8601String(), end.toIso8601String()],
       );
 
-      final mapByMonth = {for (var r in rows) int.parse(r['m_str'] as String): (r['total'] as num).toDouble()};
-      final monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      final mapByMonth = {
+        for (var r in rows)
+          int.parse(r['m_str'] as String): (r['total'] as num).toDouble(),
+      };
+      final monthNames = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ];
       final result = <Map<String, dynamic>>[];
 
       for (int m = 1; m <= 12; m++) {
@@ -709,11 +879,7 @@ class TransactionRepository {
         );
 
         final total = (rows.first['total'] as num?)?.toDouble() ?? 0.0;
-        result.add({
-          'label': '$y',
-          'year': y,
-          'amount': total,
-        });
+        result.add({'label': '$y', 'year': y, 'amount': total});
       }
       return result;
     }
@@ -788,7 +954,10 @@ class TransactionRepository {
     }
 
     String whereUser = '';
-    final args = <dynamic>[startDate.toIso8601String(), endDate.toIso8601String()];
+    final args = <dynamic>[
+      startDate.toIso8601String(),
+      endDate.toIso8601String(),
+    ];
     if (userId != null) {
       if (userId == 'usr_demo_primary') {
         whereUser = 'AND (sa.user_id = ? OR sa.user_id IS NULL)';
@@ -800,8 +969,7 @@ class TransactionRepository {
     }
     final currencyFilter = currencyCode == null ? '' : 'AND sa.currency = ?';
     if (currencyCode != null) args.add(currencyCode);
-    final result = await db.rawQuery(
-      '''
+    final result = await db.rawQuery('''
       SELECT 
         SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE 0 END) AS total_income,
         SUM(CASE WHEN t.type = 'expense' THEN t.amount ELSE 0 END) AS total_expense,
@@ -813,9 +981,7 @@ class TransactionRepository {
         AND t.date <= ?
         $whereUser
         $currencyFilter
-      ''',
-      args,
-    );
+      ''', args);
 
     final row = result.first;
     final totalIncome = (row['total_income'] as num?)?.toDouble() ?? 0.0;
@@ -858,9 +1024,11 @@ class TransactionRepository {
       args.add(type);
     }
     if (userId != null) {
-      clauses.add(userId == 'usr_demo_primary'
-          ? '(sa.user_id = ? OR sa.user_id IS NULL)'
-          : 'sa.user_id = ?');
+      clauses.add(
+        userId == 'usr_demo_primary'
+            ? '(sa.user_id = ? OR sa.user_id IS NULL)'
+            : 'sa.user_id = ?',
+      );
       args.add(userId);
     }
     if (currencyCode != null && currencyCode.isNotEmpty) {
@@ -915,8 +1083,7 @@ class TransactionRepository {
       }
     }
 
-    final rows = await db.rawQuery(
-      '''
+    final rows = await db.rawQuery('''
       SELECT 
         COALESCE(c.id, 'uncategorized') AS category_id,
         COALESCE(c.name, 'Uncategorized') AS category_name,
@@ -934,17 +1101,19 @@ class TransactionRepository {
         $whereAccount
       GROUP BY category_id, category_name, category_icon, category_color
       ORDER BY total_amount DESC
-      ''',
-      args,
-    );
+      ''', args);
 
-    return rows.map((r) => {
-      'categoryId': r['category_id'] as String,
-      'categoryName': r['category_name'] as String,
-      'categoryIcon': r['category_icon'] as String,
-      'categoryColor': r['category_color'] as String,
-      'amount': (r['total_amount'] as num).toDouble(),
-    }).toList();
+    return rows
+        .map(
+          (r) => {
+            'categoryId': r['category_id'] as String,
+            'categoryName': r['category_name'] as String,
+            'categoryIcon': r['category_icon'] as String,
+            'categoryColor': r['category_color'] as String,
+            'amount': (r['total_amount'] as num).toDouble(),
+          },
+        )
+        .toList();
   }
 
   /// Income grouped by category for income distribution / pie charts
@@ -985,8 +1154,7 @@ class TransactionRepository {
       }
     }
 
-    final rows = await db.rawQuery(
-      '''
+    final rows = await db.rawQuery('''
       SELECT 
         COALESCE(c.id, 'uncategorized') AS category_id,
         COALESCE(c.name, 'Uncategorized') AS category_name,
@@ -1004,17 +1172,19 @@ class TransactionRepository {
         $whereAccount
       GROUP BY category_id, category_name, category_icon, category_color
       ORDER BY total_amount DESC
-      ''',
-      args,
-    );
+      ''', args);
 
-    return rows.map((r) => {
-      'categoryId': r['category_id'] as String,
-      'categoryName': r['category_name'] as String,
-      'categoryIcon': r['category_icon'] as String,
-      'categoryColor': r['category_color'] as String,
-      'amount': (r['total_amount'] as num).toDouble(),
-    }).toList();
+    return rows
+        .map(
+          (r) => {
+            'categoryId': r['category_id'] as String,
+            'categoryName': r['category_name'] as String,
+            'categoryIcon': r['category_icon'] as String,
+            'categoryColor': r['category_color'] as String,
+            'amount': (r['total_amount'] as num).toDouble(),
+          },
+        )
+        .toList();
   }
 
   /// Aggregates inflows, outflows, direct expenses, transfers, and balances across accounts
@@ -1046,8 +1216,7 @@ class TransactionRepository {
       args.add(currencyCode);
     }
 
-    final rows = await db.rawQuery(
-      '''
+    final rows = await db.rawQuery('''
       SELECT 
         a.id AS account_id,
         a.name AS account_name,
@@ -1067,9 +1236,7 @@ class TransactionRepository {
       $whereClause
       GROUP BY a.id, a.name, a.type, a.current_balance
       ORDER BY (direct_income + transfers_in + direct_expense + transfers_out) DESC, a.name ASC
-      ''',
-      args,
-    );
+      ''', args);
 
     return rows.map((r) {
       final directIncome = (r['direct_income'] as num?)?.toDouble() ?? 0.0;
@@ -1098,7 +1265,10 @@ class TransactionRepository {
   }
 
   /// Income grouped by payer / source
-  Future<List<Map<String, dynamic>>> getIncomeBySourceSummary(DateTime startDate, DateTime endDate) async {
+  Future<List<Map<String, dynamic>>> getIncomeBySourceSummary(
+    DateTime startDate,
+    DateTime endDate,
+  ) async {
     final db = await _dbManager.database;
 
     final rows = await db.rawQuery(
@@ -1120,11 +1290,15 @@ class TransactionRepository {
       [startDate.toIso8601String(), endDate.toIso8601String()],
     );
 
-    return rows.map((r) => {
-      'sourceName': r['source_name'] as String,
-      'amount': (r['total_amount'] as num).toDouble(),
-      'count': (r['tx_count'] as num).toInt(),
-    }).toList();
+    return rows
+        .map(
+          (r) => {
+            'sourceName': r['source_name'] as String,
+            'amount': (r['total_amount'] as num).toDouble(),
+            'count': (r['tx_count'] as num).toInt(),
+          },
+        )
+        .toList();
   }
 
   /// Monthly comparison data for multi-month trends
@@ -1143,18 +1317,21 @@ class TransactionRepository {
         : DateTime(startDate.year, startDate.month, 1);
     final end = endDate ?? now;
     if (end.isBefore(start)) {
-      throw ArgumentError.value(endDate, 'endDate', 'Must not precede startDate.');
+      throw ArgumentError.value(
+        endDate,
+        'endDate',
+        'Must not precede startDate.',
+      );
     }
-    final effectiveMonths = (end.year - start.year) * 12 + end.month - start.month + 1;
+    final effectiveMonths =
+        (end.year - start.year) * 12 + end.month - start.month + 1;
 
     String whereAccount = '';
-    final args = <dynamic>[
-      start.toIso8601String(),
-      end.toIso8601String(),
-    ];
+    final args = <dynamic>[start.toIso8601String(), end.toIso8601String()];
 
     if (accountId != null && accountId.isNotEmpty) {
-      whereAccount = 'AND (t.source_account_id = ? OR t.destination_account_id = ?)';
+      whereAccount =
+          'AND (t.source_account_id = ? OR t.destination_account_id = ?)';
       args.addAll([accountId, accountId]);
     }
     if (userId != null) {
@@ -1171,8 +1348,7 @@ class TransactionRepository {
       args.add(currencyCode);
     }
 
-    final rows = await db.rawQuery(
-      '''
+    final rows = await db.rawQuery('''
       SELECT 
         strftime('%Y-%m', t.date) AS month_str,
         SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE 0 END) AS total_income,
@@ -1180,13 +1356,13 @@ class TransactionRepository {
         SUM(CASE WHEN t.type = 'transfer' THEN t.amount ELSE 0 END) AS total_transfers
       FROM ${DatabaseTables.transactions} t
       INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id AND sa.account_token IS NOT NULL AND sa.account_token != ''
-      WHERE t.is_deleted = 0 AND t.date >= ? AND t.date <= ?
+      WHERE t.is_deleted = 0
+        AND COALESCE(t.status, 'completed') = 'completed'
+        AND t.date >= ? AND t.date <= ?
         $whereAccount
       GROUP BY month_str
       ORDER BY month_str ASC
-      ''',
-      args,
-    );
+      ''', args);
 
     final resultMap = <String, Map<String, dynamic>>{};
     for (final r in rows) {
@@ -1199,8 +1375,19 @@ class TransactionRepository {
     }
 
     const monthNames = [
-      '', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+      '',
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
 
     final List<Map<String, dynamic>> trends = [];
@@ -1209,20 +1396,26 @@ class TransactionRepository {
     for (int i = 0; i < effectiveMonths; i++) {
       final dt = DateTime(start.year, start.month + i, 1);
       final monthStr = "${dt.year}-${dt.month.toString().padLeft(2, '0')}";
-      final label = "${monthNames[dt.month]} '${dt.year.toString().substring(2)}";
+      final label =
+          "${monthNames[dt.month]} '${dt.year.toString().substring(2)}";
       final data = resultMap[monthStr];
       final income = data?['income'] ?? 0.0;
       final expense = data?['expense'] ?? 0.0;
       final transfers = data?['transfers'] ?? 0.0;
       final savings = income - expense;
-      final savingsRate = income > 0 ? (savings / income * 100).clamp(-100.0, 100.0) : 0.0;
+      final savingsRate = income > 0
+          ? (savings / income * 100).clamp(-100.0, 100.0)
+          : 0.0;
 
       double momGrowth = 0.0;
       if (prevSavings != null) {
         if (prevSavings == 0) {
           momGrowth = savings > 0 ? 100.0 : (savings < 0 ? -100.0 : 0.0);
         } else {
-          momGrowth = ((savings - prevSavings) / prevSavings.abs() * 100).clamp(-999.0, 999.0);
+          momGrowth = ((savings - prevSavings) / prevSavings.abs() * 100).clamp(
+            -999.0,
+            999.0,
+          );
         }
       }
       prevSavings = savings;
@@ -1260,7 +1453,11 @@ class TransactionRepository {
         : DateTime(startDate.year, startDate.month, 1);
     final end = endDate ?? now;
     if (end.isBefore(start)) {
-      throw ArgumentError.value(endDate, 'endDate', 'Must not precede startDate.');
+      throw ArgumentError.value(
+        endDate,
+        'endDate',
+        'Must not precede startDate.',
+      );
     }
 
     final whereAccount = (accountId != null && accountId.isNotEmpty)
@@ -1283,8 +1480,7 @@ class TransactionRepository {
       args.add(currencyCode);
     }
 
-    final rows = await db.rawQuery(
-      '''
+    final rows = await db.rawQuery('''
       SELECT 
         strftime('%Y-%m', t.date) AS month_str,
         t.type AS tx_type,
@@ -1297,24 +1493,27 @@ class TransactionRepository {
       INNER JOIN ${DatabaseTables.accounts} sa ON t.source_account_id = sa.id AND sa.account_token IS NOT NULL AND sa.account_token != ''
       LEFT JOIN ${DatabaseTables.categories} c ON t.category_id = c.id
       WHERE t.is_deleted = 0 
+        AND COALESCE(t.status, 'completed') = 'completed'
         AND (t.type = 'income' OR t.type = 'expense')
         AND t.date >= ? AND t.date <= ?
         $whereAccount
         $userClause
       GROUP BY month_str, t.type, category_id, category_name, category_color, category_icon
       ORDER BY month_str ASC, total_amount DESC
-      ''',
-      args,
-    );
+      ''', args);
 
-    return rows.map((r) => {
-      'month': r['month_str'] as String,
-      'type': r['tx_type'] as String,
-      'categoryId': r['category_id'] as String,
-      'categoryName': r['category_name'] as String,
-      'categoryColor': r['category_color'] as String,
-      'categoryIcon': r['category_icon'] as String,
-      'amount': (r['total_amount'] as num?)?.toDouble() ?? 0.0,
-    }).toList();
+    return rows
+        .map(
+          (r) => {
+            'month': r['month_str'] as String,
+            'type': r['tx_type'] as String,
+            'categoryId': r['category_id'] as String,
+            'categoryName': r['category_name'] as String,
+            'categoryColor': r['category_color'] as String,
+            'categoryIcon': r['category_icon'] as String,
+            'amount': (r['total_amount'] as num?)?.toDouble() ?? 0.0,
+          },
+        )
+        .toList();
   }
 }

@@ -1464,12 +1464,14 @@ class _AccountDetailScreenState extends ConsumerState<AccountDetailScreen>
                                 showTitles: true,
                                 interval: 1,
                                 getTitlesWidget: (val, meta) {
-                                  if (val != val.roundToDouble())
+                                  if (val != val.roundToDouble()) {
                                     return const SizedBox.shrink();
+                                  }
                                   final idx = val.round();
                                   if (idx < 0 ||
-                                      idx >= state.spendingTrend.length)
+                                      idx >= state.spendingTrend.length) {
                                     return const SizedBox.shrink();
+                                  }
                                   final label =
                                       (state.spendingTrend[idx]['shortLabel'] ??
                                               state.spendingTrend[idx]['label'])

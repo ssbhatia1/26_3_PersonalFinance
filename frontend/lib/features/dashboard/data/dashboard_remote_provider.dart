@@ -1,6 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/sync/backend_session_storage.dart';
 import '../../../core/sync/backend_sync_client.dart';
 import '../../../shared/providers/database_provider.dart';
 import '../../authentication/presentation/providers/auth_provider.dart';

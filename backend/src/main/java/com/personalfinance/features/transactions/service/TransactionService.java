@@ -6,6 +6,7 @@ import com.personalfinance.features.audit.service.AuditLogService;
 import com.personalfinance.common.idempotency.RestCreateIdempotencyService;
 import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import com.personalfinance.features.categories.entity.CategoryEntity;
+import com.personalfinance.features.categories.entity.CategoryType;
 import com.personalfinance.features.categories.repository.CategoryRepository;
 import com.personalfinance.features.transactions.dto.CreateTransactionRequest;
 import com.personalfinance.features.transactions.dto.TransactionResponse;
@@ -72,7 +73,7 @@ public class TransactionService {
         List<String> accountIds = accountIds(request.sourceAccountId(), request.destinationAccountId());
         Map<String, AccountSnapshot> accounts = lockAccounts(ownerId, accountIds);
         validateAccounts(accounts, accountIds, request.currencyCode());
-        validateCategory(ownerId, request.categoryId());
+        validateCategory(ownerId, request.categoryId(), request.type());
 
         TransactionStatus status = request.status() == null ? TransactionStatus.COMPLETED : request.status();
         TransactionEntity transaction = new TransactionEntity(transactionId, ownerId,
@@ -95,6 +96,43 @@ public class TransactionService {
     }
 
     @Transactional(readOnly = true)
+    public List<TransactionResponse> listFiltered(
+            String ownerId,
+            String type,
+            String accountId,
+            String categoryId,
+            java.time.LocalDate startDate,
+            java.time.LocalDate endDate,
+            String search,
+            Integer limit) {
+        if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
+            throw new IllegalArgumentException("endDate must not precede startDate");
+        }
+        String normalizedType = normalize(type);
+        String normalizedAccount = normalize(accountId);
+        String normalizedCategory = normalize(categoryId);
+        String normalizedSearch = normalize(search) == null ? null : search.trim().toLowerCase(java.util.Locale.ROOT);
+        int maxResults = limit == null ? Integer.MAX_VALUE : Math.max(1, Math.min(limit, 500));
+
+        return transactionRepository.findAllByOwnerIdAndDeletedAtIsNullOrderByOccurredAtUtcDescIdDesc(ownerId)
+                .stream()
+                .filter(t -> normalizedType == null || t.getType().value().equalsIgnoreCase(normalizedType))
+                .filter(t -> normalizedAccount == null
+                        || normalizedAccount.equals(t.getSourceAccountId())
+                        || normalizedAccount.equals(t.getDestinationAccountId()))
+                .filter(t -> normalizedCategory == null || normalizedCategory.equals(t.getCategoryId()))
+                .filter(t -> startDate == null || (t.getLocalDate() != null && !t.getLocalDate().isBefore(startDate)))
+                .filter(t -> endDate == null || (t.getLocalDate() != null && !t.getLocalDate().isAfter(endDate)))
+                .filter(t -> normalizedSearch == null
+                        || (t.getDescription() != null && t.getDescription().toLowerCase(java.util.Locale.ROOT).contains(normalizedSearch))
+                        || (t.getPayeePayer() != null && t.getPayeePayer().toLowerCase(java.util.Locale.ROOT).contains(normalizedSearch))
+                        || (t.getNotes() != null && t.getNotes().toLowerCase(java.util.Locale.ROOT).contains(normalizedSearch)))
+                .limit(maxResults)
+                .map(TransactionService::response)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public TransactionResponse get(String ownerId, String id) { return response(find(ownerId, id)); }
 
     @Transactional
@@ -110,7 +148,7 @@ public class TransactionService {
         Map<String, AccountSnapshot> accounts = lockAccounts(ownerId, new ArrayList<>(accountIds));
         validateAccounts(accounts, accountIds(request.sourceAccountId(), request.destinationAccountId()),
                 request.currencyCode());
-        validateCategory(ownerId, request.categoryId());
+        validateCategory(ownerId, request.categoryId(), request.type());
 
         Map<String, Long> deltas = negate(deltaFor(transaction));
         merge(deltas, deltaFor(request.type(), request.status(), request.sourceAccountId(),
@@ -182,12 +220,18 @@ public class TransactionService {
         }
     }
 
-    private void validateCategory(String ownerId, String categoryId) {
+    private void validateCategory(String ownerId, String categoryId, TransactionType transactionType) {
         String normalized = normalize(categoryId);
         if (normalized == null) return;
         CategoryEntity category = categoryRepository.findByIdAndOwnerIdAndDeletedAtIsNull(normalized, ownerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Category not found for this user"));
         if (category.getDeletedAt() != null) throw new ResourceNotFoundException("Category not found for this user");
+        if (transactionType == TransactionType.INCOME && category.getType() != CategoryType.INCOME) {
+            throw new IllegalArgumentException("Income transactions must use an income category");
+        }
+        if (transactionType == TransactionType.EXPENSE && category.getType() != CategoryType.EXPENSE) {
+            throw new IllegalArgumentException("Expense transactions must use an expense category");
+        }
     }
 
     private void applyBalanceChanges(String ownerId, Map<String, Long> deltas,

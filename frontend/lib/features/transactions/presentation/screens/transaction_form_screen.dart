@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/currency_amount.dart';
 import '../../../attachments/data/models/attachment.dart';
 import '../../../attachments/data/repositories/attachment_repository.dart';
 import '../../data/models/transaction.dart';
@@ -709,6 +710,23 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> w
                     if (v == null || v.isEmpty) return 'Enter amount';
                     final n = double.tryParse(v);
                     if (n == null || n <= 0) return 'Must be greater than 0';
+                    final accounts = ref.read(accountProvider).accounts;
+                    final matchingAccounts = accounts
+                        .where((account) => account.id == _sourceAccountId)
+                        .toList(growable: false);
+                    final selectedAccount = matchingAccounts.isEmpty
+                        ? null
+                        : matchingAccounts.first;
+                    if (selectedAccount != null &&
+                        !CurrencyAmount.isRepresentableMajorUnits(
+                          n,
+                          selectedAccount.currency,
+                        )) {
+                      final digits = CurrencyAmount.decimalDigits(
+                        selectedAccount.currency,
+                      );
+                      return 'Use no more than $digits decimal places for ${selectedAccount.currency}';
+                    }
                     return null;
                   },
                 ),

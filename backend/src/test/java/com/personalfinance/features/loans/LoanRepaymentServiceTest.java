@@ -32,6 +32,7 @@ import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -54,6 +55,7 @@ class LoanRepaymentServiceTest {
     @Mock private TransactionRepository transactionRepository;
     @Mock private TransactionService transactionService;
     @Mock private AuditLogService auditLogService;
+    @Mock private SyncChangeCaptureService changeCapture;
     @Spy private ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
     @InjectMocks private LoanRepaymentService service;
 

@@ -12,6 +12,7 @@ import com.personalfinance.features.financialgoals.entity.FinancialGoalEntity;
 import com.personalfinance.features.financialgoals.entity.GoalStatus;
 import com.personalfinance.features.financialgoals.repository.FinancialGoalRepository;
 import com.personalfinance.features.financialgoals.service.FinancialGoalService;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -36,6 +37,7 @@ class FinancialGoalServiceTest {
     @Mock private FinancialGoalRepository goalRepository;
     @Mock private AccountRepository accountRepository;
     @Mock private AuditLogService auditLogService;
+    @Mock private SyncChangeCaptureService changeCapture;
     @InjectMocks private FinancialGoalService service;
 
     @Test

@@ -1,7 +1,31 @@
 import 'package:intl/intl.dart';
+import 'currency_amount.dart';
 
 class CurrencyFormatter {
   CurrencyFormatter._();
+
+  static String symbolForCode(String currencyCode) => switch (currencyCode.trim().toUpperCase()) {
+    'INR' => '₹',
+    'USD' => '\$',
+    'EUR' => '€',
+    'GBP' => '£',
+    'JPY' => '¥',
+    _ => '${currencyCode.trim().toUpperCase()} ',
+  };
+
+  static String formatCurrency(
+    double amount,
+    String currencyCode, {
+    bool showSign = false,
+  }) {
+    final code = currencyCode.trim().toUpperCase();
+    return format(
+      amount,
+      symbol: symbolForCode(code),
+      showSign: showSign,
+      decimalDigits: CurrencyAmount.decimalDigits(code),
+    );
+  }
 
   static String format(double amount, {String symbol = '₹', bool showSign = false, int decimalDigits = 2}) {
     final isNegative = amount < 0;

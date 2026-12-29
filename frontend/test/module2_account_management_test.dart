@@ -382,6 +382,143 @@ void main() {
     );
 
     test(
+      'uses currency minor units for transaction edits and deletes and rejects cross-owner or cross-currency transfers',
+      () async {
+        const source = Account(
+          id: 'acc_kwd_source',
+          userId: 'usr_demo_primary',
+          name: 'KWD wallet',
+          type: 'Cash',
+          openingBalance: 10,
+          currentBalance: 10,
+          currency: 'KWD',
+        );
+        const destination = Account(
+          id: 'acc_kwd_destination',
+          userId: 'usr_demo_primary',
+          name: 'KWD bank',
+          type: 'Bank Account',
+          openingBalance: 0,
+          currentBalance: 0,
+          currency: 'KWD',
+        );
+        const usd = Account(
+          id: 'acc_usd_destination',
+          userId: 'usr_demo_primary',
+          name: 'USD account',
+          type: 'Bank Account',
+          openingBalance: 0,
+          currentBalance: 0,
+          currency: 'USD',
+        );
+        await accountRepo.createAccount(source);
+        await accountRepo.createAccount(destination);
+        await accountRepo.createAccount(usd);
+
+        final now = DateTime(2026, 12, 25, 10);
+        final income = TransactionModel(
+          id: 'tx_kwd_precision',
+          sourceAccountId: source.id,
+          type: 'income',
+          amount: 1.234,
+          date: now,
+          createdAt: now,
+          updatedAt: now,
+        );
+        await txRepo.createTransaction(income);
+        expect(
+          (await accountRepo.getAccountById(source.id))?.currentBalance,
+          closeTo(11.234, 0.000001),
+        );
+
+        await txRepo.updateTransaction(
+          income.copyWith(
+            type: 'expense',
+            amount: 0.005,
+            updatedAt: now.add(const Duration(minutes: 1)),
+          ),
+        );
+        expect(
+          (await accountRepo.getAccountById(source.id))?.currentBalance,
+          closeTo(9.995, 0.000001),
+        );
+        await txRepo.deleteTransaction(income.id);
+        expect(
+          (await accountRepo.getAccountById(source.id))?.currentBalance,
+          closeTo(10, 0.000001),
+        );
+
+        final crossCurrencyTransfer = TransactionModel(
+          id: 'tx_cross_currency',
+          sourceAccountId: source.id,
+          destinationAccountId: usd.id,
+          type: 'transfer',
+          amount: 1,
+          date: now,
+          createdAt: now,
+          updatedAt: now,
+        );
+        await expectLater(
+          () => txRepo.createTransaction(crossCurrencyTransfer),
+          throwsA(isA<StateError>()),
+        );
+        expect(
+          (await accountRepo.getAccountById(source.id))?.currentBalance,
+          closeTo(10, 0.000001),
+        );
+        expect(
+          (await accountRepo.getAccountById(usd.id))?.currentBalance,
+          equals(0),
+        );
+
+        final db = await testDb.database;
+        await db.insert('users', {
+          'id': 'usr_foreign_transfer',
+          'email': 'foreign@example.com',
+          'username': 'foreign_transfer',
+          'full_name': 'Foreign Transfer',
+          'password_hash': 'hash',
+          'salt': 'salt',
+          'created_at': now.toIso8601String(),
+          'updated_at': now.toIso8601String(),
+        });
+        const foreign = Account(
+          id: 'acc_kwd_foreign',
+          userId: 'usr_foreign_transfer',
+          name: 'Foreign KWD',
+          type: 'Cash',
+          openingBalance: 0,
+          currentBalance: 0,
+          currency: 'KWD',
+        );
+        await accountRepo.createAccount(foreign);
+        await expectLater(
+          () => txRepo.createTransaction(
+            TransactionModel(
+              id: 'tx_cross_owner',
+              sourceAccountId: source.id,
+              destinationAccountId: foreign.id,
+              type: 'transfer',
+              amount: 1,
+              date: now,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          ),
+          throwsA(isA<StateError>()),
+        );
+        expect(
+          (await accountRepo.getAccountById(source.id))?.currentBalance,
+          closeTo(10, 0.000001),
+        );
+        expect(
+          (await accountRepo.getAccountById(foreign.id))?.currentBalance,
+          equals(0),
+        );
+      },
+    );
+
+    test(
       'isolates accounts per local user and tracks sync outbox status',
       () async {
         final db = await testDb.database;

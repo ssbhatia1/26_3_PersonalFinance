@@ -11,6 +11,7 @@ import com.personalfinance.features.financialgoals.dto.UpdateFinancialGoalReques
 import com.personalfinance.features.financialgoals.entity.FinancialGoalEntity;
 import com.personalfinance.features.financialgoals.entity.GoalStatus;
 import com.personalfinance.features.financialgoals.repository.FinancialGoalRepository;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,26 +31,35 @@ public class FinancialGoalService {
     private final FinancialGoalRepository goalRepository;
     private final AccountRepository accountRepository;
     private final AuditLogService auditLogService;
+    private final SyncChangeCaptureService changeCapture;
 
     public FinancialGoalService(FinancialGoalRepository goalRepository, AccountRepository accountRepository,
-                                AuditLogService auditLogService) {
+                                AuditLogService auditLogService, SyncChangeCaptureService changeCapture) {
         this.goalRepository = goalRepository;
         this.accountRepository = accountRepository;
         this.auditLogService = auditLogService;
+        this.changeCapture = changeCapture;
     }
 
     @Transactional
     public FinancialGoalResponse create(String ownerId, CreateFinancialGoalRequest request) {
+        return create(ownerId, UUID.randomUUID().toString(), request);
+    }
+
+    @Transactional
+    public FinancialGoalResponse create(String ownerId, String goalId, CreateFinancialGoalRequest request) {
         long current = request.currentMinor() == null ? 0 : request.currentMinor();
         validate(request.name(), request.targetMinor(), current, request.currencyCode(), request.targetDate());
         String linkedAccountId = normalize(request.linkedAccountId());
         validateLinkedAccount(ownerId, linkedAccountId, request.currencyCode());
-        FinancialGoalEntity goal = new FinancialGoalEntity(UUID.randomUUID().toString(), ownerId,
+        FinancialGoalEntity goal = new FinancialGoalEntity(goalId, ownerId,
                 request.name().trim(), request.targetMinor(), current, request.currencyCode(), request.targetDate(),
                 linkedAccountId, iconOrDefault(request.icon()));
         FinancialGoalEntity saved = goalRepository.save(goal);
         auditLogService.record(ownerId, null, "financial_goal", saved.getId(), "create");
-        return response(saved, LocalDate.now());
+        FinancialGoalResponse result = response(saved, LocalDate.now());
+        changeCapture.upsert(ownerId, "financial_goal", saved.getId(), result);
+        return result;
     }
 
     @Transactional(readOnly = true)
@@ -76,7 +86,9 @@ public class FinancialGoalService {
                 request.targetDate(), linkedAccountId, iconOrDefault(request.icon()));
         FinancialGoalEntity saved = goalRepository.save(goal);
         auditLogService.record(ownerId, null, "financial_goal", id, "update");
-        return response(saved, LocalDate.now());
+        FinancialGoalResponse result = response(saved, LocalDate.now());
+        changeCapture.upsert(ownerId, "financial_goal", id, result);
+        return result;
     }
 
     @Transactional
@@ -86,6 +98,7 @@ public class FinancialGoalService {
         goal.softDelete(Instant.now());
         goalRepository.save(goal);
         auditLogService.record(ownerId, null, "financial_goal", id, "delete");
+        changeCapture.tombstone(ownerId, "financial_goal", id);
     }
 
     @Transactional(readOnly = true)

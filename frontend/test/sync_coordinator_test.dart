@@ -29,10 +29,10 @@ void main() {
         transaction: txn,
         ownerId: 'usr_demo_primary',
         deviceId: 'device_sync_coordinator_test',
-        entityType: 'loan',
-        entityId: 'loan_pending_sync_test',
+        entityType: 'attachment',
+        entityId: 'attachment_pending_sync_test',
         operation: 'create',
-        payload: {'id': 'loan_pending_sync_test'},
+        payload: {'id': 'attachment_pending_sync_test'},
       );
     });
     final coordinator = SyncCoordinator(

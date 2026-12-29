@@ -239,8 +239,9 @@ class NetWorthGrowthCard extends StatelessWidget {
                       reservedSize: 22,
                       interval: xInterval,
                       getTitlesWidget: (value, meta) {
-                        if (value != value.roundToDouble())
+                        if (value != value.roundToDouble()) {
                           return const SizedBox.shrink();
+                        }
                         final idx = value.round();
                         if (idx >= 0 && idx < timePoints.length) {
                           final dt = timePoints[idx];

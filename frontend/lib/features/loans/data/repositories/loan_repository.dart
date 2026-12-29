@@ -6,15 +6,22 @@ import '../models/loan.dart';
 import '../models/loan_repayment.dart';
 import '../../../transactions/data/models/transaction.dart';
 import '../../../transactions/data/repositories/transaction_repository.dart';
+import '../../../../core/sync/sync_outbox_repository.dart';
+import '../../../../core/utils/currency_amount.dart';
 
 class LoanRepository {
   final AppDatabase _dbManager;
   final TransactionRepository _txRepo;
+  final SyncOutboxRepository _syncOutbox;
   final _uuid = const Uuid();
 
-  LoanRepository([AppDatabase? dbManager, TransactionRepository? txRepo])
-    : _dbManager = dbManager ?? AppDatabase.instance,
-      _txRepo = txRepo ?? TransactionRepository(dbManager);
+  LoanRepository([
+    AppDatabase? dbManager,
+    TransactionRepository? txRepo,
+    SyncOutboxRepository? syncOutbox,
+  ]) : _dbManager = dbManager ?? AppDatabase.instance,
+       _txRepo = txRepo ?? TransactionRepository(dbManager),
+       _syncOutbox = syncOutbox ?? const SyncOutboxRepository();
 
   Future<List<Loan>> getAllLoans({
     String? status,
@@ -82,8 +89,9 @@ class LoanRepository {
       }
       final currency = accountRows.single['currency'] as String? ?? 'USD';
       final principalMinor = _toMinorUnits(loan.principal, currency);
-      if (principalMinor <= 0)
+      if (principalMinor <= 0) {
         throw ArgumentError('Principal is below the currency precision.');
+      }
       final principal = _minorToMajor(principalMinor, currency);
       final loanValues = loan.toMap()
         ..['principal'] = principal
@@ -92,6 +100,30 @@ class LoanRepository {
         DatabaseTables.loans,
         loanValues,
         conflictAlgorithm: ConflictAlgorithm.fail,
+      );
+      await _syncOutbox.enqueueLinkedMutation(
+        transaction: txn,
+        localOwnerId: userId,
+        entityType: 'loan',
+        entityId: loan.id,
+        operation: 'create',
+        payload: {
+          'accountId': loan.accountId,
+          'borrowerLenderName': loan.borrowerLenderName,
+          'loanType': loan.loanType,
+          'principalMinor': principalMinor,
+          'outstandingMinor': principalMinor,
+          'currencyCode': currency,
+          'interestRate': loan.interestRate,
+          'flexibleInterest': loan.isFlexibleInterest,
+          'termMonths': loan.termMonths,
+          'emiAmountMinor': CurrencyAmount.toMinorUnits(
+            loan.emiAmount,
+            currency,
+          ),
+          'startDate': loan.startDate.toIso8601String().substring(0, 10),
+          'status': loan.status,
+        },
       );
 
       if (!disburseToAccount) return;
@@ -134,7 +166,7 @@ class LoanRepository {
     await db.transaction((txn) async {
       final rows = await txn.rawQuery(
         '''
-        SELECT l.*, a.user_id AS loan_owner
+        SELECT l.*, a.user_id AS loan_owner, a.currency AS loan_currency
         FROM ${DatabaseTables.loans} l
         INNER JOIN ${DatabaseTables.accounts} a ON a.id = l.account_id
         WHERE l.id = ?
@@ -147,6 +179,7 @@ class LoanRepository {
         throw StateError('Loan not found for this user.');
       }
       final previous = Loan.fromMap(rows.single);
+      final loanCurrency = rows.single['loan_currency'] as String? ?? 'INR';
       if (previous.accountId != loan.accountId ||
           previous.loanType != loan.loanType ||
           previous.principal != loan.principal ||
@@ -173,6 +206,36 @@ class LoanRepository {
         },
         where: 'id = ?',
         whereArgs: [loan.id],
+      );
+      await _syncOutbox.enqueueLinkedMutation(
+        transaction: txn,
+        localOwnerId: userId,
+        entityType: 'loan',
+        entityId: loan.id,
+        operation: 'update',
+        payload: {
+          'accountId': loan.accountId,
+          'borrowerLenderName': loan.borrowerLenderName,
+          'loanType': loan.loanType,
+          'principalMinor': CurrencyAmount.toMinorUnits(
+            loan.principal,
+            loanCurrency,
+          ),
+          'outstandingMinor': CurrencyAmount.toMinorUnits(
+            loan.outstandingBalance,
+            loanCurrency,
+          ),
+          'currencyCode': loanCurrency,
+          'interestRate': loan.interestRate,
+          'flexibleInterest': loan.isFlexibleInterest,
+          'termMonths': loan.termMonths,
+          'emiAmountMinor': CurrencyAmount.toMinorUnits(
+            loan.emiAmount,
+            loanCurrency,
+          ),
+          'startDate': loan.startDate.toIso8601String().substring(0, 10),
+          'status': loan.status,
+        },
       );
     });
   }
@@ -232,8 +295,9 @@ class LoanRepository {
 
       final totalMinor = _toMinorUnits(paymentAmount, currency);
       final interestMinor = _toMinorUnits(interestAmount, currency);
-      if (interestMinor > totalMinor)
+      if (interestMinor > totalMinor) {
         throw ArgumentError('Interest cannot exceed the total payment.');
+      }
       final principalMinor = totalMinor - interestMinor;
 
       final key = idempotencyKey ?? _uuid.v4();
@@ -264,15 +328,17 @@ class LoanRepository {
                 ) ==
                 interestMinor &&
             row['notes'] == note;
-        if (!sameRequest)
+        if (!sameRequest) {
           throw StateError(
             'Repayment idempotency key was reused with different details.',
           );
+        }
         return;
       }
 
-      if (persistedLoan.status != 'active')
+      if (persistedLoan.status != 'active') {
         throw StateError('Closed loans cannot be repaid.');
+      }
       final outstandingMinor = _toMinorUnits(
         persistedLoan.outstandingBalance,
         currency,
@@ -324,8 +390,9 @@ class LoanRepository {
         where: 'id = ?',
         whereArgs: [loan.id],
       );
+      final repaymentId = _uuid.v4();
       await txn.insert(DatabaseTables.loanRepayments, {
-        'id': _uuid.v4(),
+        'id': repaymentId,
         'loan_id': loan.id,
         'payment_amount': totalValue,
         'principal_amount': principalValue,
@@ -337,6 +404,22 @@ class LoanRepository {
         'notes': note,
         'created_at': now.toIso8601String(),
       }, conflictAlgorithm: ConflictAlgorithm.fail);
+      await _syncOutbox.enqueueLinkedMutation(
+        transaction: txn,
+        localOwnerId: userId,
+        entityType: 'loan_repayment',
+        entityId: repaymentId,
+        operation: 'create',
+        payload: {
+          'loanId': loan.id,
+          'idempotencyKey': key,
+          'accountId': paymentAccountId,
+          'principalMinor': principalMinor,
+          'interestMinor': interestMinor,
+          'paymentDate': now.toIso8601String().substring(0, 10),
+          'notes': note,
+        },
+      );
     });
   }
 
@@ -435,6 +518,14 @@ class LoanRepository {
         throw StateError('A loan with financial history cannot be deleted.');
       }
       await txn.delete(DatabaseTables.loans, where: 'id = ?', whereArgs: [id]);
+      await _syncOutbox.enqueueLinkedMutation(
+        transaction: txn,
+        localOwnerId: userId,
+        entityType: 'loan',
+        entityId: id,
+        operation: 'delete',
+        payload: {'id': id},
+      );
     });
   }
 

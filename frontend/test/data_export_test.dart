@@ -1,10 +1,12 @@
 // ignore_for_file: depend_on_referenced_packages
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:csv/csv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:personal_finance/core/database/app_database.dart';
+import 'package:personal_finance/core/database/database_migrations.dart';
 import 'package:personal_finance/features/accounts/data/models/account.dart';
 import 'package:personal_finance/features/categories/data/models/category.dart';
 import 'package:personal_finance/features/transactions/data/models/transaction.dart';
@@ -195,9 +197,9 @@ void main() {
       expect(metadata['appName'], 'Personal Finance Ledger');
       expect(metadata['version'], 2);
       expect(metadata['format'], 'personal-finance-local-backup');
-      expect(metadata['schemaVersion'], 11);
+      expect(metadata['schemaVersion'], DatabaseMigrations.currentVersion);
       expect(metadata['sha256'], isA<String>());
-      expect(decoded.containsKey('users'), isFalse);
+      expect(decoded.containsKey('users'), isTrue);
       expect((decoded['accounts'] as List).first.containsKey('account_token'), isFalse);
 
       final counts = metadata['counts'] as Map<String, dynamic>;
@@ -221,6 +223,7 @@ void main() {
         'account_id': 'acc_checking',
         'file_name': 'receipt.txt',
         'file_path': attachmentFile.path,
+        'file_data': Uint8List.fromList(utf8.encode('offline receipt bytes')),
         'file_type': 'text/plain',
         'file_size': 20,
         'uploaded_at': DateTime.now().toIso8601String(),

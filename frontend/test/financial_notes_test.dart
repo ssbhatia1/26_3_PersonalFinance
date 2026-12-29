@@ -213,7 +213,7 @@ void main() {
       expect((await legacyDb.query('users')).single['id'], 'legacy_owner');
       expect(
         (await legacyDb.rawQuery('PRAGMA user_version')).single['user_version'],
-        15,
+        DatabaseMigrations.currentVersion,
       );
       final attachment = (await legacyDb.query('attachments')).single;
       expect(attachment['id'], 'legacy_attachment');

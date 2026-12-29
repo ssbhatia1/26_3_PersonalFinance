@@ -13,6 +13,7 @@ import com.personalfinance.features.loans.repository.LoanRepaymentRepository;
 import com.personalfinance.features.transactions.repository.TransactionRepository;
 import com.personalfinance.features.transactions.service.TransactionService;
 import com.personalfinance.features.loans.service.LoanService;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -38,6 +39,7 @@ class LoanServiceTest {
     @Mock private LoanRepaymentRepository repaymentRepository;
     @Mock private TransactionRepository transactionRepository;
     @Mock private TransactionService transactionService;
+    @Mock private SyncChangeCaptureService changeCapture;
     @InjectMocks private LoanService service;
 
     @Test

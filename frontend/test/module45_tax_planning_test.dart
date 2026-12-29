@@ -3,7 +3,6 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:personal_finance/core/database/app_database.dart';
 import 'package:personal_finance/core/database/database_tables.dart';
-import 'package:personal_finance/features/tax_planning/data/models/tax_models.dart';
 import 'package:personal_finance/features/tax_planning/data/repositories/tax_planning_repository.dart';
 
 void main() {
@@ -93,6 +92,8 @@ void main() {
       'type': 'income',
       'amount': 100000.0,
       'date': '2025-05-10T10:00:00.000',
+      'created_at': now,
+      'updated_at': now,
       'description': 'May Salary',
       'status': 'completed',
       'is_deleted': 0,
@@ -104,6 +105,8 @@ void main() {
       'type': 'expense',
       'amount': 20000.0,
       'date': '2025-08-15T10:00:00.000',
+      'created_at': now,
+      'updated_at': now,
       'description': 'PPF deposit',
       'status': 'completed',
       'is_deleted': 0,
@@ -115,6 +118,8 @@ void main() {
       'type': 'expense',
       'amount': 5000.0,
       'date': '2026-01-10T10:00:00.000',
+      'created_at': now,
+      'updated_at': now,
       'description': 'Unclassified item',
       'status': 'completed',
       'is_deleted': 0,
@@ -127,6 +132,8 @@ void main() {
       'type': 'income',
       'amount': 99999.0,
       'date': '2025-03-31T10:00:00.000',
+      'created_at': now,
+      'updated_at': now,
       'description': 'Previous FY Salary',
       'status': 'completed',
       'is_deleted': 0,
@@ -139,6 +146,8 @@ void main() {
       'type': 'income',
       'amount': 500000.0,
       'date': '2025-06-01T10:00:00.000',
+      'created_at': now,
+      'updated_at': now,
       'description': 'Other User Salary',
       'status': 'completed',
       'is_deleted': 0,

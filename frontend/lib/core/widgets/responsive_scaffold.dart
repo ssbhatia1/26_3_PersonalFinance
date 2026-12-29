@@ -30,6 +30,10 @@ import '../../features/tax_planning/presentation/screens/tax_planning_screen.dar
 import '../../features/household/presentation/screens/household_screen.dart';
 import '../../features/automation_rules/presentation/screens/automation_rules_screen.dart';
 import '../../features/support_services/presentation/screens/support_services_screen.dart';
+import '../../features/receipt_ocr/presentation/screens/receipt_ocr_screen.dart';
+import '../../features/ai_assistant/presentation/screens/ai_assistant_screen.dart';
+import '../../features/multi_currency/presentation/screens/multi_currency_screen.dart';
+import '../../features/commitments/presentation/screens/commitment_analyzer_screen.dart';
 import '../sync/sync_connectivity_monitor.dart';
 
 class ResponsiveScaffold extends ConsumerStatefulWidget {
@@ -95,6 +99,11 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
     TaxPlanningScreen(),
     HouseholdScreen(),
     AutomationRulesScreen(),
+    SupportServicesScreen(),
+    ReceiptOcrScreen(),
+    AiAssistantScreen(),
+    MultiCurrencyScreen(),
+    CommitmentAnalyzerScreen(),
     SupportServicesScreen(),
   ];
 
@@ -290,6 +299,31 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
         icon: Icon(Icons.support_agent_outlined),
         selectedIcon: Icon(Icons.support_agent),
         label: Text('Support & Diagnostics'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.document_scanner_outlined),
+        selectedIcon: Icon(Icons.document_scanner),
+        label: Text('Receipt OCR'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.smart_toy_outlined),
+        selectedIcon: Icon(Icons.smart_toy),
+        label: Text('AI Assistant'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.currency_exchange_outlined),
+        selectedIcon: Icon(Icons.currency_exchange),
+        label: Text('Multi-Currency'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.subscriptions_outlined),
+        selectedIcon: Icon(Icons.subscriptions),
+        label: Text('Commitments'),
+      ),
+      NavigationRailDestination(
+        icon: Icon(Icons.support_agent_outlined),
+        selectedIcon: Icon(Icons.support_agent),
+        label: Text('Support'),
       ),
     ];
 
@@ -617,6 +651,46 @@ class _ResponsiveScaffoldState extends ConsumerState<ResponsiveScaffold> {
                 onTap: () {
                   Navigator.pop(ctx);
                   setState(() => _selectedIndex = 21);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.document_scanner_outlined),
+                title: const Text('Receipt OCR & Extraction'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 22);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.smart_toy_outlined),
+                title: const Text('AI Financial Assistant'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 23);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.currency_exchange_outlined),
+                title: const Text('Multi-Currency'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 24);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.subscriptions_outlined),
+                title: const Text('Subscriptions & Commitments'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 25);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.support_agent_outlined),
+                title: const Text('Support & Diagnostics'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _selectedIndex = 26);
                 },
               ),
               const Divider(),

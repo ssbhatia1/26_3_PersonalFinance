@@ -16,14 +16,14 @@
 
 Install and configure the following:
 
-| Requirement | Purpose |
-|---|---|
-| Git | Clone and manage the source repository |
-| Flutter SDK | Build and run the application |
-| Dart SDK | Included with Flutter; must satisfy the project's SDK constraint |
-| Android Studio + Android SDK | Required for Android emulator/device builds |
-| Visual Studio 2022 with **Desktop development with C++** workload | Required for Windows desktop builds |
-| VS Code or Android Studio | Recommended IDE |
+| Requirement                                                       | Purpose                                                          |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Git                                                               | Clone and manage the source repository                           |
+| Flutter SDK                                                       | Build and run the application                                    |
+| Dart SDK                                                          | Included with Flutter; must satisfy the project's SDK constraint |
+| Android Studio + Android SDK                                      | Required for Android emulator/device builds                      |
+| Visual Studio 2022 with **Desktop development with C++** workload | Required for Windows desktop builds                              |
+| VS Code or Android Studio                                         | Recommended IDE                                                  |
 
 ### SDK compatibility
 
@@ -234,17 +234,17 @@ flutter build apk --release
 
 ## 9. Repository entry points
 
-| Area | Path |
-|---|---|
-| Application entry point | `lib/main.dart` |
-| Theme and design constants | `lib/core/constants/` |
-| SQLite implementation | `lib/core/database/` |
-| Data models | `lib/data/models/` |
-| Data repositories | `lib/data/repositories/` |
-| Riverpod providers | `lib/providers/` |
-| Feature screens | `lib/ui/` |
-| Automated tests | `test/` |
-| Package and SDK constraints | `pubspec.yaml` |
+| Area                        | Path                     |
+| --------------------------- | ------------------------ |
+| Application entry point     | `lib/main.dart`          |
+| Theme and design constants  | `lib/core/constants/`    |
+| SQLite implementation       | `lib/core/database/`     |
+| Data models                 | `lib/data/models/`       |
+| Data repositories           | `lib/data/repositories/` |
+| Riverpod providers          | `lib/providers/`         |
+| Feature screens             | `lib/ui/`                |
+| Automated tests             | `test/`                  |
+| Package and SDK constraints | `pubspec.yaml`           |
 
 For the product's planned feature inventory, see `features.md`. For product requirements, see `prd.md`.
 
@@ -261,6 +261,8 @@ For the product's planned feature inventory, see `features.md`. For product requ
 - [ ] The app starts on a supported target.
 - [ ] Database initialization completes without errors.
 - [ ] Local data is backed up before any destructive database operation.
+
+run the fluter application 26_3_PersonalFinance\frontend> flutter run -d web-server --web-hostname 127.0.0.1 --web-port 5173
 
 ---
 

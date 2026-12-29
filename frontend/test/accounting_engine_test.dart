@@ -141,6 +141,87 @@ void main() {
       expect(() => txRepo.createTransaction(badTransfer), throwsArgumentError);
     });
 
+    test('Transaction amounts must match source currency precision and invalid edits roll back', () async {
+      await accountRepo.createAccount(const Account(
+        id: 'acc_usd_precision',
+        name: 'USD Precision',
+        type: 'Bank Account',
+        openingBalance: 10,
+        currentBalance: 10,
+        currency: 'USD',
+      ));
+      await accountRepo.createAccount(const Account(
+        id: 'acc_jpy_precision',
+        name: 'JPY Precision',
+        type: 'Cash',
+        openingBalance: 1000,
+        currentBalance: 1000,
+        currency: 'JPY',
+      ));
+      await accountRepo.createAccount(const Account(
+        id: 'acc_kwd_precision',
+        name: 'KWD Precision',
+        type: 'Cash',
+        openingBalance: 0,
+        currentBalance: 0,
+        currency: 'KWD',
+      ));
+
+      final now = DateTime(2026, 12, 28, 12);
+      final usdIncome = TransactionModel(
+        id: 'tx_usd_precision',
+        sourceAccountId: 'acc_usd_precision',
+        type: 'income',
+        amount: 1.23,
+        date: now,
+        createdAt: now,
+        updatedAt: now,
+      );
+      await txRepo.createTransaction(usdIncome);
+      await expectLater(
+        () => txRepo.updateTransaction(
+          usdIncome.copyWith(type: 'expense', amount: 1.234),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        (await accountRepo.getAccountById('acc_usd_precision'))?.currentBalance,
+        11.23,
+      );
+      expect((await txRepo.getTransactionById(usdIncome.id))?.amount, 1.23);
+
+      await expectLater(
+        () => txRepo.createTransaction(TransactionModel(
+          id: 'tx_jpy_fractional',
+          sourceAccountId: 'acc_jpy_precision',
+          type: 'expense',
+          amount: 1.5,
+          date: now,
+          createdAt: now,
+          updatedAt: now,
+        )),
+        throwsArgumentError,
+      );
+      expect(
+        (await accountRepo.getAccountById('acc_jpy_precision'))?.currentBalance,
+        1000,
+      );
+
+      await txRepo.createTransaction(TransactionModel(
+        id: 'tx_kwd_three_digits',
+        sourceAccountId: 'acc_kwd_precision',
+        type: 'income',
+        amount: 1.234,
+        date: now,
+        createdAt: now,
+        updatedAt: now,
+      ));
+      expect(
+        (await accountRepo.getAccountById('acc_kwd_precision'))?.currentBalance,
+        1.234,
+      );
+    });
+
     test('Deleting a transaction exactly restores prior balances', () async {
       final tx = TransactionModel(
         id: 'tx_exp_del',

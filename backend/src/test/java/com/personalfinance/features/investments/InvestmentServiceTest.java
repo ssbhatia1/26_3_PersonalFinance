@@ -11,6 +11,7 @@ import com.personalfinance.features.investments.entity.InvestmentStatus;
 import com.personalfinance.features.investments.entity.InvestmentType;
 import com.personalfinance.features.investments.repository.InvestmentRepository;
 import com.personalfinance.features.investments.service.InvestmentService;
+import com.personalfinance.features.synchronization.service.SyncChangeCaptureService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -34,6 +35,7 @@ class InvestmentServiceTest {
     @Mock private InvestmentRepository investmentRepository;
     @Mock private AccountRepository accountRepository;
     @Mock private AuditLogService auditLogService;
+    @Mock private SyncChangeCaptureService changeCapture;
     @InjectMocks private InvestmentService service;
 
     @Test

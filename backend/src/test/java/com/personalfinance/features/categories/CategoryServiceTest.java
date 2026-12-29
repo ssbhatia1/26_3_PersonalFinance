@@ -79,6 +79,28 @@ class CategoryServiceTest {
         when(repository.existsByOwnerIdAndParentIdAndDeletedAtIsNull("owner-a", "used")).thenReturn(false);
         when(repository.hasReferences("owner-a", "used")).thenReturn(true);
         assertThrows(ConflictException.class, () -> service.delete("owner-a", "used"));
+
+        // Active child categories also block delete
+        CategoryEntity parent = category("parent_used", "owner-a", null);
+        when(repository.findByIdAndOwnerIdAndDeletedAtIsNull("parent_used", "owner-a"))
+                .thenReturn(Optional.of(parent));
+        when(repository.existsByOwnerIdAndParentIdAndDeletedAtIsNull("owner-a", "parent_used")).thenReturn(true);
+        assertThrows(ConflictException.class, () -> service.delete("owner-a", "parent_used"));
+    }
+
+    @Test
+    void deletesUnreferencedCategoryAndPublishesTombstone() {
+        CategoryEntity unused = category("unused", "owner-a", null);
+        when(repository.findByIdAndOwnerIdAndDeletedAtIsNull("unused", "owner-a"))
+                .thenReturn(Optional.of(unused));
+        when(repository.existsByOwnerIdAndParentIdAndDeletedAtIsNull("owner-a", "unused")).thenReturn(false);
+        when(repository.hasReferences("owner-a", "unused")).thenReturn(false);
+
+        service.delete("owner-a", "unused");
+
+        verify(repository).save(unused);
+        verify(auditLogService).record("owner-a", null, "category", "unused", "delete");
+        verify(changeCapture).tombstone("owner-a", "category", "unused");
     }
 
     @Test

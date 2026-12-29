@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+import '../../../../core/utils/currency_amount.dart';
 
 class AccountTypeSpec {
   final String code;
@@ -70,33 +70,6 @@ class AccountValidation {
 
   static const List<String> supportedStatuses = ['active', 'frozen', 'closed'];
 
-  static const Set<String> _zeroDigitCurrencies = {
-    'BIF',
-    'CLP',
-    'DJF',
-    'GNF',
-    'ISK',
-    'JPY',
-    'KMF',
-    'KRW',
-    'PYG',
-    'RWF',
-    'UGX',
-    'VND',
-    'VUV',
-    'XAF',
-    'XOF',
-    'XPF',
-  };
-  static const Set<String> _threeDigitCurrencies = {
-    'BHD',
-    'IQD',
-    'JOD',
-    'KWD',
-    'LYD',
-    'OMR',
-    'TND',
-  };
 
   /// Common curated currencies offered by default in UI pickers.
   static const List<String> commonCurrencies = [
@@ -492,10 +465,7 @@ class AccountValidation {
   }
 
   static int decimalDigitsForCurrency(String currencyCode) {
-    final code = currencyCode.trim().toUpperCase();
-    if (_zeroDigitCurrencies.contains(code)) return 0;
-    if (_threeDigitCurrencies.contains(code)) return 3;
-    return 2;
+    return CurrencyAmount.decimalDigits(currencyCode);
   }
 
   static double roundForCurrency(double amount, String currencyCode) {
@@ -504,9 +474,7 @@ class AccountValidation {
         'Financial amount must be a finite number.',
       );
     }
-    final digits = decimalDigitsForCurrency(currencyCode);
-    final factor = math.pow(10, digits);
-    return (amount * factor).roundToDouble() / factor;
+    return CurrencyAmount.roundMajorUnits(amount, currencyCode);
   }
 
   static int toMinorUnits(double amount, String currencyCode) {
@@ -515,15 +483,11 @@ class AccountValidation {
         'Financial amount must be a finite number.',
       );
     }
-    final digits = decimalDigitsForCurrency(currencyCode);
-    final factor = math.pow(10, digits).toInt();
-    return (amount * factor).round();
+    return CurrencyAmount.toMinorUnits(amount, currencyCode);
   }
 
   static double fromMinorUnits(int minorUnits, String currencyCode) {
-    final digits = decimalDigitsForCurrency(currencyCode);
-    final factor = math.pow(10, digits);
-    return minorUnits / factor;
+    return CurrencyAmount.fromMinorUnits(minorUnits, currencyCode);
   }
 
   static double validateCreditLimit(double limit, String currencyCode) {

@@ -490,13 +490,11 @@ void main() {
           ..writeAsBytesSync([]);
         final unsupportedFile = File('${tempStorageDir.path}/attachment.exe')
           ..writeAsStringSync('content');
-        final oversizedFile = File('${tempStorageDir.path}/oversized.pdf')
-          ..writeAsBytesSync(
-            List<int>.filled(
-              AttachmentRepository.maxAttachmentSizeBytes + 1,
-              1,
-            ),
-          );
+        final oversizedFile = File('${tempStorageDir.path}/oversized.pdf');
+        final oversizedHandle = await oversizedFile.open(mode: FileMode.write);
+        await oversizedHandle.setPosition(AttachmentRepository.maxAttachmentSizeBytes);
+        await oversizedHandle.writeByte(1);
+        await oversizedHandle.close();
 
         await expectLater(
           attachmentRepo.copyAndSaveAttachment(

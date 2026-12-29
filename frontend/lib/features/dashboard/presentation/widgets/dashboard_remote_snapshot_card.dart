@@ -21,7 +21,7 @@ class DashboardRemoteSnapshotCard extends ConsumerWidget {
             children: [
               SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
               SizedBox(width: 12),
-              const Expanded(child: Text('Loading connected backend snapshot…')),
+              Expanded(child: Text('Loading connected backend snapshot…')),
             ],
           ),
           error: (error, _) => Row(

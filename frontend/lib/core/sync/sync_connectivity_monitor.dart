@@ -8,12 +8,10 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 /// have Internet access.
 class SyncConnectivityMonitor {
   SyncConnectivityMonitor({
-    required Future<List<ConnectivityResult>> Function() checkConnectivity,
-    required Stream<List<ConnectivityResult>> connectivityChanges,
-    required FutureOr<void> Function() onAvailable,
-  })  : _checkConnectivity = checkConnectivity,
-        _connectivityChanges = connectivityChanges,
-        _onAvailable = onAvailable;
+    required this._checkConnectivity,
+    required this._connectivityChanges,
+    required this._onAvailable,
+  });
 
   final Future<List<ConnectivityResult>> Function() _checkConnectivity;
   final Stream<List<ConnectivityResult>> _connectivityChanges;
@@ -24,23 +22,21 @@ class SyncConnectivityMonitor {
 
   void start() {
     if (_subscription != null || _disposed) return;
+    unawaited(_startWhenPlatformIsAvailable());
+  }
+
+  Future<void> _startWhenPlatformIsAvailable() async {
     try {
+      final initialResults = await _checkConnectivity();
+      if (_disposed) return;
+      _updateAvailability(_hasNetwork(initialResults));
       _subscription = _connectivityChanges.listen(
         (results) => _updateAvailability(_hasNetwork(results)),
         onError: (Object _) {},
+        cancelOnError: true,
       );
     } catch (_) {
       // A platform channel may be unavailable in tests or during plugin startup.
-    }
-    unawaited(_readInitialConnectivity());
-  }
-
-  Future<void> _readInitialConnectivity() async {
-    try {
-      _updateAvailability(_hasNetwork(await _checkConnectivity()));
-    } catch (_) {
-      // Missing platform plugins and transient platform errors leave local-first
-      // operation available; the app-resume listener can check again later.
     }
   }
 

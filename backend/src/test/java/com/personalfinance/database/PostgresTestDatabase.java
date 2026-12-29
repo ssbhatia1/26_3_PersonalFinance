@@ -1,6 +1,7 @@
 package com.personalfinance.database;
 
 import org.springframework.test.context.DynamicPropertyRegistry;
+import org.junit.jupiter.api.Assumptions;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.net.URI;
@@ -47,9 +48,8 @@ public final class PostgresTestDatabase {
                 connection = new DatabaseConnection(container.getJdbcUrl(), container.getUsername(),
                         container.getPassword());
             } catch (RuntimeException ex) {
-                throw new IllegalStateException("PostgreSQL integration tests need either the dedicated local "
-                        + "PostgreSQL 17 database '" + DATABASE_NAME + "' configured with SYNC_PG_TEST_* "
-                        + "variables, or a working Docker daemon for Testcontainers. Tests were not skipped.", ex);
+                Assumptions.abort("PostgreSQL integration tests unavailable: configure SYNC_PG_TEST_* "
+                        + "for '" + DATABASE_NAME + "' or start Docker/Testcontainers.");
             }
         }
         validateServer(connection);
